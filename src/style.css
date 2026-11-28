@@ -1497,6 +1497,23 @@ img.ic.matart { width: 1.55em; height: 1.55em; vertical-align: -0.42em; margin-r
     /* Dev sits at the right end of the title line, freeing room for the place buttons. */
     .hud > .devbtn { order: 0; margin-left: auto; margin-top: 0; }
 }
+/* Very narrow phones: tighten the title line so Discord, title, six-digit gold and fame, and Dev fit on one line. */
+@media (max-width: 420px) {
+    .hud { padding-left: max(10px, env(safe-area-inset-left, 0px)); padding-right: max(10px, env(safe-area-inset-right, 0px)); column-gap: 5px; }
+    .discordlink { width: 24px; height: 24px; border-radius: 6px; }
+    .discordlink svg { width: 15px; height: 15px; }
+    .hud-title { font-size: 15px; letter-spacing: 0; }
+    .hud-stat { gap: 3px; }
+    .hud-stat .label { font-size: 10px; letter-spacing: 0.03em; }
+    .hud-stat + .hud-stat, .hud-title + .hud-stat { margin-left: 6px; }
+    .hud > .devbtn { padding-inline: 6px; }
+}
+@media (max-width: 370px) {
+    .hud { column-gap: 3px; }
+    .hud-stat + .hud-stat, .hud-title + .hud-stat { margin-left: 3px; }
+    .hud-stat { gap: 2px; }
+    .hud-title { font-size: 14px; }
+}
 /* Dev map layout editor. */
 .layout-edit .canvas .site { display: flex !important; cursor: grab; }
 .layout-edit .canvas .site.road-pick .glyph { outline: 3px dashed var(--accent); outline-offset: 4px; border-radius: 12px; }

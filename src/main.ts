@@ -153,8 +153,8 @@ function renderHud() {
     hud.replaceChildren(
         discordLink(),
         h('div', {class: 'hud-title'}, 'Guildwright'),
-        h('div', {class: 'hud-stat'}, h('span', {class: 'label'}, 'Gold'), h('span', {class: 'value', id: 'hud-gold'}, shortNumber(state.gold))),
-        h('div', {class: 'hud-stat'}, h('span', {class: 'label'}, 'Fame'), h('span', {class: 'value', id: 'hud-fame'}, shortNumber(state.fame))),
+        h('div', {class: 'hud-stat'}, h('span', {class: 'label'}, 'Gold'), h('span', {class: 'value', id: 'hud-gold'}, hudNumber(state.gold))),
+        h('div', {class: 'hud-stat'}, h('span', {class: 'label'}, 'Fame'), h('span', {class: 'value', id: 'hud-fame'}, hudNumber(state.fame))),
         hudActions(),
         heroBar(),
         h('div', {class: 'seg', role: 'group', 'aria-label': 'Game speed', title: 'Game speed (Space)'},
@@ -561,13 +561,20 @@ function updateHeroCards() {
     }
 }
 
+// The smallest phones show six-digit gold and fame as thousands (123K) so the title line fits.
+const tinyScreen = matchMedia('(max-width: 370px)');
+function hudNumber(n: number): string {
+    const v = Math.floor(n);
+    return tinyScreen.matches && v >= 1e5 && v < 1e6 ? `${Math.floor(v / 1000)}K` : shortNumber(v);
+}
+
 function updateHudNumbers() {
     updateHeroCards();
     const gold = document.getElementById('hud-gold');
     const fame = document.getElementById('hud-fame');
     for (const [el, n] of [[gold, state.gold], [fame, state.fame]] as const) {
         if (!el) continue;
-        const text = shortNumber(n);
+        const text = hudNumber(n);
         if (el.textContent !== text) el.textContent = text;
         const full = Math.floor(n).toLocaleString('en-US');
         if (el.title !== full) el.title = text === String(Math.floor(n)) ? '' : full;
