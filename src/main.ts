@@ -651,6 +651,19 @@ function togglePanel(kind: 'guild' | 'peddler' | 'salvage') {
     else openPanel({kind} as UiState['panel']);
 }
 
+// A raid on the map: while a fight is underway it also switches to the raid scene, watching the
+// selected hero if they're in it, else the hero at the front. Phones show only the scene; the Raid
+// button in the strip or the hero's quest icon opens the panel there.
+function openRaidSite(key: string) {
+    const attempt = state.raids?.[key]?.attempt;
+    const members = attempt ? [...attempt.line, ...attempt.queue, ...attempt.down] : [];
+    if (!attempt || !members.length) { openPanel({kind: 'raid', key}); return; }
+    if (!members.includes(ui.hero ?? '')) selectHero(ui, attempt.line[0] ?? members[0]);
+    ui.view = 'battle';
+    if (isNarrow()) { closePanels(); renderAll(); return; }
+    openPanel({kind: 'raid', key});
+}
+
 function openPanel(panel: UiState['panel']) {
     ui.panel = panel;
     if (panel?.kind === 'quest') ui.lastQuest = quests[panel.key]?.endless?.baseKey ?? panel.key;
@@ -691,7 +704,7 @@ function buildMap() {
     );
     // Raid bosses: no roads, shown once unlocked (always while editing the layout).
     const raidEls = raidList.map(r => {
-        const el = h('button', {class: 'site raid', 'data-key': raidQuestKey(r.key), style: pos(r.mapPosition) + ';--site:#8b2b2b', onclick: () => openPanel({kind: 'raid', key: r.key})},
+        const el = h('button', {class: 'site raid', 'data-key': raidQuestKey(r.key), style: pos(r.mapPosition) + ';--site:#8b2b2b', onclick: () => openRaidSite(r.key)},
             siteGlyph(`raid-${r.key}`, glyphs.raid),
             h('div', {class: 'name'}, r.name),
             h('div', {class: 'raidbar', hidden: true}, h('span')),

@@ -6,7 +6,9 @@ import {monsterKit} from '../engine/abilities';
 import {heroAttackUrl, heroPortrait, heroSpriteHeadroom, heroSpriteUrl} from './portraits';
 import {burnDps, shockFactor} from '../engine/ailments';
 import type {Adventurer, Ailments, GameState, MonsterState, RaidAttempt} from '../engine/types';
-interface RaidFighter {root: HTMLElement, hp: HTMLElement, hpNum: HTMLElement, ward: HTMLElement, wardNum: HTMLElement, wardRow: HTMLElement, ail: HTMLElement, name: string}
+// How long a fallen raid hero shows as defeated in its place before walking off.
+const RAID_DOWN_MS = 900;
+interface RaidFighter {root: HTMLElement, hp: HTMLElement, hpNum: HTMLElement, ward: HTMLElement, wardNum: HTMLElement, wardRow: HTMLElement, ail: HTMLElement, name: string, held?: boolean}
 import {h, shortNumber} from './dom';
 import {classIcon, monsterIcon} from './icons';
 import {fightLayout, monsterArtUrl, monsterHeadroom} from './monsterArt';
@@ -123,6 +125,7 @@ export class CombatView {
     private raidMode = false;
     private raidSig = '';
     private readonly raidEls = new Map<string, RaidFighter>();
+    private raidHoldUntil = 0;
     private readonly overlay: HTMLElement;
     private readonly floaters: HTMLElement;
     private cards = new Map<number, MonsterCard>();
@@ -588,18 +591,39 @@ export class CombatView {
         this.syncCards(attempt.monsters.filter(m => m.hp > 0));
         // The line: heroes walk in from the left and, once down, fade out walking back left.
         const line = attempt.line;
+        // A hero who falls shows as defeated at 0 life in its place for RAID_DOWN_MS before walking
+        // off, and the line holds its formation until then: no one shifts and newcomers wait.
+        const now = performance.now();
+        for (const [id, f] of this.raidEls) if (!line.includes(id)) {
+            this.raidEls.delete(id);
+            const hero = state.adventurers.find(a => a.id === id);
+            if (hero && (hero.hp <= 0 || (hero.activity.kind === 'resting' && hero.activity.defeated))) {
+                const max = fightStats(state, hero).maxHealth;
+                f.root.classList.add('down');
+                f.hp.style.width = '0%';
+                f.hpNum.textContent = `0 / ${shortNum(max)}`;
+                f.ward.style.width = '0%';
+                f.wardNum.textContent = `0 / ${shortNum(fightStats(state, hero).maxWard)}`;
+                renderAilments(f.ail, undefined);
+                this.raidHoldUntil = Math.max(this.raidHoldUntil, now + RAID_DOWN_MS);
+                window.setTimeout(() => {
+                    f.root.classList.add('leaving');
+                    window.setTimeout(() => f.root.remove(), 900);
+                }, RAID_DOWN_MS);
+            } else {
+                f.root.classList.add('leaving');
+                window.setTimeout(() => f.root.remove(), 900);
+            }
+        }
+        const held = now < this.raidHoldUntil;
         for (const id of line) if (!this.raidEls.has(id)) {
             const hero = state.adventurers.find(a => a.id === id);
             if (!hero) continue;
             const f = this.raidFighter(hero);
             this.raidEls.set(id, f);
             this.allyLayer.appendChild(f.root);
-            enter(f.root, 0, 0.55);
-        }
-        for (const [id, f] of this.raidEls) if (!line.includes(id)) {
-            this.raidEls.delete(id);
-            f.root.classList.add('leaving');
-            window.setTimeout(() => f.root.remove(), 900);
+            if (held) f.held = true;
+            enter(f.root, held ? (this.raidHoldUntil - now) / 1000 : 0, 0.55, 1);
         }
         // The formation follows the raid's party size, so it holds still while heroes rotate.
         this.allyLayer.dataset.party = String(def.party);
@@ -607,7 +631,9 @@ export class CombatView {
             const f = this.raidEls.get(id);
             const hero = state.adventurers.find(a => a.id === id);
             if (!f || !hero) return;
-            f.root.dataset.slot = String(i);
+            // While a fallen hero is still showing, everyone keeps the place they had.
+            if (!held || !f.root.dataset.slot || f.held) f.root.dataset.slot = String(i);
+            if (!held) f.held = false;
             f.root.classList.toggle('front', i === 0);
             f.root.classList.toggle('viewer', id === viewer.id);
             const stats = fightStats(state, hero);
