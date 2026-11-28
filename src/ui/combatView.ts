@@ -5,11 +5,14 @@ import type {AbilityEffect} from '../engine/types';
 import {monsterKit} from '../engine/abilities';
 import {heroAttackUrl, heroPortrait, heroSpriteHeadroom, heroSpriteUrl} from './portraits';
 import {burnDps, shockFactor} from '../engine/ailments';
-import type {Adventurer, Ailments, GameState} from '../engine/types';
+import type {Adventurer, Ailments, GameState, MonsterState, RaidAttempt} from '../engine/types';
+interface RaidFighter {root: HTMLElement, hp: HTMLElement, hpNum: HTMLElement, ward: HTMLElement, wardNum: HTMLElement, wardRow: HTMLElement, ail: HTMLElement, name: string}
 import {h, shortNumber} from './dom';
 import {classIcon, monsterIcon} from './icons';
 import {fightLayout, monsterArtUrl, monsterHeadroom} from './monsterArt';
 import {backgroundFloor, backgroundUrl} from './backgrounds';
+import {heroRaid} from '../engine/raids';
+import {raids, type RaidDef} from '../data/raids';
 
 // A small arena for the run panel: the adventurer on the left, the encounter's monsters on the
 // right, and floating numbers for every hit, miss and block. It is one persistent element, moved
@@ -77,6 +80,11 @@ function renderAilments(el: HTMLElement, a: Ailments | undefined, extra: [string
 
 // The guild background's fade (style.css .arena-bg transition) plus a little slack.
 const GUILD_FADE_MS = 900;
+// Raid victory timing, in ms after the killing blow: the last hits land, then the boss falls, then
+// the banner. main.ts owns the rest (the story and the hand back to the map).
+export const VICTORY_SLAIN_AT = 700;
+export const VICTORY_BANNER_AT = 2700;
+
 export class CombatView {
     readonly el: HTMLElement;
     private readonly heroEl: HTMLElement;
@@ -106,6 +114,15 @@ export class CombatView {
     private readonly bgQuest: HTMLImageElement;
     private readonly bgGuild: HTMLImageElement;
     private readonly monsterLayer: HTMLElement;
+    // In a raid, the other heroes fighting the same boss, stacked behind the hero on show.
+    private readonly allyLayer: HTMLElement;
+    // Raid mode (the viewed hero is in a raid attempt): one shared scene whichever raid hero is
+    // selected. Every hero in the line stands in the ally layer (the usual hero is hidden), the
+    // queue and the recovering heroes sit in a strip along the bottom, and only the selected
+    // hero's hits on the boss show numbers.
+    private raidMode = false;
+    private raidSig = '';
+    private readonly raidEls = new Map<string, RaidFighter>();
     private readonly overlay: HTMLElement;
     private readonly floaters: HTMLElement;
     private cards = new Map<number, MonsterCard>();
@@ -161,6 +178,7 @@ export class CombatView {
             this.heroAil,
         );
         this.monsterLayer = h('div', {class: 'monsters'});
+        this.allyLayer = h('div', {class: 'allies', 'aria-label': 'Raid heroes'});
         this.overlay = h('div', {class: 'arena-overlay'});
         this.floaters = h('div', {class: 'floaters', 'aria-hidden': 'true'});
         this.recover = h('button', {class: 'btn small primary'}) as HTMLButtonElement;
@@ -178,7 +196,7 @@ export class CombatView {
         this.bgQuest = h('img', {class: 'arena-bg', alt: '', draggable: 'false'}) as HTMLImageElement;
         this.bgGuild = h('img', {class: 'arena-bg guild', alt: '', draggable: 'false'}) as HTMLImageElement;
         this.el = h('div', {class: 'arena', role: 'group', 'aria-label': 'Combat view'},
-            this.bgQuest, this.bgGuild, this.heroEl, this.monsterLayer, this.floaters, this.overlay, this.recoverCard, this.expand);
+            this.bgQuest, this.bgGuild, this.allyLayer, this.heroEl, this.monsterLayer, this.floaters, this.overlay, this.recoverCard, this.expand);
     }
 
     // Runs `fn` `ms` later on the view's timeline (slowed by the dilation), unless reset() comes
@@ -402,9 +420,13 @@ export class CombatView {
         if (rate !== 1) for (const a of el.getAnimations()) a.playbackRate = rate;
     }
 
-    update(state: GameState, adventurer: Adventurer) {
+    // `raid` overrides the hero's live raid: after a kill, main.ts passes the attempt as it stood at
+    // the killing blow so the scene holds for the victory.
+    update(state: GameState, adventurer: Adventurer, raid = heroRaid(state, adventurer.id)) {
+        if (raid) { this.updateRaid(state, adventurer, raid.def, raid.attempt); return; }
+        if (this.raidMode) this.leaveRaidMode();
         const runQuest = adventurer.run ? quests[adventurer.run.questKey] : undefined;
-        const hasBg = this.setBackground(this.bgQuest, runQuest?.endless?.baseKey ?? runQuest?.key ?? '');
+        const hasBg = this.setBackground(this.bgQuest, runQuest?.endless?.baseKey ?? (runQuest?.raid ? raids[runQuest.raid].home : runQuest?.key) ?? '');
         const hasGuild = this.setBackground(this.bgGuild, 'guild');
         this.el.classList.toggle('has-bg', hasBg);
         // Another hero, or a new run for this one (sent out, restarted, or a contract), starts clean.
@@ -528,6 +550,153 @@ export class CombatView {
                 this.monsterLayer.replaceChildren();
                 this.encounterSig = '';
             }
+        }
+    }
+
+    // The shared raid scene. `viewer` is the selected hero: only their hits on the boss show numbers.
+    private updateRaid(state: GameState, viewer: Adventurer, def: RaidDef, attempt: RaidAttempt) {
+        const sig = `${def.key}:${attempt.startedAt}`;
+        if (!this.raidMode || sig !== this.raidSig) {
+            this.reset();
+            this.raidMode = true;
+            this.raidSig = sig;
+            this.runSig = '';
+            this.raidEls.clear();
+            this.allyLayer.replaceChildren();
+        }
+        this.adventurerId = viewer.id;
+        this.heroName = viewer.name;
+        this.el.classList.add('raid');
+        this.el.classList.toggle('has-bg', this.setBackground(this.bgQuest, def.home));
+        this.el.classList.remove('at-guild');
+        this.heroEl.hidden = true;
+        this.overlay.hidden = true;
+        this.resting = false;
+        this.restingSince = null;
+        this.idleSince = null;
+        // The boss (and any adds) from the attempt itself.
+        const keys = [...attempt.lineup, ...(attempt.adds ?? [])];
+        const cardSig = `raid:${sig}:${keys.join(',')}`;
+        if (cardSig !== this.encounterSig) {
+            const fresh = this.encounterSig.slice(0, this.encounterSig.lastIndexOf(':')) !== cardSig.slice(0, cardSig.lastIndexOf(':'));
+            this.encounterSig = cardSig;
+            this.buildMonsters(keys, true, true, fresh);
+        }
+        // A slain boss stays in the attempt at 0 life: its card shows as defeated. The boss's card is
+        // marked so it stands clear of the heroes and keeps its full look until its death throes.
+        this.cards.get(attempt.monsters[0]?.slot ?? 0)?.root.classList.add('raidboss');
+        this.syncCards(attempt.monsters.filter(m => m.hp > 0));
+        // The line: heroes walk in from the left and, once down, fade out walking back left.
+        const line = attempt.line;
+        for (const id of line) if (!this.raidEls.has(id)) {
+            const hero = state.adventurers.find(a => a.id === id);
+            if (!hero) continue;
+            const f = this.raidFighter(hero);
+            this.raidEls.set(id, f);
+            this.allyLayer.appendChild(f.root);
+            enter(f.root, 0, 0.55);
+        }
+        for (const [id, f] of this.raidEls) if (!line.includes(id)) {
+            this.raidEls.delete(id);
+            f.root.classList.add('leaving');
+            window.setTimeout(() => f.root.remove(), 900);
+        }
+        // The formation follows the raid's party size, so it holds still while heroes rotate.
+        this.allyLayer.dataset.party = String(def.party);
+        line.forEach((id, i) => {
+            const f = this.raidEls.get(id);
+            const hero = state.adventurers.find(a => a.id === id);
+            if (!f || !hero) return;
+            f.root.dataset.slot = String(i);
+            f.root.classList.toggle('front', i === 0);
+            f.root.classList.toggle('viewer', id === viewer.id);
+            const stats = fightStats(state, hero);
+            f.hp.style.width = `${100 * Math.max(0, hero.hp) / Math.max(1, stats.maxHealth)}%`;
+            f.hpNum.textContent = `${shortNum(Math.max(0, hero.hp))} / ${shortNum(stats.maxHealth)}`;
+            f.wardRow.hidden = stats.maxWard <= 0;
+            f.ward.style.width = `${100 * Math.max(0, Math.min(stats.maxWard, hero.ward ?? 0)) / Math.max(1, stats.maxWard)}%`;
+            f.wardNum.textContent = `${shortNum(Math.max(0, Math.min(stats.maxWard, hero.ward ?? 0)))} / ${shortNum(stats.maxWard)}`;
+            renderAilments(f.ail, hero.activity.kind === 'fighting' ? hero.activity.heroAilments : undefined);
+        });
+    }
+
+    private raidFighter(hero: Adventurer): RaidFighter {
+        const sprite = heroSpriteUrl(hero);
+        const attack = sprite ? heroAttackUrl(hero) : undefined;
+        const hp = h('span'), hpNum = h('span', {class: 'hpnum'}), ward = h('span'), wardNum = h('span', {class: 'hpnum'});
+        const wardRow = h('div', {class: 'bar ward'}, ward, wardNum);
+        const ail = h('div', {class: 'ails'});
+        const avatar = h('div', {class: 'avatar' + (sprite ? ' sprite' : '')},
+            ...(sprite ? [h('img', {src: sprite, alt: '', draggable: 'false'}), attack ? h('div', {class: 'swing', style: `background-image:url(${attack})`}) : null] : [heroPortrait(hero) ?? classIcon(hero.classKey)]));
+        const root = h('div', {class: 'fighter hero raidfighter' + (sprite ? ' has-art' : ''), 'data-head': String(sprite ? heroSpriteHeadroom(hero) : 0)},
+            avatar, h('div', {class: 'fname'}, hero.name), h('div', {class: 'bar'}, hp, hpNum), wardRow, ail);
+        return {root, hp, hpNum, ward, wardNum, wardRow, ail, name: hero.name};
+    }
+
+    // The raid victory, t ms after the killing blow (null ends it): the boss's death throes from
+    // SLAIN_AT, then a banner across the field from BANNER_AT until main.ts ends it.
+    private victoryEl: HTMLElement | null = null;
+    private slainSig = '';
+    raidVictory(t: number | null, info?: {name: string, slot: number, lines: string[], leaving?: boolean}) {
+        if (t === null || !info) {
+            this.victoryEl?.remove();
+            this.victoryEl = null;
+            this.slainSig = '';
+            return;
+        }
+        const card = this.cards.get(info.slot)?.root;
+        if (t >= VICTORY_SLAIN_AT && card && this.slainSig !== this.raidSig) {
+            this.slainSig = this.raidSig;
+            card.classList.add('raidslain');
+            card.appendChild(h('div', {class: 'raidburst', 'aria-hidden': 'true'}));
+        }
+        if (t >= VICTORY_BANNER_AT && !this.victoryEl) {
+            this.victoryEl = h('div', {class: 'raidvictory', role: 'status'},
+                h('div', {class: 'rv-band'},
+                    h('div', {class: 'rv-title'}, 'Victory'),
+                    h('div', {class: 'rv-sub'}, `${info.name} is defeated`),
+                    ...info.lines.map(l => h('div', {class: 'rv-loot'}, l))));
+            this.el.appendChild(this.victoryEl);
+        }
+        this.victoryEl?.classList.toggle('out', !!info.leaving);
+    }
+
+    private leaveRaidMode() {
+        this.raidVictory(null);
+        this.raidMode = false;
+        this.raidSig = '';
+        this.raidEls.clear();
+        this.allyLayer.replaceChildren();
+        this.heroEl.hidden = false;
+        this.el.classList.remove('raid');
+        this.encounterSig = '';
+        this.cards.clear();
+        this.monsterLayer.replaceChildren();
+        this.adventurerId = null;
+    }
+
+    // Monster cards follow the fight's monsters (bars, marks, ailments), unless a hit number holds them.
+    private syncCards(list: MonsterState[]) {
+        const alive = new Map(list.map((m, i) => [m.slot ?? i, m]));
+        const front = list[0]?.slot ?? 0;
+        const now = viewTime();
+        for (const [slot, card] of this.cards) {
+            const m = alive.get(slot);
+            if (m && m.hp > 0) card.root.classList.remove('dead');
+            if (now < card.holdUntil) continue;
+            const marks: [string, string][] = [];
+            if (m && shielded(m, list)) marks.push(['shielded', 'Shielded']);
+            const will = m ? willFactor(m) : 1;
+            if (will > 1) marks.push(['will', `Will +${Math.round(100 * (will - 1))}%`]);
+            if (m?.guard) marks.push(['guard', `Guard ${Math.round(100 * m.guard.amount)}%`]);
+            if (m?.evade) marks.push(['evade', `Evade +${Math.round(100 * m.evade.amount)}%`]);
+            if (m?.ward) marks.push(['ward', `Ward ${shortNum(m.ward)}`]);
+            renderAilments(card.ail, m?.ailments, marks);
+            card.root.classList.toggle('dead', !m);
+            card.root.classList.toggle('front', !!m && slot === front);
+            card.bar.style.width = m ? `${100 * Math.max(0, m.hp) / m.maxHp}%` : '0%';
+            if (m) card.maxHp = m.maxHp;
+            card.hpNum.textContent = m ? `${shortNum(m.hp)} / ${shortNum(m.maxHp)}` : 'Defeated';
         }
     }
 
@@ -674,7 +843,9 @@ export class CombatView {
                 for (const e of blow) scale.set(e, 1.5 + 0.5 * t);
             }
         }
-        for (const e of list) this.event(e, scale.get(e) ?? 1);
+        for (const e of list) {
+            this.event(e, scale.get(e) ?? 1);
+        }
     }
 
     // Shows one combat event: a floating number or word on whoever it happened to.
@@ -682,8 +853,9 @@ export class CombatView {
         if (!this.el.isConnected) {
             return;
         }
-        const target = e.side === 'hero' ? this.heroEl : this.cards.get(e.slot)?.root;
-        const attacker = e.side === 'hero' ? this.cards.get(e.slot)?.root : this.heroEl;
+        const heroNode = this.raidMode ? this.raidEls.get(e.adventurerId)?.root : this.heroEl;
+        const target = e.side === 'hero' ? heroNode : this.cards.get(e.slot)?.root;
+        const attacker = e.side === 'hero' ? this.cards.get(e.slot)?.root : heroNode;
         if (!target) {
             return;
         }
@@ -715,7 +887,7 @@ export class CombatView {
             return;
         }
         const fx = e.side === 'hero' && (e.hitIndex ?? 0) === 0 ? this.pendingFx.get(e.slot) : undefined;
-        if (fx && e.kind !== 'miss') this.abilityFx(this.heroEl, fx.effect, fx.scale, fx.basic);
+        if (fx && e.kind !== 'miss' && heroNode) this.abilityFx(heroNode, fx.effect, fx.scale, fx.basic);
         if (e.side === 'hero' && (e.hitIndex ?? 0) === 0) this.pendingFx.delete(e.slot);
         if (e.kind === 'ailment') {
             const word = AILMENT_WORDS[e.ailment ?? 'chill'];
@@ -753,6 +925,8 @@ export class CombatView {
         if (e.kind !== 'hit' || e.hpAfter === undefined) {
             return;
         }
+        // Raid heroes' bars follow the state each frame.
+        if (this.raidMode && e.side === 'hero') return;
         const delay = hitDelay(e.hitIndex ?? 0);
         // The card is the one this hit landed on: if the next encounter builds new cards before a
         // late number plays, the number doesn't touch them.
@@ -793,7 +967,7 @@ export class CombatView {
     private logEvent(e: CombatEvent) {
         if (!this.log.isConnected || (e.hitIndex ?? 0) > 0 && e.kind !== 'hit') return;
         const foe = this.cards.get(e.slot)?.name ?? 'A monster';
-        const hero = this.heroName;
+        const hero = (this.raidMode ? this.raidEls.get(e.adventurerId)?.name : undefined) ?? this.heroName;
         const amount = shortNumber(Math.round((e.amount ?? 0) + (e.ward ?? 0)));
         const crit = e.critLevels ? ` (crit${e.critLevels > 1 ? ' ×' + e.critLevels : ''})` : '';
         const type = e.damageType && e.damageType !== 'physical' ? ` ${e.damageType}` : '';
@@ -826,7 +1000,7 @@ export class CombatView {
         const spread = (hitIndex % 2 ? 1 : -1) * Math.ceil(hitIndex / 2) * 16;
         // On the hero each kind of result starts apart and flies its own way (see FLOAT_DIRS), so a
         // block, a dodge, a reflection and the damage numbers don't pile up.
-        const dir = target === this.heroEl ? floatDir(typeof text === 'string' ? text : '', cls) : null;
+        const dir = target === this.heroEl || target.classList.contains('raidfighter') ? floatDir(typeof text === 'string' ? text : '', cls) : null;
         const [ox, oy] = dir ? FLOAT_DIRS[dir].start : [0, 0];
         const x = (box.left - arena.left + box.width / 2) / k + spread + ox + (Math.random() - 0.5) * (dir && dir !== 'up' ? 14 : 30);
         // Numbers start just above the visible head, not the sprite's transparent top rows. A

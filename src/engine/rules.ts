@@ -1,4 +1,5 @@
 import type {AdventurerStats} from './stats';
+import {EROSION_CAP, EROSION_EVERY, EROSION_PER_STACK} from '../data/raids';
 import type {QuestDef, QuestRule} from './types';
 
 // Area rules: punishing mechanics a whole quest runs under (the tier 5 areas), or that a modifier
@@ -62,4 +63,25 @@ export function corrode(stats: AdventurerStats, stacks: number): AdventurerStats
     const resist = {...stats.resist};
     for (const [e, v] of Object.entries(stats.resist) as [keyof AdventurerStats['resist'], number][]) resist[e] = v > 0 ? v * f : v;
     return {...stats, evasion: stats.evasion * f, armor: stats.armor * f, maxWard: stats.maxWard * f, blockChance: stats.blockChance * f, resist};
+}
+
+// Raid Erosion (data/raids.ts): every EROSION_EVERY seconds of a raid fight adds a stack, and each
+// stack lowers every defensive layer by the same share: armor, evasion, block, chance to dodge,
+// resistances, max life, max ward, life regen, leech, life on hit and ward gains.
+export function erosionStacks(fightSeconds: number): number {
+    return Math.floor(Math.max(0, fightSeconds) / EROSION_EVERY);
+}
+export function erosionFactor(stacks: number): number {
+    return 1 - Math.min(EROSION_CAP, EROSION_PER_STACK * Math.max(0, stacks));
+}
+export function erode(stats: AdventurerStats, stacks: number): AdventurerStats {
+    if (stacks <= 0) return stats;
+    const f = erosionFactor(stacks);
+    const resist = {...stats.resist};
+    for (const [e, v] of Object.entries(stats.resist) as [keyof AdventurerStats['resist'], number][]) resist[e] = v > 0 ? v * f : v;
+    const gear = {...stats.gear};
+    for (const key of ['dodgeChance', 'wardOnBlock', 'wardOnBlockPercent', 'wardOnDodge', 'wardOnDodgePercent'] as const) if (gear[key]) gear[key] = gear[key]! * f;
+    return {...stats, armor: stats.armor * f, evasion: stats.evasion * f, blockChance: stats.blockChance * f, resist, gear,
+        maxHealth: Math.max(1, stats.maxHealth * f), maxWard: stats.maxWard * f, lifeRegen: stats.lifeRegen * f, lifeLeech: stats.lifeLeech * f,
+        lifeOnHit: stats.lifeOnHit * f, hpLostAsWard: stats.hpLostAsWard * f};
 }

@@ -106,6 +106,22 @@ function endlessTrophy(questKey: string, name: string, bronzeFame: number): Trop
     };
 }
 
+// The raid banner: a tier for each raid boss beaten (each opens only after the one before), always
+// in effect like the Endless banners. Each tier pays that raid's fame (see data/raids.ts).
+const RAID_REWARD = [0.1, 0.2, 0.3, 0.4];
+// Kept in step with each raid's fame in data/raids.ts (not imported, to keep this file free of raid data).
+const RAID_FAME = [100, 240, 500, 1000];
+const raidBanner: TrophyDef = {
+    key: 'raid-banner',
+    kind: 'endless',
+    name: 'Raidbreaker\'s Banner',
+    goal: t => `Defeat ${t} raid boss${t === 1 ? '' : 'es'}`,
+    tiers: RAID_REWARD.map((r, i) => ({target: i + 1, fame: RAID_FAME[i], bonus: {extraRewardChance: r}})),
+    value: s => Object.values(s.raids ?? {}).filter(r => r.kills > 0).length,
+    relevant: s => !!s.raids,
+    bonusText: b => `+${pct(b.extraRewardChance ?? 0)} extra reward chance in every quest`,
+};
+
 const CLASS_FAME = [5, 15, 30, 50];
 // Classes from tier 3 up are hired at higher levels, so their first tiers start later.
 const targetsFor = (tier: number) => tier >= 3 ? [30, 45, 60, 75] : [5, 25, 50, 75];
@@ -170,6 +186,7 @@ export const trophyList: TrophyDef[] = [
     endlessTrophy('ironboundFoundry', 'Iron Banner', 25),
     endlessTrophy('skyspireAerie', 'Gale Banner', 25),
     endlessTrophy('shatteredThrone', 'Banner of Ages', 40),
+    raidBanner,
     classTrophy('warrior', "Warlord's Banner", stat({maxHealth: [10, 20, 50, 100], increasedMaxHealth: five})),
     classTrophy('ranger', "Pathfinder's Quiver", stat({accuracy: [5, 10, 20, 40], increasedAccuracy: five})),
     classTrophy('priest', "Oracle's Censer", stat({ward: [5, 10, 20, 30], increasedWard: five})),

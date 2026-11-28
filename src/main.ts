@@ -3,13 +3,13 @@ import {isPremium, materialOrder, requireMaterial} from './data/materials';
 import {classes, endlessKey, questHiddenOnMap, questOrder, questShape, quests, unlockKeys, unlockMet, unlockQuestNames} from './data/quests';
 import {devDrop, devPremiumDrop, getAutoRecoverBudget, getRecoverCost, recoverInstantly, drainCombatEvents, drainPortalEvents, pendingExtraFight, drainContractEvents, drainDropEvents, hasPendingCombatEvents, setLeaveGate, tick, TICK_SECONDS} from './engine/runner';
 import {ensureGuildContracts, ensurePersonalContract} from './engine/contracts';
-import {CombatView, setCombatSpeed, timeScale} from './ui/combatView';
+import {CombatView, setCombatSpeed, timeScale, VICTORY_BANNER_AT} from './ui/combatView';
 import {closePreview, openPreview, previewOpen} from './ui/preview';
 import {backgroundUrl} from './ui/backgrounds';
 import {clearSave, exportSave, importSave, loadGame, saveGame} from './engine/save';
 import {addMaterial, checkProgress, nextExpansion, createNewGame, getQuestProgress, isModifierUnlocked, isQuestCleared, isQuestUnlocked} from './engine/state';
 import {getCachedStats, invalidateStats, levelCap, totalXpForLevel} from './engine/stats';
-import type {Adventurer, GameState, QuestDef, Tier} from './engine/types';
+import type {Adventurer, GameState, QuestDef, RaidAttempt, Tier} from './engine/types';
 import {adoptHandlers, fontZoomFix, h, shortNumber, svg, type Listened} from './ui/dom';
 import {heroPortrait} from './ui/portraits';
 import {exportBuild} from './engine/buildExport';
@@ -17,6 +17,8 @@ import {classIcon, materialIcon} from './ui/icons';
 import {renderMaterialDetail} from './ui/materialDetail';
 import {trophies, trophyList, trophyTierName} from './data/trophies';
 import {questStory} from './data/story';
+import {raidList, raidOfQuest, raidQuestKey, raids} from './data/raids';
+import {drainRaidEvents, heroRaid, raidNow, type RaidEvent, raidBoss, raidReady, raidSecondsAway, raidSecondsLeft, raidUnlocked} from './engine/raids';
 import {salvageLevel, salvageVisible} from './engine/salvage';
 import {BENCH_PRICE, hasBench, setHoldLevelRestock, shopStock} from './engine/shop';
 import {portalSecondsLeft} from './engine/portal';
@@ -37,6 +39,7 @@ const glyphs = {
     peddler: '<svg viewBox="0 0 32 32"><path d="M4 22h18l3-9H8"/><path d="M8 13 6 7H3"/><circle cx="9" cy="26" r="2"/><circle cx="20" cy="26" r="2"/><path d="M12 13l3-5 3 5"/></svg>',
     map: '<svg viewBox="0 0 32 32"><path d="M4 8l7-3 10 3 7-3v19l-7 3-10-3-7 3z"/><path d="M11 5v19M21 8v19"/></svg>',
     battle: '<svg viewBox="0 0 32 32"><path d="M5 5l15 15M27 5 12 20"/><path d="M17 23l6-6M9 17l6 6"/><path d="M21 21l5 5M11 21l-5 5"/></svg>',
+    raid: '<svg viewBox="0 0 32 32"><path d="M9 6c-3 3-4 8-2 12l3 3v5h12v-5l3-3c2-4 1-9-2-12"/><path d="M9 6l3 5M23 6l-3 5"/><circle cx="12.5" cy="16" r="2"/><circle cx="19.5" cy="16" r="2"/><path d="M14 26v-3M18 26v-3"/></svg>',
     lock: '<svg viewBox="0 0 32 32"><rect x="8" y="14" width="16" height="13" rx="2"/><path d="M11 14v-4a5 5 0 0 1 10 0v4"/></svg>',
 };
 // Each area's badge: a glyph and a color, so the map reads at a glance. Unknown areas fall back to a flag.
@@ -64,7 +67,7 @@ const sites = {
     merchant: {x: 220, y: 20},
     salvage: {x: 110, y: 395},
     // The travelling peddler stops between Bramble Road and the tier 2 areas.
-    peddler: {x: 505, y: 260},
+    peddler: {x: 465, y: 260},
 };
 // Areas still to come, shown only with the layout preview (Dev menu): tier 4, the four tier 5
 // areas around the final one, and room for more guild buildings.
@@ -136,8 +139,19 @@ app.append(hud, map);
 
 // ---------------- HUD ----------------
 
+// The community Discord: a small brand-colored button before the title, opening in a new tab.
+const DISCORD_URL = 'https://discord.gg/HCd6RBsTBt';
+const DISCORD_LOGO = 'M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z';
+function discordLink() {
+    const a = h('a', {class: 'discordlink', href: DISCORD_URL, target: '_blank', rel: 'noopener noreferrer',
+        title: 'Join the Guildwright Discord', 'aria-label': 'Join the Guildwright Discord (opens in a new tab)'});
+    a.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="${DISCORD_LOGO}"/></svg>`;
+    return a;
+}
+
 function renderHud() {
     hud.replaceChildren(
+        discordLink(),
         h('div', {class: 'hud-title'}, 'Guildwright'),
         h('div', {class: 'hud-stat'}, h('span', {class: 'label'}, 'Gold'), h('span', {class: 'value', id: 'hud-gold'}, shortNumber(state.gold))),
         h('div', {class: 'hud-stat'}, h('span', {class: 'label'}, 'Fame'), h('span', {class: 'value', id: 'hud-fame'}, shortNumber(state.fame))),
@@ -236,8 +250,9 @@ function updateHudActions() {
         if (key === 'quest') {
             const qk = hudQuestKey();
             el.hidden = !qk;
-            el.classList.toggle('open', !!qk && ui.panel?.kind === 'quest' && ui.panel.key === qk);
-            const label = qk ? `${quests[qk].name} (Q)` : 'Quest (Q)';
+            const rk = qk ? quests[qk]?.raid : undefined;
+            el.classList.toggle('open', !!qk && (rk ? ui.panel?.kind === 'raid' && ui.panel.key === rk : ui.panel?.kind === 'quest' && ui.panel.key === qk));
+            const label = rk ? `${raids[rk].name} raid (Q)` : qk ? `${quests[qk].name} (Q)` : 'Quest (Q)';
             if (el.title !== label) { el.title = label; el.setAttribute('aria-label', label); }
             continue;
         }
@@ -328,7 +343,7 @@ function devMenu(): HTMLElement {
         dropToasts = [];
         window.clearTimeout(toastTimer); toastEl?.remove(); toastEl = null;
         userPanned = false;
-        drainDropEvents(); drainCombatEvents(); drainContractEvents(); drainPortalEvents();
+        drainDropEvents(); drainCombatEvents(); drainContractEvents(); drainPortalEvents(); drainRaidEvents();
         guideSig = '';
         devOpen = false;
         renderAll();
@@ -374,7 +389,7 @@ function devMenu(): HTMLElement {
             for (const key of ['amberKey', 'graveKey', 'cogKey', 'galeKey']) addMaterial(state, key, 1);
             renderAll();
         }}, 'Give one of each key'),
-        h('button', {class: 'btn', title: 'Meets every quest\'s unlock (earlier clears and fame), unlocks every modifier, reveals every encounter and reward pool, and opens the Shattered Throne portal for 60 minutes', onclick: () => {
+        h('button', {class: 'btn', title: 'Meets every quest\'s unlock (earlier clears and fame), unlocks every modifier, reveals every encounter and reward pool (raid uniques too), skips every story beat, and opens the Shattered Throne portal for 60 minutes', onclick: () => {
             for (const key of questOrder) {
                 const quest = quests[key];
                 for (const a of unlockKeys(quest)) if (!state.achievements.includes(a)) state.achievements.push(a);
@@ -389,8 +404,15 @@ function devMenu(): HTMLElement {
                 if (quest.boss) { progress.legendaryRevealed = true; progress.bossFought = true; }
             }
             state.portal = {openUntil: Math.max(state.portal?.openUntil ?? 0, state.time + 60 * 60)};
+            // Every raid's unique pool shows, as if each unique had dropped.
+            state.uniquesFound = [...new Set([...(state.uniquesFound ?? []), ...raidList.flatMap(r => r.pool)])];
+            // Every story beat counts as seen, so unlocking doesn't set off a queue of them.
+            const g = state.guide ??= {};
+            g.storySeeded = true;
+            g.seen = {...g.seen, ...Object.fromEntries(dialogs.filter(d => d.story).map(d => [d.key, true]))};
             renderAll();
-            showToast('Every quest, modifier, encounter and reward pool is unlocked. The portal is open for 60 minutes.');
+            renderDialog();
+            showToast('Every quest, modifier, encounter and reward pool is unlocked, and every story beat is marked seen. The portal is open for 60 minutes.');
         }}, 'Unlock all quests and modifiers'),
         h('button', {class: 'btn', title: 'Sets every trophy to its top tier and adds the fame those tiers give', onclick: () => {
             state.trophies ??= {};
@@ -449,7 +471,9 @@ function heroBar(): HTMLElement {
                 // An endless run shows on its base quest's panel.
                 const questKey = lastQuest ? quests[lastQuest]?.endless?.baseKey ?? lastQuest : undefined;
                 if (ui.panel?.kind === 'adventurer' && questKey && !(isNarrow() && (ui.benchOpen || ui.shopOpen))) {
-                    openPanel({kind: 'quest', key: questKey});
+                    // A raid hero's quest is the raid: its own panel, not the stand-in quest behind it.
+                    const raidKey = quests[questKey]?.raid;
+                    openPanel(raidKey ? {kind: 'raid', key: raidKey} : {kind: 'quest', key: questKey});
                     return;
                 }
                 if (!ui.runPanel && hero.run && hero.assignment) ui.runPanel = hero.id;
@@ -559,6 +583,7 @@ let benchSiteEl: HTMLElement | null = null;
 let guildSiteEl: HTMLElement | null = null;
 let merchantEl: HTMLElement | null = null;
 let peddlerEl: HTMLElement | null = null;
+const raidSiteEls: Record<string, HTMLElement> = {};
 
 // Narrow screens only have room for one panel at a time.
 const isNarrow = () => window.innerWidth < 900;
@@ -657,6 +682,16 @@ function buildMap() {
         h('div', {class: 'name'}, 'Travelling peddler'),
         h('div', {class: 'sub'}, ''),
     );
+    // Raid bosses: no roads, shown once unlocked (always while editing the layout).
+    const raidEls = raidList.map(r => {
+        const el = h('button', {class: 'site raid', 'data-key': raidQuestKey(r.key), style: pos(r.mapPosition) + ';--site:#8b2b2b', onclick: () => openPanel({kind: 'raid', key: r.key})},
+            siteGlyph(`raid-${r.key}`, glyphs.raid),
+            h('div', {class: 'name'}, r.name),
+            h('div', {class: 'raidbar', hidden: true}, h('span')),
+            h('div', {class: 'sub'}, ''));
+        raidSiteEls[r.key] = el;
+        return el;
+    });
     const questEls = questOrder.map(key => {
         const quest = quests[key];
         const el = h('button', {class: 'site', 'data-key': key, hidden: !questShown(key), style: pos(quest.mapPosition) + `;--site:${questLooks[key]?.color ?? '#7a6a58'}`, onclick: () => openPanel({kind: 'quest', key})});
@@ -676,7 +711,7 @@ function buildMap() {
         h('div', {class: 'sub'}, f.sub),
     )) : [];
     const groundEl = h('img', {class: 'ground', src: mapGroundUrl, alt: '', draggable: 'false', style: `left:${GROUND.x}px;top:${GROUND.y}px;width:${GROUND.w}px;height:${GROUND.h}px`});
-    canvas.replaceChildren(groundEl, terrainEl, sceneryEl(), roadEl, guild, bench, merchantEl, salvageEl, peddlerEl, ...questEls, ...future, ...tokenEls);
+    canvas.replaceChildren(groundEl, terrainEl, sceneryEl(), roadEl, guild, bench, merchantEl, salvageEl, peddlerEl, ...raidEls, ...questEls, ...future, ...tokenEls);
     clampPan();
 }
 
@@ -731,7 +766,7 @@ function sceneryEl(): HTMLElement {
     }));
 }
 function terrainArt(): string {
-    const points = [...Object.values(sites), ...questOrder.map(k => quests[k].mapPosition).filter(Boolean)];
+    const points = [...Object.values(sites), ...questOrder.map(k => quests[k].mapPosition).filter(Boolean), ...raidList.map(r => r.mapPosition)];
     const washes = questOrder.filter(k => quests[k].mapPosition && questLooks[k]).map(k => {
         const p = quests[k].mapPosition;
         return `<circle cx="${p.x}" cy="${p.y}" r="120" fill="url(#wash-${k})"/>`;
@@ -789,7 +824,7 @@ function mapReveal(): {shown: Set<string>, open: Set<string>} | null {
 }
 function mapRevealKey(): string {
     const r = mapReveal();
-    return r ? [...r.shown].sort().join(',') + '|' + [...r.open].sort().join(',') : 'all';
+    return (r ? [...r.shown].sort().join(',') + '|' + [...r.open].sort().join(',') : 'all') + '|' + raidList.filter(d => raidUnlocked(state, d.key)).length;
 }
 function questShown(key: string): boolean {
     return mapReveal()?.shown.has(key) ?? true;
@@ -913,13 +948,14 @@ let futureBeforeEdit = false;
 let layoutBar: HTMLElement | null = null;
 let layoutPick: string | null = null;
 let siteDrag: {id: number, key: string, el: HTMLElement, x: number, y: number, ox: number, oy: number, moved: boolean} | null = null;
-type Layout = {sites: Record<string, {x: number, y: number}>, quests: Record<string, {x: number, y: number}>, future: Record<string, {x: number, y: number}>, roads: [string, string, number, boolean?][]};
+type Layout = {sites: Record<string, {x: number, y: number}>, quests: Record<string, {x: number, y: number}>, future: Record<string, {x: number, y: number}>, raids?: Record<string, {x: number, y: number}>, roads: [string, string, number, boolean?][]};
 function currentLayout(): Layout {
     const curves = new Map(roadCurves().map((c, i) => [c.index, i]));
     return {
         sites: Object.fromEntries(Object.entries(sites).map(([k, p]) => [k, {x: p.x, y: p.y}])),
         quests: Object.fromEntries(questOrder.filter(k => quests[k].mapPosition).map(k => [k, {...quests[k].mapPosition}])),
         future: Object.fromEntries(futureSites.map(f => [f.key, {x: f.x, y: f.y}])),
+        raids: Object.fromEntries(raidList.map(r => [r.key, {...r.mapPosition}])),
         // Every road gets an explicit bend, so the curves no longer depend on the roads' order.
         roads: roads.map(([a, b, future], i) => {
             const bend = Math.round(roadBend(i, curves.get(i) ?? i) * 100) / 100;
@@ -930,6 +966,7 @@ function currentLayout(): Layout {
 function applyLayout(l: Layout) {
     for (const [k, p] of Object.entries(l.sites ?? {})) if (k in sites) Object.assign((sites as Record<string, {x: number, y: number}>)[k], p);
     for (const [k, p] of Object.entries(l.quests ?? {})) if (quests[k]?.mapPosition) Object.assign(quests[k].mapPosition, p);
+    for (const [k, p] of Object.entries(l.raids ?? {})) if (raids[k]) Object.assign(raids[k].mapPosition, p);
     for (const [k, p] of Object.entries(l.future ?? {})) { const f = futureSites.find(f => f.key === k); if (f) Object.assign(f, p); }
     if (Array.isArray(l.roads)) roads.splice(0, roads.length, ...l.roads.map(([a, b, bend, future]) => [a, b, future, bend] as [string, string, boolean?, number?]));
 }
@@ -1067,6 +1104,8 @@ function mapSpotOf(hero: GameState['adventurers'][number]): MapSpot {
     const a = hero.activity;
     const assigned = hero.assignment?.questKey;
     const last = mapPlace.get(hero.id);
+    // In a raid: at the raid's site, faded unless fighting.
+    if (assigned && raidOfQuest(assigned)) return {place: assigned, travel: false, faded: a.kind !== 'fighting'};
     if (a.kind === 'fighting') return {place: a.questKey, travel: false, faded: false};
     // Setting out again from where the token already stands: no walk from the guild.
     if (a.kind === 'traveling') return last === a.questKey ? {place: a.questKey, travel: false, faded: false} : {place: a.questKey, travel: true, faded: false};
@@ -1114,6 +1153,24 @@ function updateMap() {
         peddlerEl.style.display = peddlerUnlocked(state) && p ? '' : 'none';
         peddlerEl.className = 'site peddler' + (here ? ' visiting' : ' locked') + (ui.panel?.kind === 'peddler' ? ' open' : '');
         peddlerEl.querySelector('.sub')!.textContent = !p ? '' : here ? `Leaves in ${clock(p.leavesAt! - state.time)}` : `Back in ${clock(p.nextVisit - state.time)}`;
+    }
+    for (const r of raidList) {
+        const el = raidSiteEls[r.key];
+        if (!el) continue;
+        const unlocked = raidUnlocked(state, r.key);
+        el.hidden = !unlocked && !layoutEdit && !showFuture;
+        const attempt = state.raids?.[r.key]?.attempt;
+        const boss = attempt && raidBoss(attempt, r);
+        const ready = raidReady(state, r.key);
+        el.classList.toggle('locked', !unlocked || !ready && !attempt);
+        el.classList.toggle('fighting', !!attempt);
+        el.classList.toggle('open', ui.panel?.kind === 'raid' && ui.panel.key === r.key);
+        const bar = el.querySelector<HTMLElement>('.raidbar')!;
+        bar.hidden = !boss;
+        if (boss) (bar.firstChild as HTMLElement).style.width = `${100 * Math.max(0, boss.hp) / boss.maxHp}%`;
+        const sub = !unlocked ? 'Raid boss' : attempt ? `${clock(raidSecondsLeft(state, r.key))} left` : ready ? `Raid · party of ${r.party}` : `Back in ${clock(raidSecondsAway(state, r.key))}`;
+        const subEl = el.querySelector('.sub')!;
+        if (subEl.textContent !== sub) subEl.textContent = sub;
     }
     for (const key of questOrder) {
         const quest = quests[key];
@@ -1329,12 +1386,73 @@ const battleEl = h('section', {class: 'battleview', 'aria-label': 'Battle view'}
 let stripEl: HTMLElement | null = null;
 let battleFit = '';
 
+// Raid victory (Chris, v372). A kill seen in the battle view holds the raid scene: the last hits
+// land, the boss falls (VICTORY_SLAIN_AT), a victory banner crosses the field (VICTORY_BANNER_AT),
+// the first kill's story opens partway in (STORY_AT), and the view hands back to the selected hero's
+// quest or the map at END_AT, once no dialog is open. Times are ms after the killing blow.
+const VICTORY_STORY_AT = VICTORY_BANNER_AT + 2000;
+const VICTORY_END_AT = VICTORY_BANNER_AT + 4500;
+interface RaidFinale {e: RaidEvent, attempt: RaidAttempt, start: number, storied: boolean}
+let raidFinale: RaidFinale | null = null;
+function finaleFor(heroId: string): {def: typeof raids[string], attempt: RaidAttempt} | undefined {
+    const f = raidFinale;
+    if (!f || ![...f.attempt.line, ...f.attempt.queue, ...f.attempt.down].includes(heroId)) return undefined;
+    return {def: raids[f.e.raid], attempt: f.attempt};
+}
+// The raid the battle view shows for a hero: their live attempt, or a victory still playing out.
+function watchedRaid(heroId: string) {
+    return heroRaid(state, heroId) ?? finaleFor(heroId);
+}
+function startFinale(e: RaidEvent): boolean {
+    const hero = state.adventurers.find(a => a.id === ui.hero) ?? state.adventurers[0];
+    const a = e.snapshot;
+    if (ui.view !== 'battle' || !a || !hero || ![...a.line, ...a.queue, ...a.down].includes(hero.id)) return false;
+    raidFinale = {e, attempt: a, start: performance.now(), storied: false};
+    return true;
+}
+function stepFinale() {
+    const f = raidFinale;
+    if (!f) return;
+    const hero = state.adventurers.find(a => a.id === ui.hero) ?? state.adventurers[0];
+    const t = performance.now() - f.start;
+    // Left the battle view, or switched to a hero who wasn't there: the victory is over for this view.
+    const watching = ui.view === 'battle' && !!hero && !!finaleFor(hero.id);
+    const done = t >= VICTORY_END_AT && !dialogEl?.isConnected;
+    const ids = [...f.attempt.line, ...f.attempt.queue, ...f.attempt.down];
+    const heroes = state.adventurers.filter(a => ids.includes(a.id));
+    if (!watching || done) {
+        // The heroes were held still for the victory: release them now, so the quest starts fresh
+        // (walking in, a short delay) only once the view is back on it.
+        for (const a of heroes) delete a.raidHold;
+        raidFinale = null;
+        combatView.raidVictory(null);
+        // Back to the selected hero's quest if they have one to show, else the map.
+        if (watching && hero && !(hero.assignment && hero.run)) ui.view = 'map';
+        renderAll();
+        if (f.e.first && !f.storied) renderDialog();
+        return;
+    }
+    // Held for as long as the victory is on screen (a story dialog can stretch it).
+    for (const a of heroes) if (a.raidHold !== undefined) a.raidHold = Math.max(a.raidHold, raidNow(state) + 1);
+    const def = raids[f.e.raid];
+    const lines = [`+${shortNumber(f.e.gold ?? 0)} gold${f.e.fame ? ` · +${shortNumber(f.e.fame)} fame` : ''}`, f.e.item ? `Dropped ${f.e.item.name}` : ''].filter(Boolean);
+    combatView.raidVictory(t, {name: def.name, slot: f.attempt.monsters[0]?.slot ?? 0, lines, leaving: t >= VICTORY_END_AT - 400});
+    if (f.e.first && !f.storied && t >= VICTORY_STORY_AT) { f.storied = true; renderDialog(); }
+}
+// The first kill's story waits for its moment in the victory.
+function victoryStoryReady(key: string): boolean {
+    const f = raidFinale;
+    return !f || f.e.raid !== key || performance.now() - f.start >= VICTORY_STORY_AT;
+}
+
 // The battle view shows when chosen and the selected hero has a run to show.
 function battleActive(): boolean {
     if (ui.view !== 'battle') return false;
     const hero = state.adventurers.find(a => a.id === ui.hero) ?? state.adventurers[0];
     // Back on the map once a hero has no run, or is idle at home without a run for their quest
     // (recalled, an endless run done, or unable to pay a new quest's entry fee).
+    // A raid keeps the battle view up for as long as the attempt runs, whatever its hero is doing.
+    if (hero && watchedRaid(hero.id)) return true;
     if (!hero?.run || hero.activity.kind === 'idle' && hero.assignment?.questKey !== hero.run.questKey) {
         ui.view = 'map';
         return false;
@@ -1376,14 +1494,19 @@ function updateCombatView() {
     // Events first, on the cards they happened to: at high speed one frame can hold the end of one
     // fight and the start of the next, and the last kill must not land on the next fight's monsters.
     // At high speed only the latest events can be seen anyway.
-    combatView.events(events.filter(e => e.adventurerId === hero.id).slice(-12));
-    combatView.update(state, hero);
+    // A raid shows one shared scene: every fighting hero's events and numbers, with the boss's casts taken once, from the front hero's fight.
+    const raid = watchedRaid(hero.id);
+    combatView.events(raid
+        ? events.filter(e => raid.attempt.line.includes(e.adventurerId) && (e.kind !== 'cast' || e.side === 'hero' || e.adventurerId === raid.attempt.line[0])).slice(-48)
+        : events.filter(e => e.adventurerId === hero.id).slice(-12));
+    combatView.update(state, hero, raid);
     // A finished rest waiting on the last fight's effects has nothing left to pay for.
-    const resting = hero.activity.kind === 'resting' && hero.activity.remaining > 0;
+    // Raids have no early recovery.
+    const resting = hero.activity.kind === 'resting' && hero.activity.remaining > 0 && !quests[hero.activity.questKey]?.raid;
     const cost = resting ? getRecoverCost(state, hero) : 0;
     combatView.setRecover(resting ? `Recover now · ${cost} gold` : null, state.gold >= cost, hero.autoRecover ?? 0, resting ? autoRecoverStatus(hero) : '');
     combatView.pace(timeScale());
-    combatView.update(state, hero);
+    combatView.update(state, hero, raid);
 }
 let pickerEl: HTMLElement | null = null;
 let gearEl: HTMLElement | null = null;
@@ -1473,13 +1596,18 @@ function renderPanelsInner() {
         if (!battleEl.isConnected) world.appendChild(battleEl);
         world.classList.add('battle');
         const quest = quests[state.adventurers.find(a => a.id === ui.hero)?.run?.questKey ?? ''];
-        const baseKey = quest?.endless?.baseKey ?? quest?.key ?? '';
+        // A raid fights on its home quest's ground, so it takes that quest's colour and backdrop.
+        const baseKey = (quest?.raid ? raids[quest.raid].home : undefined) ?? quest?.endless?.baseKey ?? quest?.key ?? '';
         battleEl.style.setProperty('--site', questLooks[baseKey]?.color ?? '#7a6a58');
         // The arena draws the background itself; the view around it goes black to match.
         battleEl.classList.toggle('has-bg', !!backgroundUrl(baseKey));
         runEl?.remove();
         runEl = null;
+        // The raid strip's row of waiting heroes scrolls sideways: keep its place across rebuilds.
+        const cardsLeft = stripEl?.querySelector('.raidcards')?.scrollLeft ?? 0;
         stripEl = swapPanel(stripEl, renderRunStrip(ctx), el => battleEl.appendChild(el));
+        const cards = stripEl?.querySelector<HTMLElement>('.raidcards');
+        if (cards && !cards.dataset.drag) { cards.dataset.drag = '1'; dragScroll(cards); cards.scrollLeft = cardsLeft; }
         if (combatView.el.parentElement !== battleStage) {
             battleStage.appendChild(combatView.el);
             combatView.el.classList.add('big');
@@ -2060,7 +2188,7 @@ function gamePaused(): boolean {
 // Story and tutorial dialogs: large text with an Okay button, an X, and Enter or Escape to close.
 // Each shows once per save. Skip all tutorials skips the tutorial ones, never the story.
 // when: the dialog is due (and holds back guide steps). ready: it can show now (default yes).
-interface DialogDef {key: string, story?: boolean, title: string, text: () => string, button: string, when: () => boolean, ready?: () => boolean}
+interface DialogDef {key: string, story?: boolean, title: string, text: () => string, button: string, when: () => boolean, ready?: () => boolean, onClose?: () => void}
 const heroName = () => (state.adventurers.find(a => a.id === ui.hero) ?? state.adventurers[0])?.name ?? 'Your hero';
 const dialogs: DialogDef[] = [
     {key: 'opening', story: true, title: 'Shadows on the Road', button: 'Begin',
@@ -2078,6 +2206,14 @@ const dialogs: DialogDef[] = [
         {key: `clear:${k}`, story: true, title: questStory[k].clear.title, button: 'Onward',
             text: () => questStory[k].clear.text,
             when: () => storyReady() && getQuestProgress(state, k).fullClears > 0},
+    ]),
+    // Raid bosses: when each first appears on the map, and its first kill.
+    ...raidList.flatMap((r): DialogDef[] => [
+        {key: `raid:${r.key}`, story: true, title: r.story.appear.title, button: 'To the raid', text: () => r.story.appear.text,
+            when: () => storyReady() && raidUnlocked(state, r.key), ready: () => dueFor(`raid:${r.key}`, STORY_DELAY_MS),
+            onClose: () => openPanel({kind: 'raid', key: r.key})},
+        {key: `raidclear:${r.key}`, story: true, title: r.story.clear.title, button: 'Onward', text: () => r.story.clear.text,
+            when: () => storyReady() && (state.raids?.[r.key]?.kills ?? 0) > 0, ready: () => victoryStoryReady(r.key)},
     ]),
     {key: 'firstRecovery', title: 'Back at the Guild', button: 'Got it',
         text: () => 'After each run, heroes recover at the guild before setting out again. You can pay gold to recover instantly.',
@@ -2124,7 +2260,8 @@ function renderDialog() {
     dialogEl = null;
     dialogKey = d?.key ?? null;
     if (!d) return;
-    const ok = h('button', {class: 'btn primary', onclick: () => dismissDialog()}, d.button);
+    // The button can carry on somewhere (onClose); the corner X and Escape only close.
+    const ok = h('button', {class: 'btn primary', onclick: () => { dismissDialog(); d.onClose?.(); }}, d.button);
     dialogEl = h('div', {class: 'dialogveil'},
         h('section', {class: 'dialog' + (d.story ? ' story' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'dialog-title'},
             h('button', {class: 'dialogx', 'aria-label': 'Close', title: 'Close (Esc)', onclick: () => dismissDialog()}, '×'),
@@ -2253,7 +2390,7 @@ function renderDrops() {
                 // The first trophy's card stays until one is equipped; the first-trophy tutorial teaches where it goes.
                 if (def.kind === 'endless') {
                     return h('button', {class: `dropcard trophycard tier${t.trophy.tier}`, onclick: () => equipFromCard(t)},
-                        h('div', {class: 'dropkicker'}, `Banner earned · +${t.trophy.fame} fame`),
+                        h('div', {class: 'dropkicker'}, `Banner earned${t.trophy.fame ? ` · +${t.trophy.fame} fame` : ''}`),
                         h('div', {class: 'dropname'}, `${def.name} · ${trophyTierName(def, t.trophy.tier)}`),
                         h('div', {class: 'small muted tbonus'}, def.bonusText(def.tiers[t.trophy.tier].bonus)),
                         h('div', {class: 'small muted'}, 'Always in effect'),
@@ -2319,14 +2456,22 @@ let accumulator = 0;
 let sinceSlowRender = 0;
 let sinceSave = 0;
 
+// A thrown error (say a panel that fails to render) is logged and the loop carries on, so one bad
+// panel never freezes the whole game.
 function frame(now: number) {
+    try { frameStep(now); } catch (error) { console.error(error); }
+    requestAnimationFrame(frame);
+}
+function frameStep(now: number) {
     // Clamp long gaps (a hidden tab) so the game never fast-forwards. There is no offline progress.
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     // Dialogs and focus steps hold the game still: no runs, regen or clock until they're done.
     if (gamePaused()) accumulator = 0;
     else accumulator += dt * speed * timeScale(now);
-    setCombatSpeed(speed);
+    // Raids run in real time at any game speed, so a watched raid hero's fight animates at 1x.
+    const watched = state.adventurers.find(a => a.id === ui.hero) ?? state.adventurers[0];
+    setCombatSpeed(quests[watched?.assignment?.questKey ?? '']?.raid ? 1 : speed);
     // The merchant's open stock doesn't restock on a level-up (its next New stock is free instead).
     setHoldLevelRestock(ui.shopOpen ? (state.adventurers.find(a => a.id === ui.hero) ?? state.adventurers[0])?.id ?? null : null);
     let ticks = 0;
@@ -2344,9 +2489,16 @@ function frame(now: number) {
         if (e.kind === 'noKeys') showToast(`${who} beat the Veiled Oracle, but the keys were already spent. The portal stays shut.`, 8000);
         if (e.kind === 'closed') showToast('The portal to the Shattered Throne has closed. Everyone there was recalled.', 8000);
     }
+    for (const e of drainRaidEvents()) {
+        const r = raids[e.raid];
+        if (e.kind === 'kill' && !startFinale(e)) showToast(`${r.name} is defeated! +${shortNumber(e.gold ?? 0)} gold${e.fame ? `, +${e.fame} fame` : ''}. It dropped ${e.item?.name}. Tap to see the raid.`, 9000, () => openPanel({kind: 'raid', key: e.raid}));
+        if (e.kind === 'timeout') showToast(`Time ran out against ${r.name}. It recovers, and the heroes head back to their quests.`, 7000, () => openPanel({kind: 'raid', key: e.raid}));
+        if (e.kind === 'fame') showToast(`New record against ${r.name}: +${e.fame} fame`, 4000);
+    }
     if (peddler === 'arrived') showToast(`The travelling peddler stopped by with ${state.peddler!.stock.length} materials for sale, for ${clock(state.peddler!.leavesAt! - state.time)}. Tap to see it.`, 6000, () => openPanel({kind: 'peddler'}));
     updateHudNumbers();
     updateCombatView();
+    stepFinale();
     sinceSlowRender += dt;
     // Skip refreshes while a pointer is down so a click never lands on a replaced element. Panels
     // also hold still while a comparison's detail is open, so it doesn't flicker.
@@ -2367,7 +2519,6 @@ function frame(now: number) {
         sinceSave = 0;
         saveGame(state);
     }
-    requestAnimationFrame(frame);
 }
 
 // Milestones and quest modifiers unlock as the game runs; announce each one once.
@@ -2498,6 +2649,12 @@ function hudQuestKey(): string | undefined {
 function toggleHudQuest(): boolean {
     const key = hudQuestKey();
     if (!key) return false;
+    const raidKey = quests[key]?.raid;
+    if (raidKey) {
+        if (ui.panel?.kind === 'raid' && ui.panel.key === raidKey) { ui.panel = null; renderAll(); }
+        else openPanel({kind: 'raid', key: raidKey});
+        return true;
+    }
     if (ui.panel?.kind === 'quest' && ui.panel.key === key) { ui.panel = null; renderAll(); }
     else openPanel({kind: 'quest', key});
     return true;

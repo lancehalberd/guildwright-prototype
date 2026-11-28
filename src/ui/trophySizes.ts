@@ -42,6 +42,7 @@ export const trophySizes: Record<string, [number, number]> = {
     'emblem-duskgraveNecropolis': [67, 96],
     'emblem-hollowMines': [96, 74],
     'emblem-ironboundFoundry': [90, 96],
+    'emblem-raid-banner': [53, 96],
     'emblem-shatteredThrone': [96, 76],
     'emblem-skyspireAerie': [87, 96],
     'emblem-sunderedRift': [88, 96],

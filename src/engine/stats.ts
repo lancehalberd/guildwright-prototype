@@ -1,7 +1,7 @@
 import {itemTypes, slotOrder} from '../data/items';
 import {requireMaterial} from '../data/materials';
 import {classPassive, classes, damageStats} from '../data/quests';
-import {bonusMultiplier, DEADEYE_CRIT_MULTI, ENHANCED_EFFECT, DUAL_MORE, ELEMENTAL_MORE, ELEMENTAL_PENETRATION, FOLLOW_ACCURACY, FURY_PER_MAX, MARTIAL_CRIT, MARTIAL_CRIT_MULTI, MARTIAL_SPEED_PER_LEVEL, passiveLevel, passiveScale, SIPHON_WARD, type PassiveKey} from '../data/passives';
+import {bonusMultiplier, COUNTER_MAX_BLOCK, growthBonus, DEADEYE_CRIT_MULTI, ENHANCED_EFFECT, DUAL_MORE, ELEMENTAL_MORE, ELEMENTAL_PENETRATION, FOLLOW_ACCURACY, FURY_PER_MAX, MARTIAL_CRIT, MARTIAL_CRIT_MULTI, MARTIAL_SPEED_PER_LEVEL, passiveLevel, passiveScale, SIPHON_WARD, type PassiveKey} from '../data/passives';
 import {equippedBonuses} from '../data/trophies';
 import {BOLT_SLOW, BRIAR_LEVELS, DEATH_HELD_LIFE, TALON_SPEED, type SignatureKey} from '../data/signatures';
 import {getCraftedItemStats, getMaterialEquipStats} from './crafting';
@@ -137,9 +137,9 @@ export function getAdventurerStats(state: GameState, adventurer: Adventurer): Ad
     const ps = (key: PassiveKey) => passiveScale(adventurer, key, classPassive, g('corePassiveEffect') + (sig.pretendersClaim ? ENHANCED_EFFECT : 0));
     // Each class grows its own number of points per attribute per level. Rare bonuses multiply totals.
     const b = (key: Parameters<typeof bonusMultiplier>[1]) => bonusMultiplier(adventurer, key);
-    const str = Math.floor((cls.growth.str * level + g('str')) * b('str') * (1 + g('increasedStr')));
-    const dex = Math.floor((cls.growth.dex * level + g('dex')) * b('dex') * (1 + g('increasedDex')));
-    const int = Math.floor((cls.growth.int * level + g('int')) * b('int') * (1 + g('increasedInt')));
+    const str = Math.floor((Math.max(0, cls.growth.str + growthBonus(adventurer, 'str')) * level + g('str')) * b('str') * (1 + g('increasedStr')));
+    const dex = Math.floor((Math.max(0, cls.growth.dex + growthBonus(adventurer, 'dex')) * level + g('dex')) * b('dex') * (1 + g('increasedDex')));
+    const int = Math.floor((Math.max(0, cls.growth.int + growthBonus(adventurer, 'int')) * level + g('int')) * b('int') * (1 + g('increasedInt')));
     const attr = {str, dex, int};
     // The class's fastest-growing attributes, averaged, are its core value.
     const tops = damageStats(cls);
@@ -243,7 +243,7 @@ export function getAdventurerStats(state: GameState, adventurer: Adventurer): Ad
         accuracy: Math.floor((BASE_ACCURACY + 2 * level + 2 * dex + g('accuracy')) * b('accuracy') * (1 + g('increasedAccuracy')) * (1 + FOLLOW_ACCURACY * ps('followThrough'))),
         armor: Math.floor(g('armor') * (1 + g('increasedArmor')) * b('armor')),
         evasion,
-        blockChance: Math.min(BLOCK_CAP + g('maxBlockChance'), g('blockChance') + parry),
+        blockChance: Math.min(BLOCK_CAP + g('maxBlockChance') + COUNTER_MAX_BLOCK * ps('counterstrike'), g('blockChance') + parry),
         resist,
         resistTotal,
         critChance: (int / 100 + g('critChance') + MARTIAL_CRIT * martialScale) * b('critChance'),

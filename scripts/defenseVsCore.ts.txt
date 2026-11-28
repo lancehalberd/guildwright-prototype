@@ -1,0 +1,14 @@
+import {materialOrder, requireMaterial} from '/home/claude/guild-mockup/src/data/materials';
+import {itemTypeOrder} from '/home/claude/guild-mockup/src/data/items';
+import {getDecorationStats, decorationScale} from '/home/claude/guild-mockup/src/engine/crafting';
+const keys = materialOrder.filter(k => !k.startsWith('premium:'));
+const pairs = [['ward', 'int'], ['evasion', 'dex']] as const;
+const found: Record<string, string[]> = {};
+for (const t of itemTypeOrder) {
+  const rows = keys.map(k => { const m = requireMaterial(k); const d = getDecorationStats(m, t); if (!d) return null;
+    return {k, P: m.power, v: Object.fromEntries(Object.entries(d).map(([s, x]) => [s, (x as number) * decorationScale(t, s as any)]))}; }).filter(Boolean) as any[];
+  for (const [def, core] of pairs) for (const a of rows) { const w = a.v[def]; if (!w || a.v[core]) continue;
+    const best = rows.filter(b => b.P <= a.P && b.v[core] && b.v[core] >= w).sort((x, y) => y.v[core] - x.v[core])[0];
+    if (best) { const id = `${a.k} P${a.P} ${JSON.stringify(a.v)}  <=  ${best.k} P${best.P} ${JSON.stringify(best.v)}`; (found[id] ??= []).push(t); } }
+}
+for (const [id, ts] of Object.entries(found)) console.log(id.replace(/(\d\.\d{3})\d+/g, '$1'), '[' + ts.join(' ') + ']');

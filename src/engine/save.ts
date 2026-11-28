@@ -156,6 +156,7 @@ function fitToQuests(state: GameState): GameState {
     // Decorations can be at most two tiers above the strongest base. Items crafted before that
     // rule lose the ones that are too strong, and the materials go back to the inventory.
     for (const item of state.craftedItems) {
+        if (item.unique) continue;
         const cap = maxDecorationPower(item.itemType, item.base);
         const removed = item.decorations.filter(k => requireMaterial(k).power > cap);
         if (!removed.length) continue;

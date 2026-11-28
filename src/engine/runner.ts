@@ -1,6 +1,6 @@
 import {challengeModifier, TRIAL_STEP, trialKey, VOID_KEY} from '../data/modifiers';
 import {trophyTotal} from '../data/trophies';
-import {bloodPactBonus, cursePremium, CLEAVE_SHARE, COUNTER_DAMAGE, EXPLOIT_PER_AILMENT, FURY_PER_MISSING, HEX_PER_SECOND, passiveLevel, RAMPAGE_PER_10, RIPOSTE_CRIT, SIPHON_RESTORE, SPELLWARD_HEAL, type PassiveKey} from '../data/passives';
+import {bloodPactBonus, cursePremium, CLEAVE_SHARE, CLEAVE_LONE_GUARD, COUNTER_DAMAGE, EXPLOIT_PER_AILMENT, FURY_PER_MISSING, HEX_PER_SECOND, passiveLevel, RAMPAGE_PER_10, RIPOSTE_CRIT, SIPHON_RESTORE, SPELLWARD_HEAL, type PassiveKey} from '../data/passives';
 import {isPremium, PREMIUM_CHANCE, premiumKey, requireMaterial} from '../data/materials';
 import {kitHit, monsterKit, nextAbility, type KitEntry} from './abilities';
 import {campaignScale, classPassive, encounterLevel, encounterPower, questXpLevel, ENDLESS_PATTERN, xpMultiplier, EVASION_GROWTH, ACCURACY_GROWTH, monsterBaseline, monsters, questOrder, quests, endlessKey, questTier} from '../data/quests';
@@ -12,7 +12,9 @@ import {applyMods} from './mods';
 import {AILMENT_CHANCE, BURN_SHARE, ailmentSeconds, BLEED_SECONDS, MIN_DOT_DPS, BLIND_CAP, blindFactor, tickBleed, BURN_SECONDS, CHILL_CAP, SHOCK_CAP, SNARE_CAP, WEAKEN_CAP, weakenFactor, GALE_CAP, SUNDER_CAP, galeFactor, sunderFactor, inflict, shockFactor, slowFactor, tickAilments, type AilmentBonus} from './ailments';
 import {armorReduce, exposedEvasion, getCachedStats, hitChance, invalidateStats, levelCap, mitigateByType, mitigateDamage, penetrate, rollCritLevels, rollHits, totalXpForLevel} from './stats';
 import {BOLT_CRIT_LEVELS, BOLT_EVERY, BRAMBLE_BLOCK_SHARE, BRAMBLE_SHARE, CAPACITOR_HITS, CAPACITOR_SHOCK_MULT, DEATH_HELD_BYPASS, DRAIN_CAP, DRAIN_STEP, FURNACE_SHARE, HIVE_DAMAGE, NEVER_THERE_DODGE, REBIRTH_BURST, REBIRTH_LIFE, STONE_SKIN, STRIKES_ONCE_MORE, TAILWIND_SECONDS, TAILWIND_SPEED, VENOM_STACKS, WILL_CAP, WILL_EVERY, WILL_STEP, NIGHT_FROST_CHILL, type SignatureKey} from '../data/signatures';
-import {activeRules, corrode, corrosionFactor, corrosionStackChance, KARMA_DPS, REFLECT_SHARE} from './rules';
+import {activeRules, corrode, corrosionFactor, corrosionStackChance, erode, erosionStacks, KARMA_DPS, REFLECT_SHARE} from './rules';
+import {RAID_DAMAGE, RAID_HP, raidOfQuest, raids, raidStorm} from '../data/raids';
+import {heroRaid, raidNow, tickRaidsAfter, tickRaidsBefore} from './raids';
 // The takenBy key for reflected damage (monster keys never start with a colon).
 export const REFLECT_SOURCE = ':reflect';
 import {levelUpRestock} from './shop';
@@ -122,6 +124,8 @@ export interface MonsterStats {
     // shares of `damage`, so abilities can carry their own types and still get the added damage.
     baseShare: number
     addedTypes: DamageMap
+    // Raids (Shifting Storm): all of its damage turns into this type.
+    convertTo?: DamageType
 }
 
 // Damage ladder: within a quest, the biggest uncommon hit should be about 1/HIT_STEP of the boss's
@@ -235,6 +239,7 @@ export function openingScale(quest: QuestDef, index: number, monsterKey: string)
 }
 
 export function getMonsterStats(quest: QuestDef, encounterIndex: number, monsterKey: string, modifierKeys: string[] = [], ladder = true): MonsterStats {
+    if (quest.raid) return raidMonsterStats(quest.raid, monsterKey);
     const power = encounterPower(quest, encounterIndex);
     const def = monsters[monsterKey];
     const mods = getModifierDefs(quest, modifierKeys);
@@ -275,6 +280,35 @@ export function getMonsterStats(quest: QuestDef, encounterIndex: number, monster
         baseShare: 1 / total,
         addedTypes: Object.fromEntries(Object.entries(addedTypes).map(([k, v]) => [k, v! / total])),
     };
+}
+
+// A raid's monsters fight at its home quest's final encounter. The boss has RAID_HP times its
+// lifeShare times the baseline boss's life there and RAID_DAMAGE times its damage per second (data/raids.ts).
+export const RAID_ADD_LIFE = 0.05;
+const raidStatCache = new Map<string, MonsterStats>();
+function raidMonsterStats(raidKey: string, monsterKey: string): MonsterStats {
+    const id = raidKey + '|' + monsterKey;
+    let stats = raidStatCache.get(id);
+    if (!stats) {
+        const def = raids[raidKey];
+        const home = quests[def.home];
+        const last = home.encounters.length - 1;
+        stats = getMonsterStats(home, last, monsterKey);
+        if (monsterKey === def.boss) {
+            const ref = getMonsterStats(home, last, def.baseline);
+            stats = {...stats, hp: Math.round(ref.hp * RAID_HP * def.lifeShare), damage: ref.damage * ref.attacksPerSecond * RAID_DAMAGE / stats.attacksPerSecond};
+        } else {
+            // A raid boss's adds come in with at least RAID_ADD_LIFE of the boss's life (Chris, v373),
+            // after the summon's own life multiplier, so they matter next to it.
+            const boss = raidMonsterStats(raidKey, def.boss);
+            const summon = monsters[def.boss]?.summon;
+            const mult = summon?.monster === monsterKey ? summon.hp ?? 1 : 1;
+            stats = {...stats, hp: Math.max(stats.hp, Math.ceil(boss.hp * RAID_ADD_LIFE / mult))};
+        }
+        raidStatCache.set(id, stats);
+    }
+    const storm = monsterKey === raids[raidKey].boss ? raidStorm[raidKey] : undefined;
+    return storm ? {...stats, convertTo: storm} : stats;
 }
 
 // Monster resistances: their own plus what modifiers add, each capped at MONSTER_RESIST_CAP (heroes
@@ -380,7 +414,7 @@ function startEncounter(state: GameState, adventurer: Adventurer, quest: QuestDe
     adventurer.activity = {kind: 'fighting', questKey: quest.key, encounterIndex: index, monsters: monsterStates, cooldown: encounterRng() / stats.attacksPerSecond, lineup, entrance: ENTRANCE_SECONDS, ...(bonus ? {bonus} : {}), ...(boss ? {boss} : {})};
 }
 
-function startRest(state: GameState, adventurer: Adventurer, questKey: string, defeated: boolean) {
+export function startRest(state: GameState, adventurer: Adventurer, questKey: string, defeated: boolean) {
     const stats = getCachedStats(state, adventurer);
     adventurer.hp = Math.max(0, adventurer.hp);
     adventurer.activity = {kind: 'resting', questKey, remaining: getRestSeconds(stats.maxHealth, adventurer.hp, defeated), defeated};
@@ -454,7 +488,9 @@ export function getRecoverCost(state: GameState, adventurer: Adventurer): number
 export function getAutoRecoverBudget(adventurer: Adventurer): number {
     const share = adventurer.autoRecover ?? 0;
     const run = adventurer.run;
-    if (!share || !run) {
+    // The budget comes from the latest run, and a raid replaces it: raids earn nothing for auto
+    // recover (Chris, v376), including the kill's gold, until the hero's next quest run.
+    if (!share || !run || quests[run.questKey]?.raid) {
         return 0;
     }
     return Math.floor(share * Math.max(0, run.gold - (run.fee ?? quests[run.questKey].entryFee)));
@@ -462,7 +498,8 @@ export function getAutoRecoverBudget(adventurer: Adventurer): number {
 
 export function recoverInstantly(state: GameState, adventurer: Adventurer): boolean {
     const cost = getRecoverCost(state, adventurer);
-    if (adventurer.activity.kind !== 'resting' || state.gold < cost) {
+    // Raids have no early recovery.
+    if (adventurer.activity.kind !== 'resting' || state.gold < cost || quests[adventurer.activity.questKey]?.raid) {
         return false;
     }
     state.gold -= cost;
@@ -483,7 +520,7 @@ function rollPool(pool: PoolEntry[], rng: Rng): {entry: PoolEntry, amount: numbe
     return {entry, amount: entry.min};
 }
 
-function gainXp(state: GameState, adventurer: Adventurer, xp: number): boolean {
+export function gainXp(state: GameState, adventurer: Adventurer, xp: number): boolean {
     adventurer.xp += xp;
     let leveled = false;
     while (adventurer.level < levelCap && adventurer.xp >= totalXpForLevel(adventurer.level + 1)) {
@@ -597,7 +634,7 @@ export function hasPendingCombatEvents(adventurerId: string): boolean {
 let leaveGate: (adventurer: Adventurer) => boolean = () => true;
 export function setLeaveGate(gate: (adventurer: Adventurer) => boolean) { leaveGate = gate; }
 
-function pushCombat(e: CombatEvent) {
+export function pushCombat(e: CombatEvent) {
     combatEvents.push(e);
     if (combatEvents.length > 400) combatEvents.splice(0, combatEvents.length - 400);
 }
@@ -900,11 +937,21 @@ function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rn
     const rite = runMods.find(m => m.rite)?.rite;
     // The rite's boss changes rules as its life drops.
     const riteBoss = rite && activity.boss === rite.boss ? activity.monsters.find(m => m.key === rite.boss) : undefined;
-    const rules = activeRules(quest, runMods, activity.encounterIndex, riteBoss ? riteBoss.hp / riteBoss.maxHp : rite && activity.boss === rite.boss ? 0 : undefined);
+    const raid = raidOfQuest(quest.key);
+    const raidBossState = raid ? activity.monsters.find(m => m.key === raid.boss) : undefined;
+    // Four Locks: a raid boss's rules change by quarter of its life, as the rite's do.
+    const rules = raid?.locks ? new Set(raid.locks[Math.max(0, Math.min(raid.locks.length - 1, Math.floor((1 - (raidBossState ? raidBossState.hp / raidBossState.maxHp : 1)) * raid.locks.length)))])
+        : activeRules(quest, runMods, activity.encounterIndex, riteBoss ? riteBoss.hp / riteBoss.maxHp : rite && activity.boss === rite.boss ? 0 : undefined);
     const lifeless = rules.has('noRecovery');
     // Corrosion's stacks lower the hero's defenses for the rest of the run.
     // Stacks keep working for the whole run, even after a rite moves on to other rules.
-    const stats = corrode(getCachedStats(state, adventurer), run?.corrosion ?? 0);
+    // Raids: Erosion's stacks build with the hero's time in this fight.
+    const stats = erode(corrode(getCachedStats(state, adventurer), run?.corrosion ?? 0), raid ? erosionStacks(activity.clock ?? 0) : 0);
+    if (raid) {
+        if (adventurer.hp > stats.maxHealth) adventurer.hp = stats.maxHealth;
+        const wardCap = stats.maxWard * (passiveLevel(adventurer, 'spellward', classPassive) ? 2 : 1);
+        if ((adventurer.ward ?? 0) > wardCap) adventurer.ward = wardCap;
+    }
     const rs = runStats(adventurer, quest.key);
     // Signature effects of worn legendaries and mythics (data/signatures.ts).
     const has = (key: SignatureKey) => (stats.signatures[key] ?? 0) > 0;
@@ -1009,11 +1056,13 @@ function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rn
     const heroAilmentBonus: AilmentBonus = {effect: -tg('reducedAilmentEffectTaken')};
     const avoidsAilment = () => tg('avoidAilmentChance') > 0 && rng() < tg('avoidAilmentChance');
     // Damage taken over time (burns, bleeds, Karma): less damage taken and reduced damage over time.
-    const dotTaken = (1 - tg('lessDamageTaken')) * (1 - tg('reducedDamageOverTimeTaken'));
+    const dotBase = (1 - tg('lessDamageTaken')) * (1 - tg('reducedDamageOverTimeTaken'));
+    // Cleave: less damage taken while only one monster is left standing.
+    const loneGuard = () => cleaveL && activity.monsters.filter(m => m.hp > 0).length === 1 ? 1 - CLEAVE_LONE_GUARD * sc('cleave') : 1;
     const defeat = (by: string) => {
         const progress = getQuestProgress(state, quest.key);
         progress.bestEncounter = Math.max(progress.bestEncounter, activity.encounterIndex - 1);
-        addLog(state, quest.key, `Defeated at encounter ${activity.encounterIndex + 1} by ${by}`, 'loss');
+        addLog(state, quest.key, raid ? `${adventurer.name} was defeated by ${by}` : `Defeated at encounter ${activity.encounterIndex + 1} by ${by}`, 'loss');
         if (adventurer.run) adventurer.run.defeatedAt = activity.encounterIndex;
         if (quest.endless) {
             // One attempt per entry fee: head home instead of paying for another.
@@ -1117,7 +1166,7 @@ function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rn
         if (has('hiveAnswers')) activity.hiveCounters = (activity.hiveCounters ?? 0) + 1;
     };
     // Burning on the hero: ward soaks it first, like any damage.
-    const heroBurn = tickAilments(activity.heroAilments, dt) * shockFactor(activity.heroAilments) * dotTaken * (1 - tg('lessElementalDamageTaken'));
+    const heroBurn = tickAilments(activity.heroAilments, dt) * shockFactor(activity.heroAilments) * dotBase * loneGuard() * (1 - tg('lessElementalDamageTaken'));
     if (heroBurn > 0) {
         const absorbed = Math.min(adventurer.ward ?? 0, heroBurn);
         adventurer.ward = (adventurer.ward ?? 0) - absorbed;
@@ -1134,7 +1183,7 @@ function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rn
         }
     }
     // Bleeding on the hero: armor already applied when it started; ward soaks it first.
-    const heroBleed = tickBleed(activity.heroAilments, dt) * shockFactor(activity.heroAilments) * dotTaken;
+    const heroBleed = tickBleed(activity.heroAilments, dt) * shockFactor(activity.heroAilments) * dotBase * loneGuard();
     if (heroBleed > 0) {
         const absorbed = Math.min(adventurer.ward ?? 0, heroBleed);
         adventurer.ward = (adventurer.ward ?? 0) - absorbed;
@@ -1154,7 +1203,7 @@ function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rn
     // second's damage were one hit; ward soaks it first.
     if (run?.karma) {
         const perSecond = KARMA_DPS * run.karma;
-        const karma = armorReduce(perSecond, stats.armor) * dt * dotTaken;
+        const karma = armorReduce(perSecond, stats.armor) * dt * dotBase * loneGuard();
         const absorbed = Math.min(adventurer.ward ?? 0, karma);
         adventurer.ward = (adventurer.ward ?? 0) - absorbed;
         adventurer.hp -= karma - absorbed;
@@ -1174,7 +1223,7 @@ function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rn
     // hero's max HP + max ward. The hero's part is cut by fire resistance, and ward soaks it first.
     if (has('titansFurnace')) {
         const pool = FURNACE_SHARE * (stats.maxHealth + stats.maxWard) * dt;
-        const self = pool * (1 - (stats.resist.fire ?? 0)) * (1 - tg('lessElementalDamageTaken')) * dotTaken;
+        const self = pool * (1 - (stats.resist.fire ?? 0)) * (1 - tg('lessElementalDamageTaken')) * dotBase;
         const absorbed = Math.min(adventurer.ward ?? 0, self);
         adventurer.ward = (adventurer.ward ?? 0) - absorbed;
         adventurer.hp -= self - absorbed;
@@ -1212,7 +1261,7 @@ function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rn
         const takenByType = mitigateByType(split, armor, stats.resist);
         // Golem Heart: armor also reduces elemental damage, at part of its effect.
         for (const e of elementsOf(takenByType)) takenByType[e] = (has('stoneSkin') ? armorReduce(takenByType[e] ?? 0, STONE_SKIN * armor) : takenByType[e] ?? 0) * lessEle;
-        const takenMore = shockFactor(activity.heroAilments) * (1 - tg('lessDamageTaken')) * (reflected ? 1 - tg('reducedReflectedDamageTaken') : 1);
+        const takenMore = shockFactor(activity.heroAilments) * (1 - tg('lessDamageTaken')) * loneGuard() * (reflected ? 1 - tg('reducedReflectedDamageTaken') : 1);
         for (const t of Object.keys(takenByType) as DamageType[]) takenByType[t] = (takenByType[t] ?? 0) * takenMore;
         const sumTaken = Object.values(takenByType).reduce((a, b) => a + (b ?? 0), 0);
         // A hit under 1 lands as 1 with its own chance, as mitigateDamage does.
@@ -1285,9 +1334,46 @@ function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rn
         pushCombat({adventurerId: adventurer.id, side: 'hero', slot, kind: 'hit', amount: taken, ward: absorbed, hitIndex, damageType: mainType(split), hpAfter: Math.max(0, adventurer.hp) / stats.maxHealth, wardAfter: (adventurer.ward ?? 0) / Math.max(1, stats.maxWard), pool: stats.maxHealth + stats.maxWard, ...refl});
         return adventurer.hp > 0 || rebirth();
     };
+    // Raid-wide abilities aimed at this hero (engine/raids.ts): each rolls to hit once, then lands
+    // like a hit from the boss, and may apply its ailment.
+    if (raid && activity.incoming?.length && raidBossState) {
+        const bs = getMonsterStats(quest, activity.encounterIndex, raid.boss);
+        for (const hit of activity.incoming.splice(0)) {
+            const slot = raidBossState.slot ?? 0;
+            if (rs) rs.incomingAttacks++;
+            if (rng() >= hitChance(bs.accuracy, exposedEvasion(stats.evasion * galeFactor(activity.heroAilments), activity.heroExposed))) {
+                if (rs) rs.attacksDodged++;
+                pushCombat({adventurerId: adventurer.id, side: 'hero', slot, kind: 'miss'});
+                continue;
+            }
+            if (hit.applies && !avoidsAilment()) {
+                const kind = hit.applies.ailment;
+                const element = ({burn: 'fire', chill: 'cold', shock: 'lightning'} as Record<string, Element>)[kind];
+                const amount = hit.applies.amount * (element ? 1 - Math.max(0, stats.resist[element] ?? 0) : 1) * (1 - tg('reducedAilmentEffectTaken'));
+                const a = activity.heroAilments ??= {};
+                if (kind === 'chill') a.chill = Math.min(CHILL_CAP, (a.chill ?? 0) + amount);
+                else if (kind === 'shock') a.shock = Math.min(SHOCK_CAP, (a.shock ?? 0) + amount);
+                else if (kind === 'weaken') a.weaken = Math.min(WEAKEN_CAP, (a.weaken ?? 0) + amount);
+                else if (kind === 'snare') a.snare = Math.min(SNARE_CAP, (a.snare ?? 0) + amount);
+                else if (kind === 'blind') a.blind = Math.min(BLIND_CAP, (a.blind ?? 0) + amount);
+                else if (kind === 'sunder') a.sunder = Math.min(SUNDER_CAP, (a.sunder ?? 0) + amount);
+                else if (kind === 'gale') a.gale = Math.min(GALE_CAP, (a.gale ?? 0) + amount);
+                pushCombat({adventurerId: adventurer.id, side: 'hero', slot, kind: 'ailment', ailment: kind, ability: hit.name});
+            }
+            if (hit.damage > 0) {
+                const raw = bs.damage * hit.damage * (0.85 + 0.3 * rng()) * Math.max(0.2, 1 - hexFactor(raidBossState)) * (1 - (raidBossState.drained ?? 0));
+                const type = hit.type ?? bs.convertTo;
+                if (!landHit(type ? {[type]: raw} : splitDamage(raw, bs.damageTypes), slot, 0, raid.boss) && adventurer.hp <= 0) {
+                    defeat(hit.name);
+                    return;
+                }
+            }
+        }
+    }
     // Burning on monsters. A burn kill counts as a kill.
     let burnedOut = false;
-    for (const m of [...activity.monsters]) {
+    // Raids: the shared boss's burns tick once, in the front hero's fight.
+    if (!raid || activity.raidFront) for (const m of [...activity.monsters]) {
         const burn = hurt(m, tickAilments(m.ailments, dt, has('swarmVenom') ? VENOM_STACKS : 1) * shockFactor(m.ailments));
         if (burn <= 0) continue;
         if (rs) addDamage(rs.dealt, {fire: burn}, Math.min(burn, Math.max(0, m.hp)));
@@ -1577,6 +1663,8 @@ function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rn
     }
     activity.hiveCounters = 0;
     clearFallen();
+    // A raid ends when its boss falls, which engine/raids.ts checks after every hero has acted.
+    if (raid && (!raidBossState || raidBossState.hp <= 0 || !activity.monsters.length)) return;
     if (!activity.monsters.length) {
         winEncounter(state, adventurer, quest, activity.encounterIndex, rng, activity.bonus, (activity.lineup?.length ?? quest.encounters[activity.encounterIndex].monsters.length) + 0.5 * (activity.summonedCount ?? 0), activity.boss);
         activity.ending = ENCOUNTER_END_SECONDS;
@@ -1585,6 +1673,9 @@ function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rn
     // Every monster still standing attacks on its own cooldown.
     for (const front of activity.monsters) {
         if (front.hp <= 0) continue;
+        // Raids: the boss (and any add without a target) attacks the front hero; an add with a
+        // target attacks that hero.
+        if (raid && !(front.target ? front.target === adventurer.id : activity.raidFront)) continue;
         const frontStats = getMonsterStats(quest, activity.encounterIndex, front.key, fightKeys(adventurer.run));
         front.age = (front.age ?? 0) + dt;
         const will = willFactor(front);
@@ -1656,6 +1747,11 @@ function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rn
                     const out: DamageMap = {};
                     for (const [t, v] of Object.entries(e.shares) as [DamageType, number][]) out[t] = raw * frontStats.baseShare * v;
                     if (kitHit(e) > 0) for (const [t, v] of Object.entries(frontStats.addedTypes) as [DamageType, number][]) out[t] = (out[t] ?? 0) + raw * v;
+                    // Shifting Storm: all of it is the element of the moment.
+                    if (frontStats.convertTo) {
+                        const total = Object.values(out).reduce((sum, v) => sum + (v ?? 0), 0);
+                        return {[frontStats.convertTo]: total};
+                    }
                     // Mimicry: all of it turns into the type the hero deals most.
                     if (e.mimic) {
                         const total = Object.values(out).reduce((sum, v) => sum + (v ?? 0), 0);
@@ -1743,6 +1839,15 @@ export function softCapRecovery(raw: number, recent: number, band: number): numb
 export function tickAdventurer(state: GameState, adventurer: Adventurer, dt: number, rng: Rng) {
     encounterRng = rng;
     const activity = adventurer.activity;
+    if (adventurer.assignment && raidOfQuest(adventurer.assignment.questKey)) {
+        tickRaidHero(state, adventurer, dt, rng);
+        return;
+    }
+    // Just out of a raid kill: hold still until the victory has played out.
+    if (adventurer.raidHold !== undefined) {
+        if (adventurer.raidHold > raidNow(state)) return;
+        delete adventurer.raidHold;
+    }
     if (activity.kind === 'fighting') {
         tickFight(state, adventurer, dt, rng);
     } else if (activity.kind === 'traveling') {
@@ -1783,6 +1888,43 @@ export function tickAdventurer(state: GameState, adventurer: Adventurer, dt: num
         }
         // Retries when waiting on gold for an entry fee.
         if (adventurer.assignment) startRun(state, adventurer);
+    }
+}
+
+// A hero in a raid attempt (engine/raids.ts). Fighting: the shared boss is linked into their fight
+// and written back after. Recovering: the usual rest speed, but no auto recover, and at full HP they
+// wait for the raid to put them back in. Waiting in the queue: they heal like at the guild.
+function tickRaidHero(state: GameState, adventurer: Adventurer, dt: number, rng: Rng) {
+    const member = heroRaid(state, adventurer.id);
+    const activity = adventurer.activity;
+    // Assigned to a raid with no attempt under way (an old save): back to the guild.
+    if (!member) {
+        adventurer.assignment = null;
+        if (activity.kind === 'fighting') startRest(state, adventurer, activity.questKey, false);
+        else if (activity.kind === 'idle') adventurer.activity = {kind: 'idle'};
+        return;
+    }
+    if (activity.kind === 'fighting') {
+        activity.monsters = member.attempt.monsters;
+        activity.adds = member.attempt.adds;
+        tickFight(state, adventurer, dt, rng);
+        member.attempt.monsters = activity.monsters;
+        member.attempt.adds = activity.adds;
+    } else if (activity.kind === 'resting') {
+        const stats = getCachedStats(state, adventurer);
+        activity.remaining -= dt * restSpeed(stats.maxHealth, stats.lifeRegen * (1 + (stats.gear.increasedRecovery ?? 0)), adventurer.level);
+        const total = getRestSeconds(stats.maxHealth, 0, activity.defeated);
+        const fraction = Math.max(0, Math.min(1, 1 - activity.remaining / (activity.defeated ? total : 15)));
+        adventurer.hp = Math.max(adventurer.hp, Math.floor(stats.maxHealth * fraction));
+        if (activity.remaining <= 0) {
+            adventurer.hp = stats.maxHealth;
+            adventurer.activity = {kind: 'idle', reason: 'Ready to rejoin the raid'};
+        }
+    } else if (activity.kind === 'idle') {
+        const stats = getCachedStats(state, adventurer);
+        if (adventurer.hp < stats.maxHealth) adventurer.hp = Math.min(stats.maxHealth, adventurer.hp + stats.maxHealth / 15 * dt);
+    } else {
+        adventurer.activity = {kind: 'idle', reason: 'In the raid queue'};
     }
 }
 
@@ -1838,13 +1980,30 @@ const restCarry = new Map<string, number>();
 // The hero's stats as the current fight uses them: Corrosion's stacks applied while fighting.
 export function fightStats(state: GameState, adventurer: Adventurer) {
     const stats = getCachedStats(state, adventurer);
-    return adventurer.activity.kind === 'fighting' ? corrode(stats, adventurer.run?.corrosion ?? 0) : stats;
+    const a = adventurer.activity;
+    return a.kind === 'fighting' ? erode(corrode(stats, adventurer.run?.corrosion ?? 0), a.raid ? erosionStacks(a.clock ?? 0) : 0) : stats;
 }
 
 export function tick(state: GameState, rng: Rng = Math.random, speed = 1) {
     state.time += TICK_SECONDS;
     closePortalIfDue(state);
+    // Raids ignore the game speed: they, and every hero in one (fighting, queued or recovering), take
+    // one tick in `speed`, so their clock and every hero's time in them match real time.
+    let raidTick = true;
+    if (speed > 1) {
+        raidCarry += 1 / speed;
+        if (raidCarry < 1 - 1e-9) raidTick = false;
+        else raidCarry -= 1;
+    }
+    if (raidTick) {
+        state.raidTime = raidNow(state) + TICK_SECONDS;
+        tickRaidsBefore(state, TICK_SECONDS, rng);
+    }
     for (const adventurer of state.adventurers) {
+        if (quests[adventurer.assignment?.questKey ?? '']?.raid) {
+            if (raidTick) tickAdventurer(state, adventurer, TICK_SECONDS, rng);
+            continue;
+        }
         if (speed > 1 && restingAtGuild(adventurer)) {
             const carry = (restCarry.get(adventurer.id) ?? 0) + 1 / speed;
             if (carry < 1 - 1e-9) { restCarry.set(adventurer.id, carry); continue; }
@@ -1852,4 +2011,6 @@ export function tick(state: GameState, rng: Rng = Math.random, speed = 1) {
         }
         tickAdventurer(state, adventurer, TICK_SECONDS, rng);
     }
+    if (raidTick) tickRaidsAfter(state);
 }
+let raidCarry = 0;

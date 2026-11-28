@@ -150,6 +150,11 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     position: relative;
     z-index: 5;
 }
+.discordlink { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; flex: none; margin-right: -10px;
+    border-radius: 8px; background: #5865F2; color: #fff; text-decoration: none; transition: background 0.15s, transform 0.15s; }
+.discordlink:hover { background: #4752C4; transform: translateY(-1px); }
+.discordlink:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.discordlink svg { width: 19px; height: 19px; }
 .hud-title { font-family: var(--font-display); font-size: 20px; font-weight: 700; letter-spacing: 0.02em; }
 .hud-stat { display: flex; align-items: baseline; gap: 6px; }
 .hud-stat .label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-soft); }
@@ -1471,6 +1476,8 @@ img.ic.matart { width: 1.55em; height: 1.55em; vertical-align: -0.42em; margin-r
     .hud { min-width: 0; column-gap: 6px; }
     .hud-stat + .hud-stat { margin-left: 12px; }
     .hud-title + .hud-stat { margin-left: 12px; }
+    .discordlink { width: 26px; height: 26px; margin-right: 0; border-radius: 7px; }
+    .discordlink svg { width: 16px; height: 16px; }
     /* Speed, theme and Dev share the place-button line, pushed right; the hero row drops below. */
     .hud-heroes { order: 2; }
     .hud > .seg { margin-left: auto; }
@@ -1852,3 +1859,105 @@ body.focusing .toast, body.focusing .drops { display: none; }
 .expandcard .xcta { align-self: flex-start; margin-top: 2px; font-weight: 700; font-size: 13px; padding: 4px 12px; border-radius: 6px; background: var(--line); color: var(--ink-soft); font-family: var(--font-data); }
 .expandcard.can .xcta { background: #2f9a45; color: #fff; }
 @media (max-width: 520px) { .expandcard .xart { width: 84px; height: 80px; } .expandcard .xart img { max-width: 76px; max-height: 76px; object-fit: contain; } }
+
+/* ---------------- Raids ---------------- */
+.site.raid .glyph:not(.art) { width: 64px; height: 64px; border-color: #e0b04a; box-shadow: 0 0 0 2px rgba(224, 176, 74, 0.35), 0 4px 12px var(--shadow); }
+.site.raid.fighting .glyph:not(.art) { animation: raid-pulse 1.4s ease-in-out infinite alternate; }
+.site.raid.fighting .glyph.art img { animation: raid-glow 1.4s ease-in-out infinite alternate; }
+@keyframes raid-glow { from { filter: drop-shadow(0 0 2px rgba(224, 76, 60, 0.7)); } to { filter: drop-shadow(0 0 9px rgba(224, 76, 60, 0.9)); } }
+@keyframes raid-pulse { from { box-shadow: 0 0 0 2px rgba(224, 76, 60, 0.4), 0 4px 12px var(--shadow); } to { box-shadow: 0 0 0 6px rgba(224, 76, 60, 0.15), 0 4px 12px var(--shadow); } }
+.raidbar, .raidlife { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.raidbar { width: 72px; margin: 2px auto 0; }
+.raidbar > span, .raidlife > span { display: block; height: 100%; background: linear-gradient(90deg, #b8322a, #e35a3c); }
+.raidlife { min-width: 80px; }
+.bar.raidlife { width: auto; height: 8px; }
+.raidtrack { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.raidtrack .raidlife { flex: 1 1 120px; }
+.raidboss { display: flex; align-items: flex-end; gap: 10px; }
+.raidboss-art { width: 96px; height: 96px; object-fit: contain; image-rendering: pixelated; flex: 0 0 96px; }
+.raidhero { align-items: center; gap: 8px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); }
+.raidhero-face { width: 36px; height: 36px; flex: 0 0 36px; padding: 0; border: 1px solid var(--line); border-radius: 50%; overflow: hidden; background: var(--accent-soft); cursor: pointer; }
+.raidhero-face > * { width: 100%; height: 100%; }
+.raidslot { display: flex; flex-direction: column; gap: 4px; }
+.raidadd { margin-top: 10px; }
+.uniquename { color: #c98a12; font-weight: 600; }
+@media (prefers-color-scheme: dark) { .uniquename { color: #f0b84a; } }
+.lore { font-style: italic; }
+.uniquerow { padding: 4px 0; border-top: 1px solid var(--line); }
+
+.unknownart { display: grid; place-items: center; width: 40px; height: 40px; box-sizing: border-box; border: 1px dashed var(--line); border-radius: 6px; color: var(--ink-soft); font-weight: 600; }
+
+/* Raid battle view: the line of heroes, the waiting and recovering heroes along the bottom. */
+.arena .allies { position: absolute; inset: 0; pointer-events: none; z-index: 50; }
+/* Raid formation: a 2x2 block, front column nearest the boss. Each hero's name and bars sit over
+   their feet (v373), so a hero takes no more height than their sprite, and the bottom row stands
+   clear of the top row. Lower heroes always draw in front of higher ones. One hero stands where a
+   quest's hero does; two stand in the front column. */
+.arena .raidfighter { transition: left 400ms ease, top 400ms ease; }
+.arena .raidfighter.has-art > .fname { margin-top: -34px; }
+.arena .raidfighter > .fname, .arena .raidfighter > .bar, .arena .raidfighter > .ails { position: relative; z-index: 1; }
+.arena .raidfighter[data-slot="0"] { left: 31%; top: 44%; z-index: 52; }
+.arena .raidfighter[data-slot="1"] { left: 31%; top: 85%; z-index: 56; }
+.arena .raidfighter[data-slot="2"] { left: 12%; top: 42%; z-index: 51; }
+.arena .raidfighter[data-slot="3"] { left: 12%; top: 83%; z-index: 55; }
+.arena .allies[data-party="1"] .raidfighter[data-slot="0"] { left: 27%; top: 43%; }
+.arena.has-bg .raidfighter.viewer .fname, .arena .raidfighter.viewer .fname { color: #ffd27a; }
+.arena .raidfighter.leaving { animation: raid-leave 800ms ease-in forwards; }
+@keyframes raid-leave { to { opacity: 0; translate: -110px 0; } }
+
+/* Raid strip: title row with the Raid button on the right, a sideways-scrolling row of waiting and
+   recovering heroes, then the boss's life across the full width, dashed every 10%. */
+.runstrip.raidstrip { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 6px; }
+.raidstrip .rs-title { flex-direction: row; align-items: baseline; gap: 8px; max-width: none; }
+.raidstrip .rs-title .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.raidstrip .rs-raid { margin-left: auto; align-self: center; flex: none; }
+.raidcards { display: flex; gap: 8px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; padding: 2px 1px; }
+.raidcards::-webkit-scrollbar { display: none; }
+.raidcards.dragging > .raidcard { pointer-events: none; }
+.raidcard { flex: none; display: flex; align-items: center; gap: 6px; padding: 3px 8px 3px 3px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font: inherit; font-size: 12px; text-align: left; cursor: pointer; min-width: 112px; }
+.raidcard:hover { border-color: var(--accent); }
+.raidcard.on { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.raidcard .rc-face { width: 26px; height: 26px; border-radius: 50%; overflow: hidden; flex: none; display: grid; place-items: center; border: 1px solid var(--line); background: var(--surface); }
+.raidcard .rc-face > * { width: 100%; height: 100%; }
+.raidcard .rc-face .ic { width: 16px; height: 16px; }
+.raidcard .rc-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.raidcard .rc-name { display: flex; gap: 6px; justify-content: space-between; font-weight: 600; white-space: nowrap; }
+.raidcard .rc-status { font-weight: 400; color: var(--ink-soft); font-family: var(--font-data); }
+.raidcard.down .rc-face { filter: grayscale(0.7); opacity: 0.75; }
+.raidstrip .raidlife { position: relative; width: 100%; height: 18px; border-radius: 4px; min-width: 0; }
+.raidstrip .raidlife::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(to right, transparent 0 calc(10% - 1px), rgba(0, 0, 0, 0.55) calc(10% - 1px) 10%); pointer-events: none; }
+.raidstrip .raidlife > span { transition: width 300ms linear; }
+.raidstrip .raidlife > b { position: absolute; inset: 0; display: grid; place-items: center; font-size: 11px; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); z-index: 1; }
+
+/* Raid victory (v372): the boss's death throes, then a banner across the field. Sizes divide by
+   --k so they hold steady on screen at every arena zoom. */
+/* A raid boss stands well right of the heroes, with no pull to the left as the target (overlapping its
+   own adds rather than the line), and
+   at 0 life keeps its full look until the death throes play, instead of the usual faded defeat. */
+.arena.raid .monster.raidboss, .arena.raid .monster.raidboss.front { left: 63%; }
+.arena.raid .monster.raidboss.dead { opacity: 1; }
+.arena .monster.raidslain { animation: raid-slain 1700ms ease-in forwards; }
+@keyframes raid-slain {
+    0% { opacity: 1; filter: brightness(1); }
+    8% { opacity: 1; filter: brightness(2.6) saturate(0); translate: -5px 0; }
+    16% { translate: 5px 0; }
+    24% { translate: -4px 0; filter: brightness(1.4) saturate(0.4); }
+    32% { translate: 4px 0; filter: brightness(2.4) saturate(0); }
+    44% { opacity: 1; translate: 0 0; filter: brightness(1.6) sepia(0.8); scale: 1; }
+    100% { opacity: 0; translate: 0 12px; scale: 1.1 0.55; filter: brightness(3) blur(3px); }
+}
+.arena .monster .raidburst { position: absolute; left: 50%; top: 40%; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%; pointer-events: none;
+    background: radial-gradient(circle, rgba(255, 240, 200, 0.95) 0 20%, rgba(255, 190, 90, 0.6) 45%, transparent 70%); animation: raid-burst 1500ms ease-out 500ms both; }
+@keyframes raid-burst { from { transform: scale(0.2); opacity: 0; } 25% { opacity: 1; } to { transform: scale(14); opacity: 0; } }
+.arena .raidvictory { position: absolute; inset: 0; display: grid; place-items: center; z-index: 80; pointer-events: none; }
+.arena .raidvictory .rv-band { width: 100%; text-align: center; padding: calc(12px / var(--k, 1)) 0 calc(14px / var(--k, 1));
+    background: linear-gradient(90deg, transparent, rgba(12, 9, 4, 0.85) 14%, rgba(12, 9, 4, 0.85) 86%, transparent);
+    border-block: calc(2px / var(--k, 1)) solid #d9a441; animation: rv-in 650ms cubic-bezier(0.2, 1.4, 0.4, 1) both; }
+.arena .raidvictory.out .rv-band { animation: rv-out 400ms ease-in forwards; }
+.arena .raidvictory .rv-title { font-family: var(--font-display); font-weight: 700; font-size: calc(54px / var(--k, 1)); line-height: 1; letter-spacing: 0.14em; color: #ffd27a;
+    text-shadow: 0 0 calc(14px / var(--k, 1)) rgba(255, 186, 74, 0.75), 0 calc(2px / var(--k, 1)) 0 #000; animation: rv-glow 1800ms ease-in-out infinite alternate; }
+.arena .raidvictory .rv-sub { margin-top: calc(6px / var(--k, 1)); font-family: var(--font-display); font-size: calc(20px / var(--k, 1)); color: #f2ead8; text-shadow: 0 1px 0 #000; }
+.arena .raidvictory .rv-loot { margin-top: calc(3px / var(--k, 1)); font-size: calc(14px / var(--k, 1)); color: #e8d9b0; text-shadow: 0 1px 0 #000; }
+@keyframes rv-in { from { opacity: 0; transform: scaleY(0.1); } to { opacity: 1; transform: none; } }
+@keyframes rv-out { to { opacity: 0; transform: scaleY(0.6); } }
+@keyframes rv-glow { to { text-shadow: 0 0 calc(26px / var(--k, 1)) rgba(255, 200, 110, 0.95), 0 calc(2px / var(--k, 1)) 0 #000; } }

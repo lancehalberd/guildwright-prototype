@@ -829,7 +829,7 @@ const questList: QuestDef[] = [
         fameToUnlock: 0,
         fameForFirstClear: 0,
         travelSeconds: 0,
-        mapPosition: {x: 1155, y: 685},
+        mapPosition: {x: 1175, y: 705},
         encounters: buildEncounters([
             ['riftStalker', 'starfallMote', 'starfallMote'],
             ['voidWraith', 'riftStalker'],

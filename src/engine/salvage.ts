@@ -49,6 +49,12 @@ export function salvageCost(materials: string[]): number {
     return top * Math.pow(2, materials.length - 1);
 }
 
+// Whether the yard can take anything back out of an item: any item with materials. A bespoke unique has
+// no bases, so only its decorations (Chris, v375); one without any can't be salvaged.
+export function salvageable(state: GameState, itemId: string): boolean {
+    return itemMaterials(state, itemId).length > 0;
+}
+
 // The item's materials, bases then decorations, as picked by index.
 export function itemMaterials(state: GameState, itemId: string): string[] {
     const item = state.craftedItems.find(i => i.id === itemId);
@@ -60,6 +66,7 @@ export function salvageBlocked(state: GameState, itemId: string, picks: number[]
     if (!level) return 'Build the salvage yard first';
     const item = state.craftedItems.find(i => i.id === itemId);
     if (!item) return 'That item is gone';
+    if (!itemMaterials(state, itemId).length) return 'Nothing in it to recover';
     if (!picks.length) return 'Pick a material to recover';
     if (picks.length > level) return `The yard recovers up to ${level} material${level === 1 ? '' : 's'}`;
     const all = itemMaterials(state, itemId);

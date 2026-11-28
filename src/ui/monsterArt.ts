@@ -16,7 +16,7 @@ export function monsterArtUrl(key: string): string | undefined {
 // twice the 96px of ordinary monsters. Sprites always show at their native size.
 const BOSSES = new Set(['troll', 'briarKing', 'broodmother', 'stormveinColossus', 'ashenWyrm', 'wyrmqueen', 'bogHag', 'mireMother',
     'thunderbird', 'tempestRoc', 'riftWarden', 'riftTyrant', 'veiledOracle', 'hiveQueen', 'amberEmpress', 'paleLich', 'duskRegent',
-    'forgeTitan', 'ironOverseer', 'skySovereign', 'stormHerald', 'shatteredKing', 'pretender']);
+    'forgeTitan', 'ironOverseer', 'skySovereign', 'stormHerald', 'shatteredKing', 'pretender', 'gloamjaw', 'maelstrom', 'riftmaw', 'lockwarden']);
 // Empty rows above a monster sprite's head (sprites stand on their bottom edge).
 export function monsterHeadroom(key: string): number {
     return spriteHeadroom[`monster-${key}`] ?? 0;

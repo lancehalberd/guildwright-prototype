@@ -1,8 +1,13 @@
 import {statExplorerPanel, type StatExplorerState} from './statExplorer';
+import {raidPanel} from './raidPanel';
+import {heroRaid, raidBoss, raidNow, raidSecondsLeft, raidState} from '../engine/raids';
+import {raidList, raids} from '../data/raids';
+import {uniques} from '../data/uniques';
+import {uniqueRange} from '../engine/uniques';
 import {AILMENT_CHANCE} from '../engine/ailments';
 import {heroPortrait} from './portraits';
 import {backgroundUrl} from './backgrounds';
-import {classIcon, itemArt, itemTypeArt, itemTypeIcon, materialIcon, monsterIcon} from './icons';
+import {classIcon, craftedArt, itemArt, itemTypeArt, itemTypeIcon, materialIcon, monsterIcon} from './icons';
 import {fightLayout, monsterArtUrl} from './monsterArt';
 import {itemTypeOrder, itemTypes, slotNames, slotOrder} from '../data/items';
 import {isPremium, materialOrder, requireMaterial, roleLabel} from '../data/materials';
@@ -30,14 +35,14 @@ import {BENCH_PRICE, buyBench, buyShopItem, hasBench, refreshShop, restockSold, 
 import {APPLICANT_SLOTS, FOURTH_APPLICANT_EXPANSION, THIRD_APPLICANT_EXPANSION, applicantSlotFame, applicantSlots, ambitionHint, ambitionProgress, ambitionText, ambitionTierNames, applicantTierOdds, ensureApplicants, guildTier, TIER_FAME, tierStartFame, refreshApplicants, refreshCost, RETIRE_MULTIPLIER, retireFame} from '../engine/ambitions';
 import {contractHolder, contractRewardText, contractText, dropContract, ensureGuildContracts, ensurePersonalContract, findContract, grantedModifiers, guildRefreshCost, personalRefreshCost, refreshGuildContract, refreshPersonalContract, takeContract} from '../engine/contracts';
 import type {Ambition, Applicant, Contract, HeroPassive} from '../engine/types';
-import {bloodPactBonus, ENHANCED_EFFECT, bonusText as rareBonusText, cursePremium, curseText, passiveScale, passives as passiveDefs, type BonusKey, type PassiveKey} from '../data/passives';
+import {bloodPactBonus, ENHANCED_EFFECT, growthBonus, bonusText as rareBonusText, cursePremium, curseText, passiveScale, passives as passiveDefs, type BonusKey, type PassiveKey} from '../data/passives';
 import {buyOffer, HOLD_BASE, holdCost, holdOffer, offerPrice, PEDDLER_UNLOCK, peddlerHere, RARE_FOUND, releaseOffer, VISIT_GAP, VISIT_SECONDS} from '../engine/peddler';
 import {corrosionFactor, REFLECT_SHARE, ruleInfo} from '../engine/rules';
 import {PORTAL_SECONDS, portalSecondsLeft} from '../engine/portal';
-import {itemMaterials, nextSalvageLevel, SALVAGE_EXPANSION, SALVAGE_MAX, SALVAGE_TIER_COST, salvageBlocked, salvageCost, salvageItem, salvageLevel, upgradeSalvage} from '../engine/salvage';
+import {itemMaterials, nextSalvageLevel, SALVAGE_EXPANSION, SALVAGE_MAX, SALVAGE_TIER_COST, salvageable, salvageBlocked, salvageCost, salvageItem, salvageLevel, upgradeSalvage} from '../engine/salvage';
 
 // The crafting bench opens on the left, so it can sit beside any of these right-side panels.
-export type PanelKey = {kind: 'adventurer', id: string} | {kind: 'quest', key: string} | {kind: 'guild'} | {kind: 'hire'} | {kind: 'salvage'} | {kind: 'shop'} | {kind: 'peddler'} | {kind: 'statExplorer'};
+export type PanelKey = {kind: 'adventurer', id: string} | {kind: 'quest', key: string} | {kind: 'guild'} | {kind: 'hire'} | {kind: 'salvage'} | {kind: 'shop'} | {kind: 'peddler'} | {kind: 'statExplorer'} | {kind: 'raid', key: string};
 
 export interface UiState {
     panel: PanelKey | null
@@ -133,7 +138,7 @@ export function recipeFill(state: GameState, item: CraftedItem): {base: string[]
 }
 export function recipeButton(ctx: Ctx, item: CraftedItem): HTMLElement | null {
     const {state, ui} = ctx;
-    if (!hasBench(state)) return null;
+    if (!hasBench(state) || item.unique) return null;
     const fill = recipeFill(state, item);
     const names = (keys: string[]) => keys.map(k => requireMaterial(k).name).join(', ');
     const status = !fill.base.length ? 'none' : fill.missing.length ? 'partial' : 'full';
@@ -232,6 +237,18 @@ export function renderPanel(ctx: Ctx): HTMLElement | null {
     if (panel.kind === 'peddler') {
         return peddlerPanel(ctx);
     }
+    if (panel.kind === 'raid') {
+        return raidPanel({state: ctx.state, refresh: ctx.refresh, toast: ctx.toast,
+            selectHero: id => { selectHero(ctx.ui, id); ctx.ui.panel = {kind: 'adventurer', id}; ctx.refresh(); },
+            openBattle: id => {
+                selectHero(ctx.ui, id);
+                ctx.ui.view = 'battle';
+                // Phones show one thing at a time: the raid scene replaces the raid panel.
+                if (matchMedia('(max-width: 760px)').matches) ctx.ui.panel = null;
+                ctx.refresh();
+            }},
+            panel.key, (title, subtitle, ...body) => shell(ctx, title, subtitle, ...body));
+    }
     if (panel.kind === 'statExplorer') {
         const el = statExplorerPanel(ctx, (title, subtitle, ...body) => shell(ctx, title, subtitle, ...body));
         el.classList.add('wide');
@@ -327,6 +344,17 @@ export function baseStatsText(base: BaseStats, itemType: ItemTypeKey): string {
 
 export function activityText(state: GameState, adventurer: Adventurer): string {
     const a = adventurer.activity;
+    const inRaid = heroRaid(state, adventurer.id);
+    if (inRaid) {
+        const {def, attempt} = inRaid;
+        if (a.kind === 'fighting') return attempt.line[0] === adventurer.id ? `Holding ${def.name}'s attention` : `Fighting ${def.name}`;
+        if (attempt.queue.includes(adventurer.id)) return `Waiting to join the fight with ${def.name} · ${attempt.queue.indexOf(adventurer.id) + 1} in line`;
+        if (a.kind === 'resting') {
+            const stats = getCachedStats(state, adventurer);
+            return `Recovering for the raid · ${Math.ceil(a.remaining / restSpeed(stats.maxHealth, stats.lifeRegen, adventurer.level))}s`;
+        }
+        return `Healing to rejoin the raid · ${Math.floor(100 * Math.max(0, adventurer.hp) / getCachedStats(state, adventurer).maxHealth)}%`;
+    }
     if (a.kind === 'fighting') {
         const quest = quests[a.questKey];
         const front = a.monsters[0];
@@ -457,7 +485,7 @@ function adventurerPanel(ctx: Ctx, adventurer: Adventurer): HTMLElement {
             statRow('Str', stats.str), statRow('Dex', stats.dex), statRow('Int', stats.int),
         ),
         h('p', {class: 'muted small', style: 'margin:6px 0 0'},
-            `Grows ${growthText(adventurer.classKey)} per level. ${damageStats(cls).map(k => k[0].toUpperCase() + k.slice(1)).join(' and ')}: half ${damageStats(cls).length > 1 ? 'their average' : 'of it'} is added as physical damage. `
+            `Grows ${growthText(adventurer.classKey, adventurer)} per level. ${damageStats(cls).map(k => k[0].toUpperCase() + k.slice(1)).join(' and ')}: half ${damageStats(cls).length > 1 ? 'their average' : 'of it'} is added as physical damage. `
             + `Str: ${statDefs.str.description} Dex: ${statDefs.dex.description} Int: ${statDefs.int.description} `
             + `Resistances cap at ${pct(RESIST_CAP)}, block at ${pct(BLOCK_CAP)}. Hits chain: hit n of an attack lands with chance (hit rating) / n. Hit rating is √(accuracy / evasion) − 0.2: an attacker with accuracy equal to your evasion has a rating of ${pct(hitRating(stats.evasion, stats.evasion))}, and 1.44× that accuracy never misses the first hit. After whole attacks miss in a row, the next first hit rolls with accuracy × (1 + misses in a row).`),
     );
@@ -497,9 +525,9 @@ function adventurerPanel(ctx: Ctx, adventurer: Adventurer): HTMLElement {
                     'data-guide': ui.selectedSlot !== slot && hasFreeGear(state, adventurer, slot) ? 'equip' : undefined,
                     onclick: () => { ui.selectedSlot = ui.selectedSlot === slot ? null : slot; ctx.refresh(); },
                 },
-                h('span', {class: 'slot-art' + (item ? '' : ' empty')}, !ref ? itemTypeArt(emptySlotType(adventurer, slot)) : ref.kind === 'material' ? materialIcon(ref.key, 'typeart') : itemArt(item!.itemType, state.craftedItems.find(c => c.id === ref.id)?.base)),
+                h('span', {class: 'slot-art' + (item ? '' : ' empty')}, !ref ? itemTypeArt(emptySlotType(adventurer, slot)) : ref.kind === 'material' ? materialIcon(ref.key, 'typeart') : (() => { const c = state.craftedItems.find(c => c.id === ref.id); return c ? craftedArt(c) : itemArt(item!.itemType, undefined); })()),
                 h('span', {class: 'grow'},
-                    item ? h('div', {class: 'equipname', title: item.name}, h('span', {class: 'lvtag lvpre', title: `Requires level ${itemLevelRequirement(state, ref!)}`}, `Lv ${itemLevelRequirement(state, ref!)} `), item.name, ref?.kind === 'material' ? h('span', {class: 'muted small'}, ' (material)') : null, signatureTag(ref)) : h('div', {class: 'muted equipname'}, `${slotNames[slot]}: ${blocked ? 'blocked by two-handed weapon' : 'empty'}`),
+                    item ? h('div', {class: 'equipname', title: item.name}, h('span', {class: 'lvtag lvpre', title: `Requires level ${itemLevelRequirement(state, ref!)}`}, `Lv ${itemLevelRequirement(state, ref!)} `), ref?.kind === 'crafted' && state.craftedItems.find(c => c.id === ref.id)?.unique ? h('span', {class: 'uniquename'}, item.name) : item.name, ref?.kind === 'material' ? h('span', {class: 'muted small'}, ' (material)') : null, signatureTag(ref)) : h('div', {class: 'muted equipname'}, `${slotNames[slot]}: ${blocked ? 'blocked by two-handed weapon' : 'empty'}`),
                     item ? h('div', {class: 'mods equipmods', title: itemStatsText(item.stats)}, itemStatsText(item.stats)) : null,
                 ));
                 // Take off without opening the picker.
@@ -599,7 +627,7 @@ function contractSection(ctx: Ctx, adventurer: Adventurer): HTMLElement {
         onGuild ? contractCard(ctx, onGuild, h('div', {class: 'mods'}, h('strong', null, 'Working on this guild contract.')), drop) : null,
         offer ? contractCard(ctx, offer,
             h('div', {class: 'mods muted'}, working ? h('strong', null, 'Working on it. Runs started now count.') : `Personal contract, pitched at level ${adventurer.level}. A guaranteed mythic.`),
-            working ? drop : h('button', {class: 'btn small primary', onclick: () => { startContract(ctx, adventurer, 'personal', offer.id); ctx.refresh(); }}, 'Take contract'),
+            working ? drop : h('button', {class: 'btn small primary', disabled: inRaid(adventurer), title: inRaid(adventurer) ? `${adventurer.name} is in a raid` : undefined, onclick: () => { startContract(ctx, adventurer, 'personal', offer.id); ctx.refresh(); }}, 'Take contract'),
             h('button', {class: 'btn small', disabled: state.gold < cost, title: `Replace it with a new contract pitched at level ${adventurer.level}`, onclick: () => { refreshPersonalContract(state, adventurer); ctx.refresh(); }}, `New contract · ${cost} gold`),
         ) : h('div', {class: 'muted small'}, 'No contract on offer.'),
     );
@@ -622,7 +650,7 @@ function contractBoard(ctx: Ctx): HTMLElement {
             return contractCard(ctx, c,
                 holder ? h('div', {class: 'mods'}, h('strong', null, `${holder.name} is working on it.`)) : null,
                 holder ? null : select,
-                holder ? h('button', {class: 'btn small', onclick: () => { dropContract(holder); ctx.refresh(); }}, `Drop`) : h('button', {class: 'btn small primary', disabled: !pickHero, onclick: () => { if (pickHero) startContract(ctx, pickHero, 'guild', c.id); ctx.refresh(); }}, `Send ${pickHero?.name ?? ''}`),
+                holder ? h('button', {class: 'btn small', onclick: () => { dropContract(holder); ctx.refresh(); }}, `Drop`) : h('button', {class: 'btn small primary', disabled: !pickHero || inRaid(pickHero), title: inRaid(pickHero) ? `${pickHero!.name} is in a raid` : undefined, onclick: () => { if (pickHero) startContract(ctx, pickHero, 'guild', c.id); ctx.refresh(); }}, `Send ${pickHero?.name ?? ''}`),
                 h('button', {class: 'btn small', disabled: state.gold < cost, onclick: () => { refreshGuildContract(state, c.id); ctx.refresh(); }}, `Replace · ${cost} gold`),
             );
         })),
@@ -649,6 +677,7 @@ function hallOfLegends(state: GameState): HTMLElement | null {
 export function runTrack(ctx: Ctx, adventurer: Adventurer): HTMLElement {
     const run = adventurer.run!;
     const quest = quests[run.questKey];
+    if (quest.raid) return raidTrack(ctx, adventurer, quest.raid);
     const activity = adventurer.activity;
     const fighting = activity.kind === 'fighting' && activity.questKey === run.questKey ? activity.encounterIndex : -1;
     const last = quest.encounters.length - 1;
@@ -692,9 +721,14 @@ export function runTrack(ctx: Ctx, adventurer: Adventurer): HTMLElement {
                     el.classList.toggle('stop', k === stop && k !== last);
                 });
             };
+            // A single click on the encounter that already holds the stop removes it (the run goes
+            // to the end again); a drag that leaves it moves the stop as usual.
+            const toggleOff = start === run.stopAt && start !== last;
+            let moved = false;
             place(start);
-            const move = (e: PointerEvent) => { const i = at(e.clientX, e.clientY); if (i !== null) place(i); };
-            const end = () => {
+            const move = (e: PointerEvent) => { const i = at(e.clientX, e.clientY); if (i !== null && i !== start) moved = true; if (i !== null) place(i); };
+            const end = (e: PointerEvent) => {
+                if (toggleOff && !moved && e.type === 'pointerup') place(last);
                 track.removeEventListener('pointermove', move);
                 track.removeEventListener('pointerup', end);
                 track.removeEventListener('pointercancel', end);
@@ -707,8 +741,8 @@ export function runTrack(ctx: Ctx, adventurer: Adventurer): HTMLElement {
     },
         ...quest.encounters.map((encounter, i) => h('button', {
             'data-enc': String(i),
-            onclick: (ev: MouseEvent) => { if (ev.detail === 0) { used(); setStopAt(adventurer, run.questKey, i); ctx.refresh(); } },
-            'aria-label': `Stop after encounter ${i + 1}`,
+            onclick: (ev: MouseEvent) => { if (ev.detail === 0) { used(); setStopAt(adventurer, run.questKey, i === run.stopAt && i !== last ? last : i); ctx.refresh(); } },
+            'aria-label': i === run.stopAt && i !== last ? `Remove the stop after encounter ${i + 1}` : `Stop after encounter ${i + 1}`,
             'data-guide': i === thirdC ? 'recall' : undefined,
             class: ['enc', encounter.tier,
                 i <= run.cleared ? 'cleared' : '',
@@ -716,12 +750,92 @@ export function runTrack(ctx: Ctx, adventurer: Adventurer): HTMLElement {
                 i === fighting ? 'current' : '',
                 i === run.defeatedAt ? 'failed' : '',
                 i === run.stopAt && i !== last ? 'stop' : ''].filter(Boolean).join(' '),
-            title: `Encounter ${i + 1} · ${tierNames[encounter.tier]}. Click or drag along the track to stop after this one.`,
+            title: i === run.stopAt && i !== last ? `Encounter ${i + 1} · ${tierNames[encounter.tier]}. The run stops after this one: click to remove the stop, or drag to move it.` : `Encounter ${i + 1} · ${tierNames[encounter.tier]}. Click or drag along the track to stop after this one.`,
         }, encounter.tier)),
     );
 
 }
 
+// A raid hero's track: the shared boss's life, the clock, and who is where.
+function raidTrack(ctx: Ctx, adventurer: Adventurer, key: string): HTMLElement {
+    const def = raids[key];
+    const attempt = raidState(ctx.state, key).attempt;
+    const boss = attempt && raidBoss(attempt, def);
+    const life = boss ? Math.max(0, boss.hp) / boss.maxHp : 0;
+    const left = raidSecondsLeft(ctx.state, key);
+    const clock = `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`;
+    return h('div', {class: 'track raidtrack'},
+        h('div', {class: 'raidlife grow', title: `${def.name}: ${(life * 100).toFixed(1)}% life`}, h('span', {style: `width:${100 * life}%`})),
+        h('span', {class: 'num small'}, `${(life * 100).toFixed(1)}%`),
+        h('span', {class: 'num small muted', title: 'Time left in this attempt'}, attempt ? clock : 'over'),
+        attempt ? h('span', {class: 'small muted oneline'}, `${attempt.line.length} fighting · ${attempt.queue.length} waiting · ${attempt.down.length} recovering`) : null,
+    );
+}
+
+// A hero in a live raid attempt can't be sent on a quest from a quest panel: the panel offers to
+// take them out of the raid instead (Chris, v367), so a raid hero never leaves it by accident.
+function inRaid(hero: Adventurer | undefined): boolean {
+    return !!hero && !!quests[hero.assignment?.questKey ?? '']?.raid;
+}
+// The roster is locked mid-attempt (Chris, v373), so this only opens the raid, where Retreat ends it.
+function recallFromRaid(ctx: Ctx, hero: Adventurer): HTMLElement {
+    const key = quests[hero.assignment?.questKey ?? '']?.raid;
+    return h('button', {class: 'btn', title: `${hero.name} is in a raid. Retreat from it in the raid panel to send them elsewhere.`,
+        onclick: () => { if (key) { ctx.ui.panel = {kind: 'raid', key}; ctx.refresh(); } }}, 'In a raid');
+}
+
+
+// A raid's strip: the boss's name and clock with the Raid button, a row of the heroes waiting or
+// recovering (it scrolls sideways when they don't fit), and the boss's life across the full width.
+function raidStrip(ctx: Ctx, adventurer: Adventurer, key: string): HTMLElement {
+    const {state, ui} = ctx;
+    const def = raids[key];
+    const attempt = raidState(state, key).attempt;
+    const boss = attempt && raidBoss(attempt, def);
+    const life = boss ? Math.max(0, boss.hp) / boss.maxHp : 0;
+    const left = raidSecondsLeft(state, key);
+    const time = `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`;
+    // Left to right in the order they will step in: the queue in order, then the recovering heroes
+    // by who is back first (each joins the back of the queue when ready).
+    const backIn = (id: string) => {
+        const hero = state.adventurers.find(a => a.id === id);
+        const a = hero?.activity;
+        if (!hero || a?.kind !== 'resting') return 0;
+        const stats = getCachedStats(state, hero);
+        return a.remaining / restSpeed(stats.maxHealth, stats.lifeRegen, hero.level);
+    };
+    const waiting = attempt ? [...attempt.queue.map(id => ['queue', id] as const),
+        ...[...attempt.down].sort((x, y) => backIn(x) - backIn(y)).map(id => ['down', id] as const)] : [];
+    const cards = waiting.map(([kind, id]) => {
+        const hero = state.adventurers.find(a => a.id === id);
+        if (!hero) return null;
+        const stats = getCachedStats(state, hero);
+        const hp = Math.max(0, Math.min(1, hero.hp / Math.max(1, stats.maxHealth)));
+        const a = hero.activity;
+        const status = kind === 'queue' ? ''
+            : a.kind === 'resting' && a.remaining > 0 ? `${Math.ceil(a.remaining / restSpeed(stats.maxHealth, stats.lifeRegen, hero.level))}s`
+            : `${Math.floor(100 * hp)}%`;
+        const label = kind === 'queue' ? `${hero.name} is waiting for a place in the line` : `${hero.name} is recovering to rejoin the line`;
+        return h('button', {class: 'raidcard ' + kind + (hero.id === adventurer.id ? ' on' : ''), 'data-id': id, title: label, 'aria-label': label,
+            onclick: () => { selectHero(ui, hero.id); ctx.refresh(); }},
+            h('span', {class: 'rc-face', 'aria-hidden': 'true'}, heroPortrait(hero) ?? classIcon(hero.classKey)),
+            h('span', {class: 'rc-body'},
+                h('span', {class: 'rc-name'}, hero.name, status ? h('span', {class: 'rc-status'}, status) : null),
+                h('span', {class: 'hc-bar hp'}, h('span', {style: `width:${100 * hp}%`}))));
+    });
+    return h('section', {class: 'runstrip raidstrip', 'aria-label': `${def.name}'s life`},
+        h('div', {class: 'rs-title'},
+            h('strong', {class: 'runtitle'}, def.name),
+            h('span', {class: 'muted small'}, def.title),
+            h('span', {class: 'num small muted', title: 'Time left in this attempt'}, attempt ? time : raidState(state, key).kills && (raidState(state, key).cooldownUntil ?? 0) > raidNow(state) ? 'Defeated' : 'Over'),
+            h('button', {class: 'btn small rs-raid', onclick: () => { ui.panel = {kind: 'raid', key: def.key}; ctx.refresh(); }}, 'Raid'),
+        ),
+        cards.length ? h('div', {class: 'raidcards', role: 'group', 'aria-label': 'Waiting and recovering heroes'}, ...cards) : null,
+        h('div', {class: 'raidlife', title: `${def.name}: ${(life * 100).toFixed(1)}% life`},
+            h('span', {style: `width:${100 * life}%`}),
+            h('b', {class: 'num'}, `${(life * 100).toFixed(1)}%`)),
+    );
+}
 
 // The battle view's thin bottom strip: who and where, the encounter track, and the ways out.
 export function renderRunStrip(ctx: Ctx): HTMLElement | null {
@@ -730,17 +844,19 @@ export function renderRunStrip(ctx: Ctx): HTMLElement | null {
     const run = adventurer?.run;
     if (!adventurer || !run) return null;
     const quest = quests[run.questKey];
+    if (quest.raid) return raidStrip(ctx, adventurer, quest.raid);
     return h('section', {class: 'runstrip', 'aria-label': `${adventurer.name}'s run strip`},
         h('div', {class: 'rs-title'},
             h('strong', {class: 'runtitle'}, `${adventurer.name} · ${quest.name}`),
             h('span', {class: 'muted small'}, `Run ${run.number}`),
         ),
         runTrack(ctx, adventurer),
-        quest.endless ? null : h('span', {class: 'rs-gains small muted'}, `+${run.gold} gold · +${run.xp} XP`),
-        adventurer.assignment ? h('button', {class: 'btn small', onclick: () => { recall(state, adventurer); ui.view = 'map'; ctx.refresh(); }}, 'Recall') : null,
-        h('button', {class: 'btn small' + (ui.stripOpen ? ' on' : ''), 'aria-expanded': ui.stripOpen ? 'true' : 'false', title: 'Loot, modifiers, auto recover and the recap for this run', onclick: () => { ui.stripOpen = !ui.stripOpen; ctx.refresh(); }}, ui.stripOpen ? 'Hide details' : 'Run details'),
+        quest.raid ? h('button', {class: 'btn small', onclick: () => { ui.panel = {kind: 'raid', key: quest.raid!}; ctx.refresh(); }}, 'Raid') : null,
+        quest.endless || quest.raid ? null : h('span', {class: 'rs-gains small muted'}, `+${run.gold} gold · +${run.xp} XP`),
+        quest.raid ? null : adventurer.assignment ? h('button', {class: 'btn small', onclick: () => { recall(state, adventurer); ui.view = 'map'; ctx.refresh(); }}, 'Recall') : null,
+        quest.raid ? null : h('button', {class: 'btn small' + (ui.stripOpen ? ' on' : ''), 'aria-expanded': ui.stripOpen ? 'true' : 'false', title: 'Loot, modifiers, auto recover and the recap for this run', onclick: () => { ui.stripOpen = !ui.stripOpen; ctx.refresh(); }}, ui.stripOpen ? 'Hide details' : 'Run details'),
         // The recover button sits over the resting hero in the arena.
-        ui.stripOpen ? h('div', {class: 'rs-details'}, ...runInfo(ctx, adventurer, true)) : null,
+        quest.raid ? null : ui.stripOpen ? h('div', {class: 'rs-details'}, ...runInfo(ctx, adventurer, true)) : null,
     );
 }
 
@@ -750,6 +866,15 @@ function runInfo(ctx: Ctx, adventurer: Adventurer, strip = false): (Node | null)
     const {state, ui} = ctx;
     const run = adventurer.run!;
     const quest = quests[run.questKey];
+    if (quest.raid) {
+        const def = raids[quest.raid];
+        return [
+            h('div', {class: 'muted small'}, `${activityText(state, adventurer)}. Raids pay no XP, and no one recovers early: defeated heroes rest, then heal to full before rejoining.`),
+            h('div', {class: 'row small', style: 'margin-top:6px'},
+                h('button', {class: 'btn small', onclick: () => { ui.panel = {kind: 'raid', key: def.key}; ctx.refresh(); }}, `${def.name}`),
+            ),
+        ];
+    }
     const activity = adventurer.activity;
     const autoShare = adventurer.autoRecover ?? 0;
     // Same fee the engine uses: what this run actually paid, modifiers included.
@@ -878,7 +1003,7 @@ export function renderRunPanel(ctx: Ctx): HTMLElement | null {
         h('span', {class: 'grow oneline'}, activity.kind === 'fighting' ? '' : activityText(state, adventurer)),
         h('button', {
             class: 'btn small',
-            hidden: activity.kind !== 'resting' || activity.remaining <= 0,
+            hidden: activity.kind !== 'resting' || activity.remaining <= 0 || !!quest.raid,
             disabled: activity.kind !== 'resting' || state.gold < recoverCost,
             onclick: () => { recoverInstantly(state, adventurer); ctx.refresh(); },
         }, `Recover now (${recoverCost} gold)`),
@@ -892,7 +1017,7 @@ export function renderRunPanel(ctx: Ctx): HTMLElement | null {
                 run.modifiers?.length ? h('span', {class: 'muted small', title: run.modifiers.map(k => quest.modifiers.find(m => m.key === k)?.name).join(', ')}, ` · ${run.modifiers.length} modifier${run.modifiers.length > 1 ? 's' : ''}`) : null,
             ),
             h('button', {class: 'btn small', onclick: () => { ui.panel = {kind: 'adventurer', id: adventurer.id}; ctx.refresh(); }}, 'Character'),
-            adventurer.assignment ? h('button', {class: 'btn small', onclick: () => { recall(state, adventurer); ctx.refresh(); }}, 'Recall') : null,
+            quest.raid ? null : adventurer.assignment ? h('button', {class: 'btn small', onclick: () => { recall(state, adventurer); ctx.refresh(); }}, 'Recall') : null,
             h('button', {class: 'btn small', 'aria-label': 'Close run panel', onclick: () => { ui.runPanel = null; ctx.refresh(); }}, '×'),
         ),
         h('div', {class: 'runcols'},
@@ -1137,6 +1262,15 @@ function slotChooser(ctx: Ctx, adventurer: Adventurer, slot: SlotKey): HTMLEleme
         const resolved = resolveItemRef(state, ref)!;
         options.push({ref, name: resolved.name, stats: resolved.stats, note: `${requireMaterial(key).name} worn directly · ${state.materials[key]} owned`});
     }
+    // Items above the hero's level follow the bench's level filter (on by default): hidden, with a
+    // note and the same switch to show them.
+    const tooHigh = (o: typeof options[number]) => itemLevelRequirement(state, o.ref) > effectiveLevel(adventurer);
+    const hiddenHigh = ctx.ui.hideTooHigh ? options.filter(tooHigh).length : 0;
+    if (hiddenHigh) options.splice(0, options.length, ...options.filter(o => !tooHigh(o)));
+    const anyHigh = hiddenHigh > 0 || options.some(tooHigh);
+    const levelToggle = anyHigh ? h('label', {class: 'toggle small'},
+        h('input', {type: 'checkbox', checked: !!ctx.ui.hideTooHigh, onchange: (e: Event) => { ctx.ui.hideTooHigh = (e.target as HTMLInputElement).checked; ctx.refresh(); }}),
+        hiddenHigh ? ` Hide items above ${adventurer.name}'s level (${hiddenHigh} hidden)` : ` Hide items above ${adventurer.name}'s level`) : null;
     const current = adventurer.equipment[slot];
     // The first item type that fits this slot, for the bench shortcut.
     const craftType = !hasBench(state) || slot === 'offHand' && isTwoHandedWielded(state, adventurer)
@@ -1160,6 +1294,7 @@ function slotChooser(ctx: Ctx, adventurer: Adventurer, slot: SlotKey): HTMLEleme
                 ctx.refresh();
             }}, '+ Craft new') : null,
         ),
+        levelToggle,
         h('div', {class: 'list', style: 'margin-top:6px'},
             current ? h('div', {class: 'row'},
                 h('span', {class: 'grow small muted'}, 'Currently wearing ' + (resolveItemRef(state, current)?.name ?? 'an item')),
@@ -1179,9 +1314,9 @@ function slotChooser(ctx: Ctx, adventurer: Adventurer, slot: SlotKey): HTMLEleme
                     }
                     ctx.refresh();
                 },
-            }, h('span', {class: 'rowart listart'}, crafted ? itemArt(crafted.itemType, crafted.base) : option.ref.kind === 'material' ? materialIcon(option.ref.key, 'typeart') : null),
+            }, h('span', {class: 'rowart listart'}, crafted ? craftedArt(crafted) : option.ref.kind === 'material' ? materialIcon(option.ref.key, 'typeart') : null),
             h('span', {class: 'grow'},
-                h('div', null, option.name, h('span', {class: 'muted small'}, ' · ' + option.note),
+                h('div', null, crafted ? itemNameEl(crafted) : option.name, h('span', {class: 'muted small'}, ' · ' + option.note),
                     levelTag(itemLevelRequirement(state, option.ref), effectiveLevel(adventurer))),
                 h('div', {class: 'mods'}, itemStatsText(option.stats)),
                 signatureLine(option.ref),
@@ -1191,6 +1326,7 @@ function slotChooser(ctx: Ctx, adventurer: Adventurer, slot: SlotKey): HTMLEleme
                 return recraft ? h('div', {class: 'row memberrow equiprow'}, pick, recraft) : pick;
             }) : h('div', {class: 'muted small'}, slot === 'offHand' && isTwoHandedWielded(state, adventurer)
                 ? 'Two-handed weapons use both hands.'
+                : hiddenHigh ? `Everything that fits this slot is above ${adventurer.name}'s level.`
                 : hasBench(state) ? 'Nothing fits this slot yet. Craft one at the crafting bench.' : 'Nothing fits this slot yet. The merchant sells gear.'),
             hasBench(state) ? null : h('button', {class: 'btn small', onclick: () => { ctx.ui.selectedSlot = null; ctx.ui.benchOpen = false; ctx.ui.shopOpen = true; ctx.refresh(); }}, 'Visit the merchant'),
         ),
@@ -1599,6 +1735,7 @@ function questPanel(ctx: Ctx, questKey: string): HTMLElement {
     const actions = h('div', {class: 'row'},
         assigned
             ? h('button', {class: 'btn', onclick: () => { recall(state, hero); ctx.refresh(); }}, `Recall ${hero.name}`)
+            : inRaid(hero) ? recallFromRaid(ctx, hero!)
             : h('button', {class: 'btn primary', 'data-guide': 'send', disabled: !hero, onclick: () => { assignQuest(state, hero, questKey); showRun(ui, hero.id, state); ctx.refresh(); }}, `Send ${hero?.name ?? ''}`),
         h('span', {class: 'muted small grow'}, [
             fee ? `Entry fee ${fee} gold per run` : 'No entry fee',
@@ -1741,6 +1878,7 @@ function endlessBody(ctx: Ctx, quest: QuestDef, hero: Adventurer | undefined): (
     const actions = h('div', {class: 'row'},
         on
             ? h('button', {class: 'btn', onclick: () => { recall(state, hero!); ctx.refresh(); }}, `Recall ${hero!.name}`)
+            : inRaid(hero) ? recallFromRaid(ctx, hero!)
             : h('button', {
                 class: 'btn primary',
                 disabled: !hero || state.gold < endless.entryFee,
@@ -2146,11 +2284,11 @@ function benchPanel(ctx: Ctx): HTMLElement {
                 // Equip buttons are gathered from the comparison lines and shown with the other actions below.
                 const equipFor: [SlotKey, HTMLElement][] = [];
                 return h('div', {class: 'craftedrow'}, h('div', {class: 'small craftedbody'},
-                    h('span', {class: 'rowart listart'}, itemArt(item.itemType, item.base)),
+                    h('span', {class: 'rowart listart'}, craftedArt(item)),
                     h('div', {class: 'grow'},
-                        h('div', null, item.name, ' ', h('span', {class: 'power'}, `P${Math.max(...item.base.map(k => requireMaterial(k).power))}`), h('span', {class: 'muted'}, ` · ${itemTypes[item.itemType].name}`)),
+                        h('div', null, itemNameEl(item), ' ', h('span', {class: 'power'}, `P${craftedPower(item)}`), h('span', {class: 'muted'}, ` · ${itemTypes[item.itemType].name}`)),
                         h('div', {class: 'mods'}, itemStatsText(getCraftedItemStats(item))),
-                        h('div', {class: 'mods'}, 'Made from ', ...madeFromList(ctx, item.base, item.decorations)),
+                        ...uniqueLines(ctx, item, () => h('div', {class: 'mods'}, 'Made from ', ...madeFromList(ctx, item.base, item.decorations))),
                         hero && !wearer ? deltaLines(state, hero, itemTypes[item.itemType].slots, {kind: 'crafted', id: item.id}, slot => {
                             const ref: ItemRef = {kind: 'crafted', id: item.id};
                             const need = itemLevelRequirement(state, ref);
@@ -2165,12 +2303,12 @@ function benchPanel(ctx: Ctx): HTMLElement {
                     ),
                     wearer
                         ? h('div', {class: 'itemactions bottom'}, h('span', {class: 'muted'}, `Worn by ${wearer.name}`),
-                            salvageLevel(state) ? h('button', {class: 'btn small' + (salvaging ? ' on' : ''), 'aria-expanded': salvaging ? 'true' : 'false', onclick: () => { ctx.ui.salvaging = salvaging ? null : {itemId: item.id, picks: defaultSalvagePicks(item.base, item.decorations)}; ctx.refresh(); }}, 'Salvage') : null)
+                            salvageLevel(state) && !item.unique ? h('button', {class: 'btn small' + (salvaging ? ' on' : ''), 'aria-expanded': salvaging ? 'true' : 'false', onclick: () => { ctx.ui.salvaging = salvaging ? null : {itemId: item.id, picks: defaultSalvagePicks(item.base, item.decorations)}; ctx.refresh(); }}, 'Salvage') : null)
                         : h('div', {class: 'itemactions bottom'},
                             ...equipFor.map(([slot, btn]) => { btn.textContent = equipFor.length > 1 ? `Equip ${slotNames[slot]}` : 'Equip'; return btn; }),
                             recipeButton(ctx, item),
                             h('button', {class: 'btn small', onclick: () => { sellItem(state, item.id); ctx.refresh(); }}, `Sell ${getSellValue(item)}g`),
-                            salvageLevel(state) ? h('button', {class: 'btn small' + (salvaging ? ' on' : ''), 'aria-expanded': salvaging ? 'true' : 'false', onclick: () => { ctx.ui.salvaging = salvaging ? null : {itemId: item.id, picks: defaultSalvagePicks(item.base, item.decorations)}; ctx.refresh(); }}, 'Salvage') : null),
+                            salvageLevel(state) && !item.unique ? h('button', {class: 'btn small' + (salvaging ? ' on' : ''), 'aria-expanded': salvaging ? 'true' : 'false', onclick: () => { ctx.ui.salvaging = salvaging ? null : {itemId: item.id, picks: defaultSalvagePicks(item.base, item.decorations)}; ctx.refresh(); }}, 'Salvage') : null),
                 ), salvaging ? salvageBox(ctx, item.id, salvaging) : null);
             }),
         ) : h('div', {class: 'muted small'}, hiddenByLevel ? `Every crafted item here is above ${hero!.name}'s level ${hero!.level}.` : hiddenByFilter ? `No crafted items with ${filterNames(filters)}.` : state.craftedItems.length ? 'Every crafted item is equipped.' : 'Nothing crafted yet.'),
@@ -2297,8 +2435,10 @@ function salvagePanel(ctx: Ctx): HTMLElement {
 // items" setting; worn items can be salvaged too (they come off first).
 function salvageList(ctx: Ctx): HTMLElement {
     const {state, ui} = ctx;
-    const equippedCount = state.craftedItems.filter(item => isItemEquipped(state, item.id)).length;
-    const shown = ui.showEquipped ? state.craftedItems : state.craftedItems.filter(item => !isItemEquipped(state, item.id));
+    // Only items with something to recover: a unique without decorations has none.
+    const items = state.craftedItems.filter(item => salvageable(state, item.id));
+    const equippedCount = items.filter(item => isItemEquipped(state, item.id)).length;
+    const shown = ui.showEquipped ? items : items.filter(item => !isItemEquipped(state, item.id));
     return h('div', null,
         h('div', {class: 'craftedhead'},
             h('h3', null, `Crafted items (${shown.length})`),
@@ -2311,17 +2451,17 @@ function salvageList(ctx: Ctx): HTMLElement {
             const wearer = isItemEquipped(state, item.id);
             const salvaging = ui.salvaging?.itemId === item.id ? ui.salvaging : null;
             return h('div', {class: 'craftedrow'}, h('div', {class: 'small craftedbody'},
-                h('span', {class: 'rowart listart'}, itemArt(item.itemType, item.base)),
+                h('span', {class: 'rowart listart'}, craftedArt(item)),
                 h('div', {class: 'grow'},
-                    h('div', null, item.name, ' ', h('span', {class: 'power'}, `P${Math.max(...item.base.map(k => requireMaterial(k).power))}`), h('span', {class: 'muted'}, ` · ${itemTypes[item.itemType].name}`)),
+                    h('div', null, itemNameEl(item), ' ', h('span', {class: 'power'}, `P${craftedPower(item)}`), h('span', {class: 'muted'}, ` · ${itemTypes[item.itemType].name}`)),
                     h('div', {class: 'mods'}, itemStatsText(getCraftedItemStats(item))),
-                    h('div', {class: 'mods'}, 'Made from ', ...madeFromList(ctx, item.base, item.decorations)),
+                    ...uniqueLines(ctx, item, () => h('div', {class: 'mods'}, 'Made from ', ...madeFromList(ctx, item.base, item.decorations))),
                     wearer ? h('div', {class: 'muted'}, `Worn by ${wearer.name}`) : null,
                 ),
                 h('div', {class: 'itemactions bottom'},
                     h('button', {class: 'btn small' + (salvaging ? ' on' : ''), 'aria-expanded': salvaging ? 'true' : 'false', onclick: () => { ui.salvaging = salvaging ? null : {itemId: item.id, picks: defaultSalvagePicks(item.base, item.decorations)}; ctx.refresh(); }}, 'Salvage')),
             ), salvaging ? salvageBox(ctx, item.id, salvaging) : null);
-        })) : h('div', {class: 'muted small'}, state.craftedItems.length ? 'Every crafted item is equipped.' : 'Nothing crafted yet.'),
+        })) : h('div', {class: 'muted small'}, items.length ? 'Every crafted item is equipped.' : state.craftedItems.length ? 'Nothing here has materials to recover.' : 'Nothing crafted yet.'),
     );
 }
 
@@ -2677,9 +2817,11 @@ function hirePanel(ctx: Ctx): HTMLElement {
     );
 }
 
-export function growthText(classKey: string): string {
+// A class's growth per level, with a hero's growth bonuses and curses when given.
+export function growthText(classKey: string, hero?: {bonuses?: Partial<Record<BonusKey, number>>, curses?: Partial<Record<BonusKey, number>>}): string {
     const g = classes[classKey].growth;
-    return `Str ${g.str} · Dex ${g.dex} · Int ${g.int}`;
+    const at = (k: 'str' | 'dex' | 'int') => Math.max(0, g[k] + (hero ? growthBonus(hero, k) : 0));
+    return `Str ${at('str')} · Dex ${at('dex')} · Int ${at('int')}`;
 }
 
 // The class's recommended weapons and defenses, as icons and names.
@@ -2717,7 +2859,7 @@ function heroPassives(hero: {classKey: string, passives?: HeroPassive[], bonuses
     return h('div', {class: cls},
         ...lines,
         suitsLine(hero.classKey),
-        h('div', {class: 'muted'}, `Grows ${growthText(hero.classKey)} per level`),
+        h('div', {class: 'muted'}, `Grows ${growthText(hero.classKey, hero)} per level`),
         rare.length ? h('div', null, h('span', {class: 'raretag'}, 'Rare'), ' ', rare.join(', ')) : null,
         cursed.length ? h('div', null, h('span', {class: 'raretag cursed'}, 'Cursed'), ' ', cursed.join(', '), ` · +${Math.round(100 * cursePremium(hero))}% premium drop chance`) : null,
     );
@@ -2894,7 +3036,7 @@ function trophySection(ctx: Ctx): HTMLElement {
         banners.length ? h('div', {class: 'trophy-banners', role: 'list', 'aria-label': 'Endless banners'}, ...banners.map(def => {
             const tier = state.trophies![def.key];
             // One line for the title, then one per benefit, then how it was earned.
-            const text = `${trophyTierLabel(def, tier)}\n${def.bonusText(def.tiers[tier].bonus)}\nOpens the Endless trial for ${quests[def.key.replace(/^endless-/, '')].name}\nEarned: ${earnedText(def, tier)}`;
+            const text = `${trophyTierLabel(def, tier)}\n${def.bonusText(def.tiers[tier].bonus)}${quests[def.key.replace(/^endless-/, '')] ? `\nOpens the Endless trial for ${quests[def.key.replace(/^endless-/, '')].name}` : ''}\nEarned: ${earnedText(def, tier)}`;
             return h('div', {class: 'tbanner-wrap', role: 'listitem', tabindex: '0', title: text, 'aria-label': text},
                 trophyBanner(def, tier),
                 h('div', {class: 'small ttier tier' + tier}, `+${Math.round((def.tiers[tier].bonus.extraRewardChance ?? 0) * 100)}%`));
@@ -2916,12 +3058,19 @@ function achievementDifficulty(state: GameState, def: TrophyDef, tier: number): 
     const target = def.tiers[tier].target;
     const best = Math.max(1, ...state.adventurers.map(a => a.level));
     if (def.kind === 'class') return target - Math.max(0, def.value(state));
+    // Raidbreaker's Banner: tier n needs raid n killed, a fight far above its home quest's level.
+    if (def.key === 'raid-banner') {
+        const raid = raidList[Math.min(raidList.length - 1, target - 1)];
+        return questXpLevel(quests[raid.home]) + RAID_LEVEL_GAP - best;
+    }
     const questKey = def.key.replace(/^(clear|endless)-/, '');
     if (def.kind === 'quest') return questXpLevel(quests[questKey]) + MOD_LEVELS * target - best;
     const endless = quests[endlessKey(questKey)];
     return levelForMonsterPower(encounterPower(endless, Math.min(endless.encounters.length - 1, target - 1))) - best;
 }
 const UPCOMING_SHOWN = 5;
+// How far past its home quest's level a raid boss is meant to be beaten (see the raid sims in HANDOFF).
+const RAID_LEVEL_GAP = 10;
 
 // The next tier of the trophies in reach of the guild right now, easiest first (achievementDifficulty),
 // with their fame. Only the UPCOMING_SHOWN easiest show.
@@ -3097,6 +3246,27 @@ function emptySlotType(adventurer: Adventurer, slot: SlotKey): ItemTypeKey {
 }
 
 // "Made from" materials: the bases, then a dot, then the decorations.
+// A crafted item's name, in the unique style for raid uniques.
+function itemNameEl(item: CraftedItem): Node | string {
+    return item.unique ? h('span', {class: 'uniquename', title: 'Unique'}, item.name) : item.name;
+}
+function craftedPower(item: CraftedItem): number {
+    return item.unique ? item.power ?? 0 : Math.max(...item.base.map(k => requireMaterial(k).power));
+}
+// A unique's rolls against their ranges, its decorations and its lore; any other item's recipe line.
+function uniqueLines(ctx: Ctx, item: CraftedItem, recipe: () => HTMLElement): HTMLElement[] {
+    if (!item.unique) return [recipe()];
+    const rolls = Object.entries(item.rolls ?? {}).map(([k, v]) => {
+        const range = uniqueRange(item, k as StatKey);
+        return `${statDefs[k as StatKey].label} ${formatStatValue(k as StatKey, v!)}${range ? ` (${formatStatValue(k as StatKey, range[0])} to ${formatStatValue(k as StatKey, range[1])})` : ''}`;
+    });
+    return [
+        rolls.length ? h('div', {class: 'mods muted'}, 'Rolled: ', rolls.join(', ')) : null,
+        item.decorations.length ? h('div', {class: 'mods'}, 'Decorated with ', ...madeFromList(ctx, item.decorations, [])) : null,
+        uniques[item.unique] ? h('div', {class: 'muted small lore'}, uniques[item.unique].lore) : null,
+    ].filter((x): x is HTMLElement => !!x);
+}
+
 function madeFromList(ctx: Ctx, base: string[], decorations: string[]): (Node | string)[] {
     const list = (keys: string[]) => keys.flatMap((k, i) => [i ? ', ' : '', materialLink(ctx, k)]);
     return decorations.length ? [...list(base), h('span', {class: 'matsep', title: 'Decorations follow'}, ' · '), ...list(decorations)] : list(base);

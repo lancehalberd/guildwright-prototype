@@ -1,0 +1,12 @@
+import {requireMaterial} from '/home/claude/guild-mockup/src/data/materials';
+import {quests, questOrder} from '/home/claude/guild-mockup/src/data/quests';
+import {execSync} from 'child_process';
+const rar = (k: string) => { let r = 4; for (const q of questOrder) (['C','U','R','M'] as const).forEach((t, i) => { if (quests[q].pools[t].some((e: any) => e.material === k)) r = Math.min(r, i); }); return r; };
+const out = execSync('npx tsx /tmp/claude-0/-home-user/4e0d6390-034c-58d0-8e05-157960468af8/scratchpad/sim3.ts ' + (process.argv[2] ?? '0.15') + ' ' + (process.argv[3] ?? '1'), {cwd: '/home/claude/guild-mockup'}).toString().trim().split('\n');
+for (const l of out) { const m = l.match(/^(\w+) P\d+ (\w+) vs (\w+)/); if (!m) continue;
+  let [a, b] = [m[2], m[3]]; const pa = requireMaterial(a).power, pb = requireMaterial(b).power;
+  if (pa > pb) [a, b] = [b, a];
+  const lo = requireMaterial(a).power, hi = requireMaterial(b).power;
+  const ok = lo < hi && rar(a) > rar(b);
+  console.log((ok ? 'OK   ' : 'FIX  ') + l + `  (${a} P${lo} r${rar(a)}, ${b} P${hi} r${rar(b)})`);
+}

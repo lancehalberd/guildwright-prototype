@@ -1,6 +1,7 @@
 import {itemTypes} from '../data/items';
 import {requireMaterial} from '../data/materials';
 import {quests} from '../data/quests';
+import {uniqueItemStats} from './uniques';
 import {addStats, baseEntry, isCoreStat, roundStat, statDefs, statOrder} from '../data/stats';
 import type {EncounterTier, BaseStats, CraftedItem, GameState, ItemStats, ItemTypeKey, MaterialDef, StatKey, StatValues, Tag} from './types';
 
@@ -243,6 +244,7 @@ export function round1(value: number): number {
 }
 
 export function getCraftedItemStats(item: CraftedItem): ItemStats {
+    if (item.unique) return uniqueItemStats(item);
     return previewCraft(item.itemType, item.base, item.decorations, Infinity, true)?.stats ?? {stats: {}};
 }
 
@@ -255,7 +257,8 @@ export function getMaterialEquipStats(material: MaterialDef): ItemStats | undefi
 
 // Gold from selling a crafted item: a value per material, scaled by how many slots the item covers.
 export function getSellValue(item: CraftedItem): number {
-    let value = 0;
+    // A unique sells like a full item of its tier: five materials' worth, plus its decorations.
+    let value = item.unique ? 5 * 2 * item.power * item.power : 0;
     for (const key of [...item.base, ...item.decorations]) {
         const power = requireMaterial(key).power;
         value += 2 * power * power;

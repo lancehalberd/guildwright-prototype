@@ -391,6 +391,8 @@ export function itemLevelRequirement(state: GameState, ref: ItemRef): number {
         // From the base materials only, so items crafted before decorations stopped counting follow
         // the current rule too.
         const item = state.craftedItems.find(i => i.id === ref.id);
+        // Uniques have no recipe: their set power.
+        if (item?.unique) return levelForPower(item.power);
         return levelForPower(Math.max(1, ...(item?.base ?? []).map(k => requireMaterial(k).power)));
     }
     return levelForPower(requireMaterial(ref.key).power);

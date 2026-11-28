@@ -172,6 +172,10 @@ export interface CraftedItem {
     base: string[]
     decorations: string[]
     power: number
+    // A bespoke unique (data/uniques.ts): its key, and the stats rolled when it dropped. Its base is
+    // empty and its decorations were filled at drop time.
+    unique?: string
+    rolls?: StatValues
 }
 
 export type ItemRef = {kind: 'crafted', id: string} | {kind: 'material', key: string};
@@ -321,6 +325,8 @@ export interface QuestDef {
     boss?: {monster: string, legendary: string}
     // Set on a quest's endless variant: no rewards, just a record of how deep each adventurer gets.
     endless?: {baseKey: string}
+    // A raid's stand-in quest (data/raids.ts): the raid's key.
+    raid?: string
 }
 
 export interface ClassDef {
@@ -399,6 +405,17 @@ export interface MonsterState {
     struck?: boolean
     drained?: number
     foreseen?: boolean
+    // Raids: the hero a summoned add attacks (missing: the front hero).
+    target?: string
+}
+
+// A raid ability's hit or ailment waiting to land on one hero (resolved in that hero's fight tick).
+export interface RaidHit {
+    name: string
+    // Multiple of one of the boss's hits (0: no hit), and the type it all turns into.
+    damage: number
+    type?: DamageType
+    applies?: {ailment: AbilityAilment, amount: number}
 }
 
 export type Activity =
@@ -445,11 +462,19 @@ export type Activity =
         stored?: number,
         bolts?: number,
         charge?: number,
-        chargeHits?: number}
+        chargeHits?: number,
+        // Raids: the raid key, whether this hero stands at the front (the boss attacks them), and
+        // raid-wide hits waiting to land.
+        raid?: string,
+        raidFront?: boolean,
+        incoming?: RaidHit[]}
     | {kind: 'resting', questKey: string, remaining: number, defeated: boolean};
 
 export interface Adventurer {
     id: string
+    // Raid clock time (state.raidTime) until which the hero holds still after a raid kill, so the
+    // victory plays out before their quest resumes (engine/raids.ts endAttempt; main.ts may end it early).
+    raidHold?: number
     name: string
     classKey: string
     level: number
@@ -717,5 +742,49 @@ export interface GameState {
     guildContracts?: Contract[]
     // Retired adventurers.
     legends?: Legend[]
+    // Raid bosses, by raid key (see engine/raids.ts).
+    raids?: Record<string, RaidState>
+    // Raid uniques this guild has ever obtained; the raid panel hides the rest.
+    uniquesFound?: string[]
+    // Raid clock in seconds. Raids run in real time whatever the game speed, so their timers use this,
+    // not `time`. Starts at `time` for older saves so their raid timers stay valid.
+    raidTime?: number
     nextId: number
+}
+
+export interface RaidState {
+    // Heroes set to fight, in line order (front first), and the queue of reserves behind them.
+    party: string[]
+    queue: string[]
+    // The attempt under way, if any.
+    attempt?: RaidAttempt
+    // Best share of the boss's life taken in any attempt (0 to 1), and fame steps paid (0 to 9).
+    best: number
+    steps: number
+    kills: number
+    // Play time the boss returns after a kill.
+    cooldownUntil?: number
+}
+
+export interface RaidAttempt {
+    startedAt: number
+    endsAt: number
+    // The boss and any adds, shared by every hero in the fight.
+    monsters: MonsterState[]
+    lineup: string[]
+    adds?: string[]
+    // Fighting heroes in line order, waiting reserves, and defeated heroes recovering.
+    line: string[]
+    queue: string[]
+    down: string[]
+    // Everyone who has fought this attempt (they share the kill's XP), and the quest each hero was
+    // on before the raid, to go back to afterward.
+    joined: string[]
+    prior: Record<string, string | null>
+    // Seconds into the attempt each raid ability is next used, and follow-ups waiting to land.
+    next: number[]
+    pending?: {at: number, ability: number}[]
+    // Fight seconds so far, frenzy steps reached.
+    clock: number
+    frenzy?: number
 }

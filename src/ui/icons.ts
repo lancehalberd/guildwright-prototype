@@ -122,6 +122,22 @@ export function itemArt(itemType: ItemTypeKey, baseKeys: string[] | undefined, c
     img.setAttribute('aria-hidden', 'true');
     return img;
 }
+// Raid uniques have their own painted icons (assets/uniques/<key>.webp).
+const uniqueFiles = import.meta.glob('../assets/uniques/*.webp', {eager: true, query: '?inline', import: 'default'}) as Record<string, string>;
+const uniqueUrls: Record<string, string> = {};
+for (const [path, url] of Object.entries(uniqueFiles)) { const m = /\/(\w+)\.webp$/.exec(path); if (m) uniqueUrls[m[1]] = url; }
+export function uniqueArtUrl(key: string): string | undefined { return uniqueUrls[key]; }
+// A crafted item's art: a unique's own icon, else the art its materials give it.
+export function craftedArt(item: {itemType: ItemTypeKey, base: string[], unique?: string}, className = ''): Element {
+    const url = item.unique ? uniqueUrls[item.unique] : undefined;
+    if (!url) return itemArt(item.itemType, item.base, className);
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = '';
+    img.className = 'ic typeart' + (className ? ' ' + className : '');
+    img.setAttribute('aria-hidden', 'true');
+    return img;
+}
 export function itemTypeArt(itemType: ItemTypeKey, className = ''): Element {
     const art = itemTypeArtUrls[itemType];
     if (!art) return icon(itemType, className);

@@ -1,0 +1,12 @@
+import {requireMaterial} from '/home/claude/guild-mockup/src/data/materials';
+import {getBaseStats, getDecorationStats, statScale, decorationScale} from '/home/claude/guild-mockup/src/engine/crafting';
+import {baseEntry} from '/home/claude/guild-mockup/src/data/stats';
+import {execSync} from 'child_process';
+const out = execSync('npx tsx ' + __dirname + '/sim4.ts 0.15 20', {cwd: '/home/claude/guild-mockup'}).toString().trim().split('\n');
+const val = (kind: string, k: string, t: any) => { const m = requireMaterial(k);
+  if (kind === 'base') { const b = getBaseStats(m, t); return b && Object.entries(b.stats).map(([s, e]) => `${s} ${+(baseEntry(e as any)[0] * statScale(t, s as any)).toFixed(3)}`).join(', '); }
+  const d = getDecorationStats(m, t); return d && Object.entries(d).map(([s, x]) => `${s} ${+((x as number) * decorationScale(t, s as any)).toFixed(3)}`).join(', '); };
+for (const l of out) { const m = l.match(/^(OK|FIX)\s+(\w+) P\d+ (\w+) vs (\w+): \S+\s+\[([^\]]+)\]/); if (!m) continue;
+  const [, st, kind, a, b, ts] = m; const pa = requireMaterial(a).power, pb = requireMaterial(b).power; if (Math.abs(pa - pb) <= 1) continue;
+  const t = ts.split(' ')[0];
+  console.log(`${st} ${kind} [${ts}]  ${a} P${pa}: ${val(kind, a, t)}  |  ${b} P${pb}: ${val(kind, b, t)}`); }

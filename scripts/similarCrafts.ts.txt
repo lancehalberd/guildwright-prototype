@@ -1,0 +1,27 @@
+declare const process: {argv: string[]};
+import {materialOrder, requireMaterial} from '/home/claude/guild-mockup/src/data/materials';
+import {itemTypeOrder} from '/home/claude/guild-mockup/src/data/items';
+import {getBaseStats, getDecorationStats, statScale, decorationScale} from '/home/claude/guild-mockup/src/engine/crafting';
+import {baseEntry} from '/home/claude/guild-mockup/src/data/stats';
+const keys = materialOrder.filter(k => !k.startsWith('premium:'));
+const out: string[] = []; const groups: Record<string, string[]> = {};
+const TH = Number(process.argv[2] ?? 0.1);
+for (const kind of ['base', 'deco'] as const) for (const t of itemTypeOrder) {
+  const rows: {key: string, power: number, v: Record<string, number>}[] = [];
+  for (const k of keys) {
+    const m = requireMaterial(k);
+    let v: Record<string, number> | undefined;
+    if (kind === 'base') { const b = getBaseStats(m, t); if (b) v = Object.fromEntries(Object.entries(b.stats).map(([s, e]) => [s, baseEntry(e as any)[0] * statScale(t, s as any)])); }
+    else { const d = getDecorationStats(m, t); if (d) v = Object.fromEntries(Object.entries(d).map(([s, x]) => [s, (x as number) * decorationScale(t, s as any)])); }
+    if (v) rows.push({key: k, power: m.power, v});
+  }
+  for (let i = 0; i < rows.length; i++) for (let j = i + 1; j < rows.length; j++) {
+    const a = rows[i], b = rows[j];
+    if (Math.abs(a.power - b.power) > Number(process.argv[3] ?? 0)) continue;
+    const ka = Object.keys(a.v).sort().join('+'), kb = Object.keys(b.v).sort().join('+');
+    if (ka !== kb) continue;
+    const close = Object.keys(a.v).every(s => Math.abs(a.v[s] - b.v[s]) <= TH * Math.max(Math.abs(a.v[s]), Math.abs(b.v[s])));
+    if (close) { const id = `${kind} P${a.power} ${a.key} vs ${b.key}: ${ka}`; (groups[id] ??= []).push(t); }
+  }
+}
+for (const [id, ts] of Object.entries(groups)) out.push(`${id}  [${ts.join(' ')}]`); console.log(out.join('\n') || 'none');
