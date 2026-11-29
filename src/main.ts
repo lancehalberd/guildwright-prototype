@@ -425,6 +425,11 @@ function devMenu(): HTMLElement {
             renderAll();
             showToast('Every trophy is at its top tier');
         }}, 'Unlock all trophies'),
+        h('button', {class: 'btn', 'aria-pressed': String(hideDropToasts), title: 'Hides the cards and notes for material drops (new, rare, mythic, premium and low-stock finds). Trophy cards still show.', onclick: () => {
+            setHideDropToasts(!hideDropToasts);
+            renderHud();
+            showToast(hideDropToasts ? 'Item drop toasts are hidden' : 'Item drop toasts are back');
+        }}, hideDropToasts ? 'Show item drop toasts' : 'Hide item drop toasts'),
         saveTools(),
         h('button', {class: 'btn danger', onclick: (event) => {
             (event.currentTarget as HTMLElement).hidden = true;
@@ -2339,14 +2344,23 @@ let dropsEl: HTMLElement | null = null;
 let dropsSig = '';
 
 const QUIET_AFTER = 10;
+// Dev option: no material drop cards or notes at all. Kept per browser, apart from the save.
+const HIDE_DROPS_KEY = 'guildwright-dev-hide-drop-toasts';
+let hideDropToasts = (() => { try { return localStorage.getItem(HIDE_DROPS_KEY) === '1'; } catch { return false; } })();
+function setHideDropToasts(on: boolean) {
+    hideDropToasts = on;
+    try { if (on) localStorage.setItem(HIDE_DROPS_KEY, '1'); else localStorage.removeItem(HIDE_DROPS_KEY); } catch { /* not kept */ }
+    if (on) { dropToasts = dropToasts.filter(t => t.kind === 'trophy'); renderDrops(); }
+}
 function processDrops() {
     const now = performance.now();
     for (const drop of drainDropEvents()) {
         const e = {...drop, tier: drop.legendary ? 'L' as const : drop.tier};
         const recent = now - (lastDropAt[e.material] ?? -Infinity) < 15000;
         lastDropAt[e.material] = now;
-        // Materials the guild has found 10 or more times drop quietly.
-        if ((state.obtained[e.material] ?? 0) >= QUIET_AFTER) continue;
+        // Materials the guild has found 10 or more times drop quietly, and so does everything with
+        // the dev option on.
+        if (hideDropToasts || (state.obtained[e.material] ?? 0) >= QUIET_AFTER) continue;
         if (e.premium && e.owned > 10) {
             // With 10 already in stock, a premium drop gets a small note instead of a card.
             dropToasts.push({id: dropToastId++, kind: 'scarce', material: e.material, tier: e.tier, questKey: e.questKey, owned: e.owned, expires: now + 4000});

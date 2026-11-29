@@ -9,6 +9,8 @@ export const spriteHeadroom: Record<string, number> = {
     'hero-bloodmage-male': 12,
     'hero-champion-female': 12,
     'hero-champion-male': 12,
+    'hero-emptyVessel-female': 12,
+    'hero-emptyVessel-male': 12,
     'hero-gladiator-female': 12,
     'hero-gladiator-male': 12,
     'hero-marksman-female': 12,

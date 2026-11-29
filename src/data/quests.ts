@@ -910,10 +910,10 @@ export const ENDLESS_PATTERN: EncounterTier[] = ['C', 'C', 'C', 'U', 'C', 'C', '
 // Gold per attempt, by the base quest's campaign tier (questTier).
 export const ENDLESS_FEES = [100, 500, 1000, 5000, 10000, 50000];
 // Each encounter adds this share of the starting difficulty.
-export const ENDLESS_GROWTH = 0.05;
+export const ENDLESS_GROWTH = 0.1;
 // And every full pattern (10 encounters) multiplies difficulty by this, so the curve turns exponential.
-export const ENDLESS_STEP = 1.1;
-const ENDLESS_LENGTH = 500;
+export const ENDLESS_STEP = 1.2;
+const ENDLESS_LENGTH = 1000;
 // Gentler steps than a normal quest, so a rare is a bump rather than a wall and records spread out.
 export const endlessTierMultiplier: Record<EncounterTier, number> = {C: 1, U: 1.6, R: 2.4};
 export function endlessKey(questKey: string): string {

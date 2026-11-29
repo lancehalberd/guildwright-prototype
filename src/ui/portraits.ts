@@ -32,6 +32,7 @@ const looks: Record<string, Look> = {
     Malachai: M, Ysmay: F, Drust: M, Hespera: F, Oren: M,
     Aurelia: F, Cassian: M, Thea: F, Leander: M, Isra: F,
     Pip: M, Moss: M, Rook: M, Juniper: F, Fen: F,
+    Hollow: M, Wick: M, Nobody: F, Echo: F,
 };
 
 // Full-body battle sprites (96px, facing right), keyed like the portraits.
