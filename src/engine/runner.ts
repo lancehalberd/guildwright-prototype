@@ -2,7 +2,8 @@ import {challengeModifier, TRIAL_STEP, trialKey, VOID_KEY} from '../data/modifie
 import {trophyTotal} from '../data/trophies';
 import {bloodPactBonus, cursePremium, CLEAVE_SHARE, CLEAVE_LONE_GUARD, COUNTER_DAMAGE, EXPLOIT_PER_AILMENT, FURY_PER_MISSING, HEX_PER_SECOND, passiveLevel, RAMPAGE_PER_10, RIPOSTE_CRIT, SIPHON_RESTORE, SPELLWARD_HEAL, type PassiveKey} from '../data/passives';
 import {isPremium, PREMIUM_CHANCE, premiumKey, requireMaterial} from '../data/materials';
-import {kitHit, monsterKit, nextAbility, type KitEntry} from './abilities';
+import {kitHit, monsterKit, nextAbility, SPELL_DAMAGE, type KitEntry} from './abilities';
+import {noteDefeated} from './codex';
 import {campaignScale, classPassive, encounterLevel, encounterPower, questXpLevel, ENDLESS_PATTERN, xpMultiplier, EVASION_GROWTH, ACCURACY_GROWTH, monsterBaseline, monsters, questOrder, quests, endlessKey, questTier} from '../data/quests';
 import {trophyGoldXp} from '../data/trophies';
 import {addLog, addMaterial, getActiveModifiers, getQuestProgress, isQuestUnlocked} from './state';
@@ -138,7 +139,8 @@ export const HIT_STEP = 1.5;
 const damageScaleCache = new Map<string, number[]>();
 function topHit(quest: QuestDef, index: number, key: string): number {
     const s = getMonsterStats(quest, index, key, [], false);
-    return Math.max(0, ...(monsterKit(key) ?? []).map(k => s.damage * s.baseShare * kitHit(k) * (k.damage ?? 1) * (k.hits ?? 1)));
+    // Spells count at their pre-SPELL_DAMAGE size, so the ladder stays where it was.
+    return Math.max(0, ...(monsterKit(key) ?? []).map(k => s.damage * s.baseShare * kitHit(k) * (k.damage ?? 1) * (k.hits ?? 1) / (k.spell ? SPELL_DAMAGE : 1)));
 }
 export function encounterDamageScale(quest: QuestDef, index: number): number {
     if (quest.endless) return 1;
@@ -1149,6 +1151,7 @@ function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rn
         if (!fallen.length) return;
         activity.monsters = activity.monsters.filter(m => m.hp > 0);
         if (rs) rs.kills += fallen.length;
+        noteDefeated(state, fallen.map(m => m.key));
     };
     // Phoenix Feather: once per run, a killing blow leaves the hero at half HP and burns every monster.
     const rebirth = (): boolean => {
@@ -1341,7 +1344,8 @@ function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rn
         for (const hit of activity.incoming.splice(0)) {
             const slot = raidBossState.slot ?? 0;
             if (rs) rs.incomingAttacks++;
-            if (rng() >= hitChance(bs.accuracy, exposedEvasion(stats.evasion * galeFactor(activity.heroAilments), activity.heroExposed))) {
+            // Spells always land; other raid abilities roll to hit once.
+            if (!hit.spell && rng() >= hitChance(bs.accuracy, exposedEvasion(stats.evasion * galeFactor(activity.heroAilments), activity.heroExposed))) {
                 if (rs) rs.attacksDodged++;
                 pushCombat({adventurerId: adventurer.id, side: 'hero', slot, kind: 'miss'});
                 continue;
@@ -1387,6 +1391,7 @@ function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rn
     if (burnedOut) {
         const fallen = activity.monsters.filter(m => m.hp <= 0);
         activity.monsters = activity.monsters.filter(m => m.hp > 0);
+        noteDefeated(state, fallen.map(m => m.key));
         for (const _ of fallen) {
             if (rs) rs.kills++;
         }
@@ -1716,11 +1721,13 @@ function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rn
                 continue;
             }
             // Monsters chain hits the same way heroes do. Each hit can be blocked on its own.
-            let hits = rollHits(frontStats.accuracy * (entry?.accuracy ?? 1), exposedEvasion(stats.evasion * galeFactor(activity.heroAilments), activity.heroExposed), rng);
-            // Oracle's Eye: each monster's first attack misses.
+            // Spells skip accuracy and evasion: always one hit (block and dodge chance still roll).
+            const spell = !!entry?.spell;
+            let hits = spell ? 1 : rollHits(frontStats.accuracy * (entry?.accuracy ?? 1), exposedEvasion(stats.evasion * galeFactor(activity.heroAilments), activity.heroExposed), rng);
+            // Oracle's Eye: each monster's first attack misses (a first spell too).
             if (has('foresight') && !front.foreseen) hits = 0;
             front.foreseen = true;
-            activity.heroExposed = hits ? 0 : (activity.heroExposed ?? 0) + 1;
+            if (!spell) activity.heroExposed = hits ? 0 : (activity.heroExposed ?? 0) + 1;
             if (rs) {
                 rs.incomingAttacks++;
                 if (!hits) rs.attacksDodged++;
@@ -1746,7 +1753,7 @@ function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rn
                     const raw = base * (e.damage ?? 1);
                     const out: DamageMap = {};
                     for (const [t, v] of Object.entries(e.shares) as [DamageType, number][]) out[t] = raw * frontStats.baseShare * v;
-                    if (kitHit(e) > 0) for (const [t, v] of Object.entries(frontStats.addedTypes) as [DamageType, number][]) out[t] = (out[t] ?? 0) + raw * v;
+                    if (kitHit(e) > 0) for (const [t, v] of Object.entries(frontStats.addedTypes) as [DamageType, number][]) out[t] = (out[t] ?? 0) + raw * v * (e.spell ? SPELL_DAMAGE : 1);
                     // Shifting Storm: all of it is the element of the moment.
                     if (frontStats.convertTo) {
                         const total = Object.values(out).reduce((sum, v) => sum + (v ?? 0), 0);
@@ -1790,8 +1797,8 @@ function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rn
                 if (kitHit(e) > 0) {
                     const before = adventurer.hp + (adventurer.ward ?? 0);
                     if (e.spell || e.hits) {
-                        // A spell's chained hits land as one combined blow; a multi-hit ability splits
-                        // that blow into its own number of hits.
+                        // A spell lands once. A multi-hit ability's chained hits combine into one
+                        // blow, split into its own number of hits.
                         let raw = 0;
                         for (let i = 0; i < hits; i++) raw += roll();
                         const n = e.hits ?? 1;

@@ -412,6 +412,7 @@ export interface MonsterState {
 // A raid ability's hit or ailment waiting to land on one hero (resolved in that hero's fight tick).
 export interface RaidHit {
     name: string
+    spell?: boolean
     // Multiple of one of the boss's hits (0: no hit), and the type it all turns into.
     damage: number
     type?: DamageType
@@ -736,6 +737,9 @@ export interface GameState {
     questProgress: Record<string, QuestProgress>
     // The hire panel's current applicants.
     applicants?: Applicant[]
+    // Codex discovery records (engine/codex.ts): classes seen among applicants or heroes, classes a
+    // hero of has joined, monsters defeated, and each section's discovered count when last opened.
+    codex?: {classes?: string[], heroes?: string[], defeated?: string[], viewed?: Record<string, number>, filled?: boolean}
     // A new game's free first hire: one applicant of each starter class. Cleared once one is picked.
     starters?: Applicant[]
     // The guild contract board.

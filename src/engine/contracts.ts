@@ -1,7 +1,7 @@
 import {encounterLevel, questOrder, quests, questTier} from '../data/quests';
 import {PREMIUM_CHANCE, premiumKey, requireMaterial} from '../data/materials';
 import {bossAmbitionFor} from './ambitions';
-import {isQuestCleared, isQuestUnlocked, setActiveModifiers, getActiveModifiers} from './state';
+import {isQuestCleared, isQuestUnlocked, setActiveModifiers} from './state';
 import type {Adventurer, Contract, GameState, QuestDef} from './types';
 
 // Contracts: "defeat the rare of a quest with these modifiers on". A contract counts only for runs
@@ -159,7 +159,7 @@ export function contractHolder(state: GameState, id: string): Adventurer | undef
     return state.adventurers.find(a => a.activeContract?.id === id);
 }
 
-// Takes a contract: sends the adventurer to its quest with its modifiers added to theirs.
+// Takes a contract: sends the adventurer to its quest with only its modifiers on.
 export function takeContract(state: GameState, adventurer: Adventurer, kind: 'personal' | 'guild', id: string): Contract | undefined {
     const ref = {kind, id};
     const contract = findContract(state, ref, adventurer);
@@ -170,8 +170,8 @@ export function takeContract(state: GameState, adventurer: Adventurer, kind: 'pe
     }
     adventurer.activeContract = ref;
     const quest = quests[contract.questKey];
-    const current = getActiveModifiers(state, adventurer, quest);
-    setActiveModifiers(adventurer, quest.key, [...new Set([...current, ...contract.mods])]);
+    // Exactly the contract's modifiers: any others the hero had on for this quest are turned off (Chris).
+    setActiveModifiers(adventurer, quest.key, [...new Set(contract.mods)]);
     return contract;
 }
 

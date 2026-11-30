@@ -271,7 +271,7 @@ function useAbility(state: GameState, def: RaidDef, attempt: RaidAttempt, abilit
     }
     const targets = ability.targets === 'front' ? attempt.line.slice(0, 1) : ability.targets === 'front2' ? attempt.line.slice(0, 2) : attempt.line;
     cast(state, attempt, ability.name, ability.effect, false, !!ability.spell);
-    const hit: RaidHit = {name: ability.name, damage: ability.damage ?? 0, type: ability.type, applies: ability.applies};
+    const hit: RaidHit = {name: ability.name, damage: ability.damage ?? 0, type: ability.type, applies: ability.applies, spell: !!ability.spell};
     for (const id of targets) {
         const a = state.adventurers.find(x => x.id === id)?.activity;
         if (a?.kind === 'fighting') (a.incoming ??= []).push(hit);

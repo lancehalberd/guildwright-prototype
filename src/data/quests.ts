@@ -13,7 +13,7 @@ export const classes: Record<string, ClassDef> = {
         description: 'Grows Dex: evasion and accuracy. Starts with a wooden longbow.',
         passiveKey: 'followThrough', passive: {name: passives.followThrough.name, description: passives.followThrough.text(1)}},
     priest: {key: 'priest', suits: {weapons: ['staff', 'wand'], defenses: ['ward']}, name: 'Priest', coreStat: 'int', tier: 0, growth: {str: 1, dex: 1, int: 2}, starterWeapon: 'staff', names: ['Isolde', 'Mirek', 'Sable', 'Odo', 'Vesna'],
-        description: 'Grows Int: crit chance and elemental damage. Starts with a wooden staff.',
+        description: 'Grows Int: crit chance and ward. Starts with a wooden staff.',
         passiveKey: 'siphonWard', passive: {name: passives.siphonWard.name, description: passives.siphonWard.text(1)}},
     reaver: {key: 'reaver', suits: {weapons: ['axe', 'greatsword'], defenses: ['armor', 'evasion']}, name: 'Reaver', coreStat: 'str', tier: 1, growth: {str: 2, dex: 2, int: 1}, starterWeapon: 'axe', names: ['Hask', 'Torva', 'Grim', 'Ulla', 'Bjorn'],
         description: 'Grows Str and Dex: HP, damage, evasion and accuracy. Starts with a wooden axe.',

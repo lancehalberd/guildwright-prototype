@@ -11,8 +11,8 @@ import {classIcon, craftedArt, itemArt, itemTypeArt, itemTypeIcon, materialIcon,
 import {fightLayout, monsterArtUrl} from './monsterArt';
 import {itemTypeOrder, itemTypes, slotNames, slotOrder} from '../data/items';
 import {isPremium, materialOrder, requireMaterial, roleLabel} from '../data/materials';
-import {ACCURACY_GROWTH, classPassive, damageStats, questXpLevel, classes, encounterLevel, encounterPower, ENDLESS_GROWTH, ENDLESS_PATTERN, ENDLESS_STEP, xpMultiplier, endlessKey, powerForLevel, EVASION_GROWTH, monsterBaseline, monsters, questOrder, quests, unlockMet, unlockQuestNames} from '../data/quests';
-import {kitHit, monsterKit} from '../engine/abilities';
+import {ACCURACY_GROWTH, classPassive, damageStats, questXpLevel, classes, encounterLevel, encounterPower, ENDLESS_PATTERN, xpMultiplier, endlessKey, powerForLevel, EVASION_GROWTH, monsterBaseline, monsters, questOrder, quests, unlockMet, unlockQuestNames} from '../data/quests';
+import {kitHit, monsterKit, SPELL_DAMAGE} from '../engine/abilities';
 import {itemStatRound, craftItem, DECORATION_TIER_LEAD, maxDecorationPower, getBaseLimit, getDecorationLimit, isAccessory, getBaseStats, getCraftedItemStats, getDecorationStats, getSellValue, previewCraft, decorationScale, statScale} from '../engine/crafting';
 import {baseStatEntries, CAP_RULE, elements, resistStat, familyLabel, formatStat, formatStats, formatStatValue, roundStat, statDefs, statFamily, statOrder} from '../data/stats';
 import {assignQuest, challengeKeys, trialLevel, trialMax, encounterLineup, fightStats, pendingExtraFight, getAutoRecoverBudget, getEntryFee, getMonsterStats, getRecoverCost, typicalAttack, getRewardBonuses, recall, recoverInstantly, restSpeed, runOutcome, setStopAt, MONSTER_RESIST_CAP, REFLECT_SOURCE} from '../engine/runner';
@@ -22,7 +22,7 @@ import {expansions, slotUnlocks, trackNames, unlockFame, type SlotTrack} from '.
 import {earnedText, equippedBonuses, MAX_TROPHY_SLOTS, tierFor, trophies, trophyList, trophyTierName, type TrophyDef} from '../data/trophies';
 import {challengeModifier, TRIAL_MONSTER, TRIAL_PREMIUM, TRIAL_STEP, VOID_KEY, VOID_MONSTER, VOID_PREMIUM} from '../data/modifiers';
 import {trophyBanner, trophyCase, trophyLabel} from './trophyArt';
-import {BLOCK_CAP, effectiveLevel, wornSignatures, expectedCritMultiplier, expectedHits, getCachedStats, hitChance, hitRating, mitigateHit, resolveItemRef, RESIST_CAP, totalXpForLevel} from '../engine/stats';
+import {effectiveLevel, wornSignatures, expectedCritMultiplier, expectedHits, getCachedStats, hitChance, mitigateHit, resolveItemRef, RESIST_CAP, totalXpForLevel} from '../engine/stats';
 import type {Adventurer, BaseStats, CraftedItem, MaterialDef, DamageMap, DamageType, GameState, ItemRef, ItemStats, ItemTypeKey, ModValue, MonsterModStat, QuestDef, QuestModifierDef, RewardBonuses, RunStats, SlotKey, StatKey, Tier} from '../engine/types';
 import {fmt, h, num, svg, type Listened} from './dom';
 import {siteArtUrl} from './mapArt';
@@ -36,16 +36,19 @@ import {APPLICANT_SLOTS, FOURTH_APPLICANT_EXPANSION, THIRD_APPLICANT_EXPANSION, 
 import {contractHolder, contractRewardText, contractText, dropContract, ensureGuildContracts, ensurePersonalContract, findContract, grantedModifiers, guildRefreshCost, personalRefreshCost, refreshGuildContract, refreshPersonalContract, takeContract} from '../engine/contracts';
 import type {Ambition, Applicant, Contract, HeroPassive} from '../engine/types';
 import {bloodPactBonus, ENHANCED_EFFECT, growthBonus, bonusText as rareBonusText, cursePremium, curseText, passiveScale, passives as passiveDefs, type BonusKey, type PassiveKey} from '../data/passives';
-import {buyOffer, HOLD_BASE, holdCost, holdOffer, offerPrice, PEDDLER_UNLOCK, peddlerHere, RARE_FOUND, releaseOffer, VISIT_GAP, VISIT_SECONDS} from '../engine/peddler';
+import {buyOffer, holdCost, holdOffer, offerPrice, PEDDLER_UNLOCK, peddlerHere, releaseOffer} from '../engine/peddler';
 import {corrosionFactor, REFLECT_SHARE, ruleInfo} from '../engine/rules';
 import {PORTAL_SECONDS, portalSecondsLeft} from '../engine/portal';
 import {itemMaterials, nextSalvageLevel, SALVAGE_EXPANSION, SALVAGE_MAX, SALVAGE_TIER_COST, salvageable, salvageBlocked, salvageCost, salvageItem, salvageLevel, upgradeSalvage} from '../engine/salvage';
+import {codexLink, codexPanel, type CodexUi} from './codex';
 
 // The crafting bench opens on the left, so it can sit beside any of these right-side panels.
-export type PanelKey = {kind: 'adventurer', id: string} | {kind: 'quest', key: string} | {kind: 'guild'} | {kind: 'hire'} | {kind: 'salvage'} | {kind: 'shop'} | {kind: 'peddler'} | {kind: 'statExplorer'} | {kind: 'raid', key: string};
+export type PanelKey = {kind: 'adventurer', id: string} | {kind: 'quest', key: string} | {kind: 'guild'} | {kind: 'hire'} | {kind: 'salvage'} | {kind: 'shop'} | {kind: 'peddler'} | {kind: 'statExplorer'} | {kind: 'raid', key: string} | {kind: 'codex'};
 
 export interface UiState {
     panel: PanelKey | null
+    // The Codex's section, open entry and search (see ui/codex.ts).
+    codex?: CodexUi
     benchOpen: boolean
     // The merchant shares the left side with the bench, so the character panel can stay open.
     shopOpen?: boolean
@@ -210,6 +213,7 @@ function showRun(ui: UiState, id: string, sent?: GameState) {
 }
 
 export function renderPanel(ctx: Ctx): HTMLElement | null {
+    rowCtx = ctx;
     const panel = ctx.ui.panel;
     if (panel?.kind !== 'guild') ctx.ui.ledgerFilter = '';
     if (!panel) {
@@ -246,9 +250,11 @@ export function renderPanel(ctx: Ctx): HTMLElement | null {
                 // Phones show one thing at a time: the raid scene replaces the raid panel.
                 if (matchMedia('(max-width: 760px)').matches) ctx.ui.panel = null;
                 ctx.refresh();
-            }},
+            },
+            link: (id, label) => codexLink(ctx, id, label)},
             panel.key, (title, subtitle, ...body) => shell(ctx, title, subtitle, ...body));
     }
+    if (panel.kind === 'codex') return codexPanel(ctx, (title, subtitle, ...body) => shell(ctx, title, subtitle, ...body));
     if (panel.kind === 'statExplorer') {
         const el = statExplorerPanel(ctx, (title, subtitle, ...body) => shell(ctx, title, subtitle, ...body));
         el.classList.add('wide');
@@ -485,9 +491,8 @@ function adventurerPanel(ctx: Ctx, adventurer: Adventurer): HTMLElement {
             statRow('Str', stats.str), statRow('Dex', stats.dex), statRow('Int', stats.int),
         ),
         h('p', {class: 'muted small', style: 'margin:6px 0 0'},
-            `Grows ${growthText(adventurer.classKey, adventurer)} per level. ${damageStats(cls).map(k => k[0].toUpperCase() + k.slice(1)).join(' and ')}: half ${damageStats(cls).length > 1 ? 'their average' : 'of it'} is added as physical damage. `
-            + `Str: ${statDefs.str.description} Dex: ${statDefs.dex.description} Int: ${statDefs.int.description} `
-            + `Resistances cap at ${pct(RESIST_CAP)}, block at ${pct(BLOCK_CAP)}. Hits chain: hit n of an attack lands with chance (hit rating) / n. Hit rating is √(accuracy / evasion) − 0.2: an attacker with accuracy equal to your evasion has a rating of ${pct(hitRating(stats.evasion, stats.evasion))}, and 1.44× that accuracy never misses the first hit. After whole attacks miss in a row, the next first hit rolls with accuracy × (1 + misses in a row).`),
+            `Grows ${growthText(adventurer.classKey, adventurer)} per level. ${damageStats(cls).map(k => k[0].toUpperCase() + k.slice(1)).join(' and ')} add${damageStats(cls).length > 1 ? '' : 's'} physical damage. `,
+            codexLink(ctx, 'mechanics:attacks', 'How fights work')),
     );
 
     const assignment = h('div', {class: 'row small'},
@@ -560,7 +565,7 @@ function adventurerPanel(ctx: Ctx, adventurer: Adventurer): HTMLElement {
             }, `Retire now: ${retireFame(adventurer)} fame`),
         ),
     ) : null;
-    return shell(ctx, adventurer.name, h('div', {class: 'panel-title-sub'}, `Level ${adventurer.level} ${cls.name}`),
+    return shell(ctx, adventurer.name, h('div', {class: 'panel-title-sub'}, `Level ${adventurer.level} `, codexLink(ctx, `classes:${adventurer.classKey}`, cls.name)),
         // The portrait sits beside the class passive at the top of the character panel.
         h('div', {class: 'herohead'}, heroPortrait(adventurer, 'large'), passive),
         assignment,
@@ -639,7 +644,7 @@ function contractBoard(ctx: Ctx): HTMLElement {
     ensureGuildContracts(state);
     return h('div', null,
         h('h3', null, 'Guild contracts'),
-        h('p', {class: 'muted small', style: 'margin:0 0 6px'}, 'Open to any member. New contracts ask for more modifiers as the guild\'s fame grows, while the fame they pay stays the same. A contract counts only for runs started after it is taken, and a new one replaces it when done.'),
+        h('p', {class: 'muted small', style: 'margin:0 0 6px'}, 'Open to any member. Counts for runs started after it is taken. ', codexLink(ctx, 'mechanics:modifiers', 'Contracts')),
         h('div', {class: 'list'}, ...(state.guildContracts ?? []).map(c => {
             const holder = contractHolder(state, c.id);
             const pickId = currentHero(ctx)?.id;
@@ -902,7 +907,7 @@ function runInfo(ctx: Ctx, adventurer: Adventurer, strip = false): (Node | null)
     const lootText = Object.entries(run.loot).map(([key, n]) => `${n} ${requireMaterial(key).name}`).join(', ');
 
     return [
-                quest.endless ? h('div', {class: 'muted small'}, `No rewards. Monsters grow ${num(ENDLESS_GROWTH * 100)}% stronger every encounter, and ${num(ENDLESS_STEP)}× every ${ENDLESS_PATTERN.length}, until ${adventurer.name} falls or is recalled, then they head home.`) : null,
+                quest.endless ? h('div', {class: 'muted small'}, `No rewards, until ${adventurer.name} falls or is recalled. `, codexLink(ctx, 'mechanics:endless', 'How it works')) : null,
                 quest.endless ? null : h('div', {class: 'muted small oneline'}, 'Click or drag along the encounters to turn back after one, including this run.'),
                 quest.endless ? null : h('div', {class: 'muted small oneline', title: lootText}, ...(lootText
                     ? ['Loot: ', ...Object.entries(run.loot).flatMap(([key, n], i) => [i ? ', ' : '', `${n} `, materialLink(ctx, key)])]
@@ -1167,8 +1172,20 @@ function renderRunRecap(stats: RunStats, full: boolean, opts: {onDetails?: () =>
     );
 }
 
+// Stat rows whose label opens a Codex entry. Set by renderPanel, since rows are built without a ctx.
+let rowCtx: Ctx | null = null;
+const ROW_LINKS: Record<string, string> = {
+    'Str': 'stats:str', 'Dex': 'stats:dex', 'Int': 'stats:int', 'Max HP': 'stats:maxHealth', 'Regen': 'stats:lifeRegen', 'Leech': 'stats:lifeLeech',
+    'Life on hit': 'stats:lifeOnHit', 'Ward': 'mechanics:ward', 'Ward on dodge': 'stats:wardOnDodge', 'Ward on block': 'stats:wardOnBlock',
+    'HP lost as ward': 'stats:hpLostAsWard', 'Evasion': 'stats:evasion', 'Accuracy': 'stats:accuracy', 'Armor': 'stats:armor', 'Block': 'stats:blockChance',
+    'Crit': 'mechanics:crits', 'Avg crit': 'mechanics:crits', 'Attacks/s': 'stats:attackSpeed', 'Ailment effect': 'stats:ailmentEffect',
+    'Ailment chance': 'mechanics:ailments', 'Fire res': 'stats:fireResist', 'Cold res': 'stats:coldResist', 'Lightning res': 'stats:lightningResist',
+    'Hit': 'mechanics:damage', 'Hits taken per typical attack': 'mechanics:attacks', 'Armor vs typical hit': 'mechanics:damage',
+    'Blood pact damage': 'passives:bloodPact', 'Full rest': 'mechanics:life',
+};
 function statRow(label: string, value: string | number): HTMLElement {
-    return h('div', null, h('span', null, label), h('span', {class: 'num'}, typeof value === 'number' ? num(value) : value));
+    const link = rowCtx && (ROW_LINKS[label] ?? (label.startsWith('Corrosion') ? 'mechanics:rules' : undefined));
+    return h('div', null, link ? codexLink(rowCtx!, link, label) : h('span', null, label), h('span', {class: 'num'}, typeof value === 'number' ? num(value) : value));
 }
 
 // The gear picker for the selected equipment slot, in its own panel beside the character panel.
@@ -1483,7 +1500,7 @@ function shopPanel(ctx: Ctx): HTMLElement {
                     onclick: () => { refreshShop(state, hero); ctx.ui.shopDetail = null; ctx.refresh(); },
                 }, refresh ? `New stock · ${refresh} gold` : 'New stock · free'),
             ),
-            h('p', {class: 'muted small', style: 'margin:4px 0 6px'}, `Each member gets their own stock, scaled to their level and leaning on their class's stats. A bought item is replaced a moment later. Tap an item for details. Pick a member at the top to see their stock.`),
+            h('p', {class: 'muted small', style: 'margin:4px 0 6px'}, `Stock for the member picked at the top. Tap an item for details. `, codexLink(ctx, 'mechanics:merchants', 'How it works')),
             h('div', {class: 'list shoplist'}, ...slots),
             detail,
         ),
@@ -1538,8 +1555,7 @@ function peddlerPanel(ctx: Ctx): HTMLElement {
     const tierTag = (offer: NonNullable<typeof p>['stock'][number]) => isPremium(offer.material) ? `Premium ${tierNames[offer.tier].toLowerCase()}` : tierNames[offer.tier];
     return shell(ctx, 'Travelling peddler', subtitle,
         h('p', {class: 'muted small', style: 'margin:0 0 8px'},
-            `Stays for ${VISIT_SECONDS / 60} minutes, or until sold out, and comes back ${VISIT_GAP[0] / 60} to ${VISIT_GAP[1] / 60} minutes of play after leaving. Sells one of each material from the quests you have unlocked, including ones you haven't found. `
-            + `Materials found fewer than ${RARE_FOUND} times cost 50% more. Hold an offer to keep it for the next visit: the first hold costs ${HOLD_BASE} gold and each one after doubles. Releasing is free.`),
+            `Hold an offer to keep it for the next visit (${holdCost(state)} gold). `, codexLink(ctx, 'mechanics:merchants', 'Peddler')),
         offers.length ? h('div', {class: 'list'}, ...offers.map(({offer, index}) => {
             const m = requireMaterial(offer.material);
             const price = offerPrice(state, offer);
@@ -1595,7 +1611,7 @@ function bossMechanics(quest: QuestDef): HTMLElement[] {
     return out;
 }
 
-function areaRules(quest: QuestDef, state?: GameState): HTMLElement | null {
+export function areaRules(quest: QuestDef, state?: GameState): HTMLElement | null {
     if (quest.portal && state) {
         const left = portalSecondsLeft(state);
         return h('div', {class: 'arearules'}, ...bossMechanics(quest), left > 0
@@ -1649,15 +1665,15 @@ function questPanel(ctx: Ctx, questKey: string): HTMLElement {
     const endlessOpen = !!endlessQuest && isQuestUnlocked(state, endlessQuest.key);
     if (!unlocked && endlessOpen) {
         // A portal area whose portal is closed: its Endless mode stays open.
-        return shell(ctx, `${quest.name}: Endless`, 'The portal is closed, but Endless stays open: it gives no items, gold or XP, and only records depth. Complete the Oracle\'s Rite in the Sundered Sanctum to reopen the portal for normal runs.',
+        return questNav(ctx, questKey, shell(ctx, quest.name, 'The portal is closed, but Endless stays open: it gives no items, gold or XP, and only records depth. Complete the Oracle\'s Rite in the Sundered Sanctum to reopen the portal for normal runs.',
             hero ? h('div', {class: 'forhero muted small'}, `For ${hero.name}, level ${hero.level} ${classes[hero.classKey].name} · ${activityText(state, hero)}`) : null,
-            ...endlessBody(ctx, quest, hero));
+            ...endlessBody(ctx, quest, hero)));
     }
     if (!unlocked) {
         return questNav(ctx, questKey, shell(ctx, quest.name, 'Locked', h('p', null, quest.description),
             quest.portal ? areaRules(quest, state) : h('p', null, !unlockMet(state.achievements, quest)
                 ? `Opens after the first full clear of ${unlockQuestNames(quest)}.`
-                : `Unlocks at ${quest.fameToUnlock} fame. You have ${state.fame}. Clearing quests earns trophies, and trophies grant fame.`)));
+                : h('span', null, `Unlocks at ${quest.fameToUnlock} fame. You have ${state.fame}. `, codexLink(ctx, 'mechanics:fame', 'Where fame comes from')))));
     }
 
     // The ambition boss stays hidden until someone has fought it (or its legendary is owned).
@@ -1757,7 +1773,8 @@ function questPanel(ctx: Ctx, questKey: string): HTMLElement {
     );
 
     if (tab === 'endless') {
-        return shell(ctx, `${quest.name}: Endless`, `How deep can an adventurer get? No items, gold or XP: it only records depth.`, tabs, picker, ...endlessBody(ctx, quest, hero));
+        // Same title row as Normal (name, arrows, clear flag), so switching tabs doesn't move it.
+        return questNav(ctx, questKey, withClearFlag(hero, questKey, shell(ctx, quest.name, `Endless: how deep can an adventurer get? No items, gold or XP: it only records depth.`, tabs, picker, ...endlessBody(ctx, quest, hero))));
     }
     return questNav(ctx, questKey, withClearFlag(hero, questKey, shell(ctx, quest.name, quest.description, tabs, areaRules(quest, state), picker, actions, hero && (isQuestCleared(state, quest.key) || grantedModifiers(state, hero, quest.key).length) ? modifiersSection(ctx, quest, hero) : null, track, detail, pools, record,
         endlessOpen ? null : h('p', {class: 'muted small'}, `Endless opens after the first full clear of ${quest.name}.`), log)));
@@ -1781,7 +1798,6 @@ function withClearFlag(hero: Adventurer | undefined, questKey: string, panel: HT
 // The legendary slot (index = encounters.length) shows the ambition boss alone, on the final
 // encounter's baseline, which is how the run fights it.
 function encounterDetail(ctx: Ctx, quest: QuestDef, selected: number, heroMods: string[], hero: Adventurer | undefined, seen: boolean): HTMLElement {
-    const {state} = ctx;
     const boss = quest.boss && selected === quest.encounters.length ? quest.boss.monster : undefined;
     const index = boss ? quest.encounters.length - 1 : selected;
     const encounter = quest.encounters[index];
@@ -1796,14 +1812,14 @@ function encounterDetail(ctx: Ctx, quest: QuestDef, selected: number, heroMods: 
         boss ? h('p', {class: 'muted small'}, `Appears after a full clear, only for adventurers with the ambition to defeat it, once each.`) : null,
         threats.length ? h('div', {class: 'threats'}, ...threats.map(t => h('span', {class: 'threat ' + t.kind, title: t.hint}, t.label))) : null,
         h('div', {class: 'list'},
-            seen ? lineup.map((key, slot) => monsterRow(key, heroMods, layout[slot].size)) : h('div', {class: 'muted small'}, boss
+            seen ? lineup.map((key, slot) => monsterRow(ctx, quest, index, hero, key, heroMods, layout[slot].size)) : h('div', {class: 'muted small'}, boss
                 ? `Not revealed yet. ${monsters[boss].name} shows itself once an adventurer reaches the final encounter.`
                 : 'Not reached yet. Monsters are revealed when your adventurer gets here.'),
         ),
         // The Sanctum's rite boss also waits after a full clear (with the rite on), so it shares the slot.
         boss && rite && seen ? h('h3', null, `Rite boss · ${monsters[rite.boss].name}`) : null,
         boss && rite && seen ? h('p', {class: 'muted small'}, `Appears after a full clear with ${riteDef!.name} on, on top of the rite's own monster bonuses.`) : null,
-        boss && rite && seen ? h('div', {class: 'list'}, monsterRow(rite.boss, [...heroMods.filter(k => k !== riteDef!.key), riteDef!.key], 96)) : null,
+        boss && rite && seen ? h('div', {class: 'list'}, monsterRow(ctx, quest, index, hero, rite.boss, [...heroMods.filter(k => k !== riteDef!.key), riteDef!.key], 96)) : null,
         h('div', {class: 'row small', style: 'margin-top:6px'},
             h('span', {class: 'grow muted'}, [
                 `Level ${encounterLevel(quest, index)}`,
@@ -1814,47 +1830,50 @@ function encounterDetail(ctx: Ctx, quest: QuestDef, selected: number, heroMods: 
         ),
     );
 
-    function monsterRow(key: string, mods: string[], size: number): HTMLElement {
-        const m = getMonsterStats(quest, index, key, mods);
-        const art = monsterArtUrl(key);
-        const kit = monsterKit(key);
-        // Abilities: each use's damage (with what modifiers add), and its cooldown in turns.
-        const kitText = kit ? kit.map(k => {
-            const shares: Partial<Record<DamageType, number>> = {};
-            const tweak = k.damage ?? 1;
-            for (const [t, v] of Object.entries(k.shares) as [DamageType, number][]) shares[t] = v * m.baseShare * tweak;
-            if (kitHit(k) > 0) for (const [t, v] of Object.entries(m.addedTypes) as [DamageType, number][]) shares[t] = (shares[t] ?? 0) + v * tweak;
-            const dmg = kitHit(k) > 0 ? damageSplitText(m.damage, shares) + (k.hits && k.hits > 1 ? ` over ${k.hits} hits` : '') : '';
-            const amt = k.applies ? fmt(k.applies.amount * 100) : '';
-            const ail = k.applies ? ({burn: 'burns', chill: `chills ${amt}%`, shock: `shocks ${amt}%`, weaken: `weakens ${amt}%`, snare: `snares ${amt}%`, blind: `blinds ${amt}%`, bleed: 'bleeds', sunder: `sunders ${amt}% armor`, gale: `cuts evasion ${amt}%`} as Record<string, string>)[k.applies.ailment] : '';
-            const notes = [
-                dmg, ail,
-                k.accuracy !== undefined && k.accuracy !== 1 ? `${fmt(k.accuracy * 100)}% accuracy` : '',
-                k.drain ? `heals itself ${fmt(k.drain * 100)}% of damage dealt` : '',
-                k.heal ? `heals ${fmt(k.heal * 100)}% of its life` : '',
-                k.buff ? ({guard: `takes ${fmt(k.buff.amount * 100)}% less damage for ${k.buff.turns ?? 2} turns`, evade: `${fmt(k.buff.amount * 100)}% more evasion for ${k.buff.turns ?? 2} turns`, ward: `ward of ${fmt(k.buff.amount * 100)}% of its life`})[k.buff.kind] : '',
-                k.mimic ? 'becomes the damage type you deal most' : '',
-                k.rally ? `the pack attacks ${fmt(k.rally.amount * 100)}% faster for ${k.rally.turns} turns` : '',
-            ];
-            return `${k.name}${k.basic ? '' : ` (every ${k.every} turns${k.spell ? ', spell' : ''})`}: ${notes.filter(Boolean).join(', ')}`;
-        }).join(' · ') : '';
-        const statsLine = h('span', {class: 'num muted'}, [
-                kit ? `HP ${m.hp} · ${num(m.attacksPerSecond)} turns/s` : `HP ${m.hp} · hit ${damageSplitText(m.damage, m.damageTypes)} × ${num(m.attacksPerSecond)}/s`,
-                kitText,
-                `armor ${fmt(m.armor, 1)} · acc ${fmt(m.accuracy)} · eva ${fmt(m.evasion)}`,
-                monsters[key]?.thorns ? `thorns ${monsters[key]!.thorns} ${monsters[key]!.thornsType ?? 'physical'} per hit taken` : '',
-                monsters[key]?.summon ? `${monsters[key]!.summon!.name}: calls ${monsters[key]!.summon!.count} ${monsters[monsters[key]!.summon!.monster]?.name ?? 'adds'}${monsters[key]!.summon!.hp ? ` (${fmt(monsters[key]!.summon!.hp! * 100)}% life)` : ''} at ${monsters[key]!.summon!.at.map(a => fmt(a * 100) + '%').join(', ')} life` : '',
-                ...(Object.entries(m.resist) as [string, number][]).map(([e, r]) => `${fmt(r * 100)}% ${e} res`),
-                hero ? `${hero.name} lands ${num(expectedHits(getCachedStats(state, hero).accuracy, m.evasion))} hits per attack` : '',
-            ].filter(Boolean).join(' · '));
-        // Monsters with art show their sprite beside the name, with the stats under it.
-        return art
-            ? h('div', {class: 'row small monrow'},
-                // The same size the fight view shows it at.
-                h('img', {class: 'monart', src: art, alt: '', draggable: 'false', style: `--sprite:${size}px`}),
-                h('div', {class: 'grow'}, h('div', {class: 'monname'}, m.name), statsLine))
-            : h('div', {class: 'row small'}, h('span', {class: 'grow'}, monsterIcon(key), m.name), statsLine);
-    }
+}
+
+// One monster's art, name and numbers at a quest encounter, as the quest panel lists it.
+export function monsterRow(ctx: Ctx, quest: QuestDef, index: number, hero: Adventurer | undefined, key: string, mods: string[], size: number): HTMLElement {
+    const {state} = ctx;
+    const m = getMonsterStats(quest, index, key, mods);
+    const art = monsterArtUrl(key);
+    const kit = monsterKit(key);
+    // Abilities: each use's damage (with what modifiers add), and its cooldown in turns.
+    const kitText = kit ? kit.map(k => {
+        const shares: Partial<Record<DamageType, number>> = {};
+        const tweak = k.damage ?? 1;
+        for (const [t, v] of Object.entries(k.shares) as [DamageType, number][]) shares[t] = v * m.baseShare * tweak;
+        if (kitHit(k) > 0) for (const [t, v] of Object.entries(m.addedTypes) as [DamageType, number][]) shares[t] = (shares[t] ?? 0) + v * tweak * (k.spell ? SPELL_DAMAGE : 1);
+        const dmg = kitHit(k) > 0 ? damageSplitText(m.damage, shares) + (k.hits && k.hits > 1 ? ` over ${k.hits} hits` : '') : '';
+        const amt = k.applies ? fmt(k.applies.amount * 100) : '';
+        const ail = k.applies ? ({burn: 'burns', chill: `chills ${amt}%`, shock: `shocks ${amt}%`, weaken: `weakens ${amt}%`, snare: `snares ${amt}%`, blind: `blinds ${amt}%`, bleed: 'bleeds', sunder: `sunders ${amt}% armor`, gale: `cuts evasion ${amt}%`} as Record<string, string>)[k.applies.ailment] : '';
+        const notes = [
+            dmg, ail,
+            k.accuracy !== undefined && k.accuracy !== 1 ? `${fmt(k.accuracy * 100)}% accuracy` : '',
+            k.drain ? `heals itself ${fmt(k.drain * 100)}% of damage dealt` : '',
+            k.heal ? `heals ${fmt(k.heal * 100)}% of its life` : '',
+            k.buff ? ({guard: `takes ${fmt(k.buff.amount * 100)}% less damage for ${k.buff.turns ?? 2} turns`, evade: `${fmt(k.buff.amount * 100)}% more evasion for ${k.buff.turns ?? 2} turns`, ward: `ward of ${fmt(k.buff.amount * 100)}% of its life`})[k.buff.kind] : '',
+            k.mimic ? 'becomes the damage type you deal most' : '',
+            k.rally ? `the pack attacks ${fmt(k.rally.amount * 100)}% faster for ${k.rally.turns} turns` : '',
+        ];
+        return `${k.name}${k.basic ? '' : ` (every ${k.every} turns${k.spell ? (kitHit(k) > 0 ? ', spell: always hits once' : ', spell: always lands') : ''})`}: ${notes.filter(Boolean).join(', ')}`;
+    }).join(' · ') : '';
+    const statsLine = h('span', {class: 'num muted'}, [
+            kit ? `HP ${m.hp} · ${num(m.attacksPerSecond)} turns/s` : `HP ${m.hp} · hit ${damageSplitText(m.damage, m.damageTypes)} × ${num(m.attacksPerSecond)}/s`,
+            kitText,
+            `armor ${fmt(m.armor, 1)} · acc ${fmt(m.accuracy)} · eva ${fmt(m.evasion)}`,
+            monsters[key]?.thorns ? `thorns ${monsters[key]!.thorns} ${monsters[key]!.thornsType ?? 'physical'} per hit taken` : '',
+            monsters[key]?.summon ? `${monsters[key]!.summon!.name}: calls ${monsters[key]!.summon!.count} ${monsters[monsters[key]!.summon!.monster]?.name ?? 'adds'}${monsters[key]!.summon!.hp ? ` (${fmt(monsters[key]!.summon!.hp! * 100)}% life)` : ''} at ${monsters[key]!.summon!.at.map(a => fmt(a * 100) + '%').join(', ')} life` : '',
+            ...(Object.entries(m.resist) as [string, number][]).map(([e, r]) => `${fmt(r * 100)}% ${e} res`),
+            hero ? `${hero.name} lands ${num(expectedHits(getCachedStats(state, hero).accuracy, m.evasion))} hits per attack` : '',
+        ].filter(Boolean).join(' · '));
+    // Monsters with art show their sprite beside the name, with the stats under it.
+    return art
+        ? h('div', {class: 'row small monrow'},
+            // The same size the fight view shows it at.
+            h('img', {class: 'monart', src: art, alt: '', draggable: 'false', style: `--sprite:${size}px`}),
+            h('div', {class: 'grow'}, h('div', {class: 'monname'}, codexLink(ctx, `monsters:${key}`, m.name)), statsLine))
+        : h('div', {class: 'row small'}, h('span', {class: 'grow'}, monsterIcon(key), codexLink(ctx, `monsters:${key}`, m.name)), statsLine);
 }
 
 function xpNote(name: string, heroLevel: number, level: number, modifierCount = 0): string {
@@ -1890,7 +1909,7 @@ function endlessBody(ctx: Ctx, quest: QuestDef, hero: Adventurer | undefined): (
             elsewhere ? `${hero!.name} will leave ${elsewhere}` : '',
         ].filter(Boolean).join(' · ')),
     );
-    const about = h('p', {class: 'muted small', style: 'margin:0'}, `${quest.name}'s monsters, starting at this quest's opening difficulty and growing ${num(ENDLESS_GROWTH * 100)}% stronger every encounter, and ${num(ENDLESS_STEP)}× stronger again every ${ENDLESS_PATTERN.length}. Quest modifiers don't apply. One attempt per ${endless.entryFee} gold, until the adventurer falls or is recalled.`);
+    const about = h('p', {class: 'muted small', style: 'margin:0'}, `${quest.name}'s monsters, growing stronger every encounter. Modifiers don't apply. `, codexLink(ctx, 'mechanics:endless', 'How it works'));
 
     // The selected encounter, by default the next one past the guild's best.
     const block = ENDLESS_PATTERN.length;
@@ -2079,7 +2098,7 @@ function modifiersSection(ctx: Ctx, quest: QuestDef, adventurer: Adventurer): HT
         hiddenExclusive.length ? h('p', {class: 'muted small', style: 'margin:6px 0 0'}, `${hiddenExclusive.map(d => d.name).join(', ')}: only on contracts and ambitions that ask for them.`) : null,
         h('p', {class: 'muted small', style: 'margin:6px 0 0'}, active.length
             ? `Together: ${bonusText(total)}. Entry fee ${getEntryFee(quest, active)} gold. Changes apply from ${adventurer.name}'s next run.`
-            : `Modifiers make the quest harder for better rewards, and combine freely. Each adventurer picks their own, and changes apply from their next run. Unlocks are shared by the guild.`),
+            : h('span', null, `Harder runs for better rewards. Changes apply from the next run. `, codexLink(ctx, 'mechanics:modifiers', 'How it works'))),
         trialRow || voidRow ? h('h3', null, 'Challenges') : null,
         trialRow || voidRow ? h('div', {class: 'list'}, trialRow, voidRow) : null,
     );
@@ -2718,7 +2737,7 @@ export function renderPickerPanel(ctx: Ctx): HTMLElement | null {
             h('p', {class: 'muted small'}, picker.kind === 'decoration'
                 ? `Decorations add on top of the base caps; two-handed weapons get larger values. They can be at most ${DECORATION_TIER_LEAD} tiers above the strongest base material.`
                 : CAP_RULE + ' A core stat with no cap from any base is 0.'),
-            picker.kind === 'base' ? h('p', {class: 'muted small'}, `An item requires a level set by its strongest base material: 3 levels per power up to P5 (P5 is level 13), 4 per power to P10 (level 33), then 5 per power (P11 is level 38). Without this slot it requires level ${baseLevel}.`) : null,
+            picker.kind === 'base' ? h('p', {class: 'muted small'}, `Without this slot it requires level ${baseLevel}. `, codexLink(ctx, 'mechanics:levels', 'Item levels')) : null,
         ),
     );
 }
@@ -2733,7 +2752,7 @@ function applicantCard(app: Applicant, action: HTMLElement | null, showAmbitions
         h('div', {class: 'row applicanthead'},
             h('div', {class: 'grow'},
                 h('div', {class: 'applicantname'}, app.name),
-                h('div', {class: 'panel-title-sub'}, `Level ${app.level} ${cls.name} · `, h('span', {class: 'ambtier t' + app.tier}, ambitionTierNames[app.tier]))),
+                h('div', {class: 'panel-title-sub'}, `Level ${app.level} `, rowCtx && showAmbitions ? codexLink(rowCtx, `classes:${app.classKey}`, cls.name) : cls.name, ' · ', h('span', {class: 'ambtier t' + app.tier}, ambitionTierNames[app.tier]))),
             action,
         ),
         h('div', {class: 'herohead'}, heroPortrait(app, 'large'), heroPassives(app, 'passive small')),
@@ -2787,7 +2806,7 @@ function hirePanel(ctx: Ctx): HTMLElement {
             h('div', null, h('strong', null, 'Roster full. '), 'You can look, but hiring needs a free member slot: retire a member or unlock another slot.'),
             h('button', {class: 'btn small', onclick: () => openGuildSection(ctx, 'guild-roster')}, 'Go to members'),
         ) : null,
-        h('p', {class: 'muted small', style: 'margin:0'}, 'Each applicant brings three ambitions. Fulfilled ambitions pay fame when you retire them, more for completing more of the set (×1, ×1.5, ×2.5). More guild fame brings stronger applicants with bigger ambitions.'),
+        h('p', {class: 'muted small', style: 'margin:0'}, 'Fulfilled ambitions pay fame when a hero retires. ', codexLink(ctx, 'mechanics:ambitions', 'Ambitions')),
         h('p', {class: 'muted small', style: 'margin:0'}, `At ${state.fame} fame: ` + applicantTierOdds(state).map((p, t) => p > 0 ? `${num(p * 100)}% ${ambitionTierNames[t]}` : '').filter(Boolean).join(', ')
             + (guildTier(state) < TIER_FAME.length ? `. ${ambitionTierNames[guildTier(state) + 1]} applicants start at ${Math.round(0.8 * TIER_FAME[guildTier(state)])} fame.` : '.')),
         h('div', null,
@@ -2828,7 +2847,7 @@ export function growthText(classKey: string, hero?: {bonuses?: Partial<Record<Bo
 const pluralTypes: Partial<Record<ItemTypeKey, string>> = {staff: 'Staves', axe: 'Axes', bow: 'Bows', sword: 'Swords', greatsword: 'Greatswords', dagger: 'Daggers', wand: 'Wands'};
 const defenseNames: Partial<Record<StatKey, string>> = {armor: 'Armor', evasion: 'Evasion', ward: 'Ward', blockChance: 'Block'};
 const joinOr = (parts: Node[][], word: string): Node[] => parts.flatMap((p, i) => [...(i ? [document.createTextNode(i === parts.length - 1 ? ` ${word} ` : ', ')] : []), ...p]);
-function suitsLine(classKey: string): HTMLElement {
+export function suitsLine(classKey: string): HTMLElement {
     const {weapons, defenses, note} = classes[classKey].suits;
     const weaponPart = weapons.length
         ? joinOr(weapons.map(t => [itemTypeIcon(t), document.createTextNode(pluralTypes[t] ?? itemTypes[t].name)]), 'or')
@@ -2959,7 +2978,7 @@ function guildPanel(ctx: Ctx): HTMLElement {
         contractsOpen(state) ? contractBoard(ctx) : null,
         h('div', {id: 'guild-achievements'},
             h('h3', null, 'Upcoming achievements'),
-            h('p', {class: 'muted small', style: 'margin:0 0 6px'}, 'Each trophy tier earns fame once, and so does each slot you unlock (5, 10, 20, then 50 fame per kind of slot). Fame opens guild expansions and trophy slots.'),
+            h('p', {class: 'muted small', style: 'margin:0 0 6px'}, 'Each trophy tier earns fame once, and so does each slot you unlock. ', codexLink(ctx, 'mechanics:fame', 'Fame')),
             upcomingAchievements(state),
         ),
         hallOfLegends(state),
@@ -3041,7 +3060,7 @@ function trophySection(ctx: Ctx): HTMLElement {
                 trophyBanner(def, tier),
                 h('div', {class: 'small ttier tier' + tier}, `+${Math.round((def.tiers[tier].bonus.extraRewardChance ?? 0) * 100)}%`));
         })) : null,
-        earned.length ? null : h('p', {class: 'muted small'}, 'Trophies come from clearing quests, pushing endless depths and leveling each class. Each one is upgraded through Bronze, Silver, Gold and Platinum and gives a bonus while it sits in a slot. Endless banners hang beneath the slots and always count.'),
+        earned.length ? null : h('p', {class: 'muted small'}, 'Trophies come from clears, endless depths and class levels, and give their bonus from a slot. ', codexLink(ctx, 'mechanics:trophies', 'Trophies')),
     );
 }
 
@@ -3200,6 +3219,7 @@ function expansionSection(ctx: Ctx): HTMLElement | null {
                 h('span', {class: 'xopens'}, ...opens.map(o => h('span', {class: 'chip'}, o))),
                 arriving.length ? h('span', {class: 'mods'}, `Around this fame: ${arriving.join('; ')}`) : null,
                 h('span', {class: 'xcta'}, can ? `Expand · ${e.gold} gold` : status))),
+        ready ? null : h('div', {class: 'small muted', style: 'margin-top:6px'}, codexLink(ctx, 'mechanics:fame', 'Where fame comes from')),
     );
 }
 
@@ -3212,7 +3232,7 @@ const TYPE_GROUPS: [string, ItemTypeKey[]][] = [
 ];
 const SLOT_WORDS: Partial<Record<SlotKey, string>> = {offHand: 'Off hand', head: 'Head', body: 'Body', gloves: 'Hands', boots: 'Feet', belt: 'Waist', amulet: 'Neck', ring1: 'Ring slots'};
 // Short facts about an item type: where it goes, speed, and its damage or armor scale.
-function typeFacts(type: ReturnType<typeof itemTypeOf>): string[] {
+export function typeFacts(type: ReturnType<typeof itemTypeOf>): string[] {
     const facts: string[] = [];
     if (type.damageMultiplier) facts.push(type.twoHanded ? 'Two-handed' : 'One-handed', `${num(type.attacksPerSecond ?? 1)} att/s`, `${num(type.damageMultiplier)}× damage`);
     else facts.push(SLOT_WORDS[type.slots[0]] ?? slotNames[type.slots[0]]);
@@ -3222,7 +3242,7 @@ function typeFacts(type: ReturnType<typeof itemTypeOf>): string[] {
 }
 function itemTypeOf(key: ItemTypeKey) { return itemTypes[key]; }
 // The stats a type scales up most, for the "leans" chip.
-function typeLeans(type: ReturnType<typeof itemTypeOf>): string {
+export function typeLeans(type: ReturnType<typeof itemTypeOf>): string {
     const names: string[] = [];
     const entries = Object.entries(type.statMultipliers ?? {}).filter(([, v]) => (v ?? 0) > 1).sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0));
     for (const [k] of entries) {

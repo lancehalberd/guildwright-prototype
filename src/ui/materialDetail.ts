@@ -1,3 +1,4 @@
+import {openCodex} from './codex';
 import {itemTypeOrder, itemTypes, slotNames} from '../data/items';
 import {isPremium, plainKey, PREMIUM_CHANCE, premiumKey, requireMaterial, roleHint, roleLabel} from '../data/materials';
 import {monsters, quests, questOrder} from '../data/quests';
@@ -225,6 +226,7 @@ export function renderMaterialDetail(ctx: Ctx): HTMLElement | null {
                     h('h2', {class: premium ? 'premium-name' : ''}, materialIcon(key), material.name, ' ', h('span', {class: 'power'}, `P${material.power}`)),
                     h('div', {class: 'muted small'}, `${ctx.state.materials[key] ?? 0} owned · ${ctx.state.obtained[key] ?? 0} gathered in total`),
                 ),
+                h('button', {class: 'btn', title: 'Open in the Codex', onclick: () => { ctx.ui.materialDetail = null; openCodex(ctx, `materials:${plainKey(key)}`); }}, 'Codex'),
                 h('button', {class: 'btn', onclick: close}, 'Close'),
             ),
             h('div', {class: 'panel-body'}, ...(!known ? [

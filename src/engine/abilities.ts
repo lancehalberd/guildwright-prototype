@@ -30,6 +30,9 @@ export interface KitEntry {
 // Splitting a mixed hit into single-type hits makes each typed hit bigger, and armor stops less of a
 // bigger physical hit. This brings split monsters back near their old danger (scripts/simFeatures).
 export const KIT_DAMAGE = 0.8;
+// Spells always land exactly once (no accuracy roll, no chained hits), so they hit this much harder
+// to keep about the damage they averaged when they rolled to hit and chained.
+export const SPELL_DAMAGE = 1.3;
 
 const cache = new Map<string, KitEntry[] | null>();
 
@@ -93,6 +96,7 @@ export function monsterKit(key: string): KitEntry[] | null {
     for (const [t, v] of Object.entries(types) as [DamageType, number][]) if (!covered.has(t)) basicShares[t] = v / left * scale;
     abilities.forEach((a, i) => { if (basicLike(a)) kit[i].shares = {...basicShares}; });
     kit.push(...basicEntries(def, basicShares));
+    for (const k of kit) if (k.spell) for (const t of Object.keys(k.shares) as DamageType[]) k.shares[t] = (k.shares[t] ?? 0) * SPELL_DAMAGE;
     cache.set(key, kit);
     return kit;
 }

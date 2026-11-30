@@ -15,7 +15,7 @@ import type {Adventurer, GameState, StatKey} from '../engine/types';
 
 // The raid panel: the boss and its abilities, the party and queue, Send or Retreat, the record and
 // fame steps, and the drop pool. Rebuilt with the other panels, so its clock and bars stay live.
-export interface RaidCtx {state: GameState, refresh: () => void, toast: (text: string) => void, selectHero: (id: string) => void, openBattle: (id: string) => void}
+export interface RaidCtx {state: GameState, refresh: () => void, toast: (text: string) => void, selectHero: (id: string) => void, openBattle: (id: string) => void, link: (id: string, label: string) => HTMLElement}
 
 const clock = (seconds: number) => {
     const s = Math.max(0, Math.ceil(seconds));
@@ -115,7 +115,7 @@ export function raidPanel(ctx: RaidCtx, key: string, shell: (title: string, subt
                 h('div', {class: 'muted small'}, attempt && boss ? `${pct(1 - Math.max(0, boss.hp) / boss.maxHp)} of its life taken · ${clock(raidSecondsLeft(state, key))} left` : `Record: ${pct(rs.best)} of its life · ${rs.kills} kill${rs.kills === 1 ? '' : 's'}`))),
         h('div', {class: 'row', style: 'gap:6px;margin:8px 0'}, attempt ? retreat : send),
         h('h3', null, `Party (${Math.min(def.party, roster.length)}/${def.party}) and queue`),
-        h('p', {class: 'muted small', style: 'margin:0 0 6px'}, `The first ${def.party === 1 ? 'hero fights' : `${def.party} heroes fight`}; the rest wait in the queue and step in as heroes fall. A defeated hero recovers at the usual speed, with no auto recover or Recover now, then goes to the back of the queue. The boss attacks the hero at the front.`),
+        h('p', {class: 'muted small', style: 'margin:0 0 6px'}, `The first ${def.party === 1 ? 'hero fights' : `${def.party} heroes fight`}; the rest wait in the queue and step in as heroes fall. `, ctx.link('mechanics:raids', 'Raids')),
         h('div', {class: 'list'}, ...rosterRows),
         // Heroes can only be added while the boss is here and no fight is running: the roster is locked
         // during an attempt.
@@ -138,7 +138,7 @@ export function raidPanel(ctx: RaidCtx, key: string, shell: (title: string, subt
             def.locks ? h('div', null, h('strong', null, 'Four Locks. '), `Each quarter of its life brings an area rule: ${def.locks.map(r => ruleInfo[r[0]].name).join(', then ')}.`) : null),
         h('h3', null, 'Rewards'),
         h('div', {class: 'muted small'}, `Each kill: ${shortNumber(raidGold(state, def))} gold and one of its five uniques, revealed below once found. It then leaves for ${def.cooldown / 60} minutes. No XP.`),
-        h('div', {class: 'muted small'}, `Fame, once only: ${Math.round(def.fame * FAME_STEP)} for each new record of 10% to 100% of its life (${steps}/10 reached), and the first kill raises Raidbreaker's Banner a tier for ${def.fame} more. ${totalFame} in all. The banner's tiers give +10% to +40% extra reward chance in every quest.`),
+        h('div', {class: 'muted small'}, `Fame, once only: ${Math.round(def.fame * FAME_STEP)} per new 10% record (${steps}/10 reached), ${totalFame} in all. `, ctx.link('mechanics:raids', 'Raid fame')),
         h('div', {class: 'list', style: 'margin-top:6px'}, ...def.pool.map(k => {
             const u = uniques[k];
             if (!uniqueFound(state, k)) return h('div', {class: 'craftedrow uniquerow'}, h('div', {class: 'small craftedbody'},

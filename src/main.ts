@@ -26,6 +26,8 @@ import {peddlerHere, peddlerUnlocked, updatePeddler} from './engine/peddler';
 import {installTextures} from './ui/textures';
 import {guildHallSizes} from './ui/guildSizes';
 import {decoUrl, GROUND, mapGroundUrl, MOUNTAINS, BUSHES, ROCKS, SEA_X, siteArtUrl, SMALL, TREES} from './ui/mapArt';
+import {openCodex} from './ui/codex';
+import {revealCodex, syncCodex} from './engine/codex';
 import {activityText, clearFlag, heroCleared, clock, contractsOpen, selectHero, openGuildSection, renderBenchCompare, renderBenchPanel, renderGearPanel, renderPanel, renderPickerPanel, renderRecapPanel, renderRunPanel, renderRunStrip, renderStarterPick, type Ctx, type UiState} from './ui/panels';
 
 const glyphs = {
@@ -40,6 +42,7 @@ const glyphs = {
     map: '<svg viewBox="0 0 32 32"><path d="M4 8l7-3 10 3 7-3v19l-7 3-10-3-7 3z"/><path d="M11 5v19M21 8v19"/></svg>',
     battle: '<svg viewBox="0 0 32 32"><path d="M5 5l15 15M27 5 12 20"/><path d="M17 23l6-6M9 17l6 6"/><path d="M21 21l5 5M11 21l-5 5"/></svg>',
     raid: '<svg viewBox="0 0 32 32"><path d="M9 6c-3 3-4 8-2 12l3 3v5h12v-5l3-3c2-4 1-9-2-12"/><path d="M9 6l3 5M23 6l-3 5"/><circle cx="12.5" cy="16" r="2"/><circle cx="19.5" cy="16" r="2"/><path d="M14 26v-3M18 26v-3"/></svg>',
+    codex: '<svg viewBox="0 0 32 32"><path d="M16 8c-3-2-7-3-11-2v19c4-1 8 0 11 2 3-2 7-3 11-2V6c-4-1-8 0-11 2z"/><path d="M16 8v19"/></svg>',
     lock: '<svg viewBox="0 0 32 32"><rect x="8" y="14" width="16" height="13" rx="2"/><path d="M11 14v-4a5 5 0 0 1 10 0v4"/></svg>',
 };
 // Each area's badge: a glyph and a color, so the map reads at a glance. Unknown areas fall back to a flag.
@@ -150,11 +153,13 @@ function discordLink() {
 }
 
 function renderHud() {
+    // The hero row is rebuilt: keep its sideways scroll, then bring the selected hero into view.
+    const scrolled = hud.querySelector<HTMLElement>('.hud-heroes')?.scrollLeft ?? 0;
     hud.replaceChildren(
         discordLink(),
         h('div', {class: 'hud-title'}, 'Guildwright'),
         h('div', {class: 'hud-stat'}, h('span', {class: 'label'}, 'Gold'), h('span', {class: 'value', id: 'hud-gold'}, hudNumber(state.gold))),
-        h('div', {class: 'hud-stat'}, h('span', {class: 'label'}, 'Fame'), h('span', {class: 'value', id: 'hud-fame'}, hudNumber(state.fame))),
+        h('div', {class: 'hud-stat'}, h('button', {class: 'label cxlink hudfame', type: 'button', title: 'What fame does (Codex)', onclick: () => openCodex(ctx, 'mechanics:fame')}, 'Fame'), h('span', {class: 'value', id: 'hud-fame'}, hudNumber(state.fame))),
         hudActions(),
         heroBar(),
         h('div', {class: 'seg', role: 'group', 'aria-label': 'Game speed', title: 'Game speed (Space)'},
@@ -174,6 +179,21 @@ function renderHud() {
         ...(devOpen ? [devMenu()] : []),
     );
     fitHeroBar();
+    const bar = hud.querySelector<HTMLElement>('.hud-heroes');
+    if (bar) {
+        bar.scrollLeft = scrolled;
+        keepHeroInView(bar);
+    }
+}
+// Scrolls the hero row just enough to show the selected hero's card whole, if it's cut off.
+function keepHeroInView(bar: HTMLElement) {
+    if (bar.scrollWidth <= bar.clientWidth) return;
+    const at = Math.max(0, state.adventurers.findIndex(a => a.id === ui.hero));
+    const card = bar.children[at] as HTMLElement | undefined;
+    if (!card) return;
+    const left = card.getBoundingClientRect().left - bar.getBoundingClientRect().left + bar.scrollLeft, right = left + card.offsetWidth;
+    if (left < bar.scrollLeft) bar.scrollLeft = left - 4;
+    else if (right > bar.scrollLeft + bar.clientWidth) bar.scrollLeft = right - bar.clientWidth + 4;
 }
 
 // Quick actions left of the hero cards: the map/battle switch and every map site that opens a panel,
@@ -218,6 +238,7 @@ function hudActions(): HTMLElement {
         hudAction('bench', 'Crafting bench (W)', glyphs.bench, siteColors.bench, () => { if (ui.benchOpen || !hasBench(state) && ui.shopOpen) closeLeft(); else openBench(); }),
         hudAction('peddler', 'Travelling peddler (P)', glyphs.peddler, siteColors.peddler, () => togglePanel('peddler')),
         hudAction('salvage', 'Salvage yard (Y)', glyphs.salvage, siteColors.salvage, () => togglePanel('salvage')),
+        hudAction('codex', 'Codex (K)', glyphs.codex, '#5b4a7a', () => { if (ui.panel?.kind === 'codex') { ui.panel = null; renderAll(); } else openCodex(ctx); }),
     ];
     updateHudActions();
     return h('div', {class: 'hud-actions', role: 'group', 'aria-label': 'Places'}, ...hudActionEls.map(a => a.el));
@@ -256,6 +277,10 @@ function updateHudActions() {
             if (el.title !== label) { el.title = label; el.setAttribute('aria-label', label); }
             continue;
         }
+        if (key === 'codex') {
+            el.classList.toggle('open', ui.panel?.kind === 'codex');
+            continue;
+        }
         const visible = key === 'peddler' ? peddlerUnlocked(state) && !!state.peddler
             : key === 'salvage' ? salvageVisible(state) : key === 'bench' ? hasBench(state) : true;
         el.hidden = !visible;
@@ -275,6 +300,25 @@ function clearGameUi() {
     saveView();
 }
 
+// Per-game state outside the save, dropped when another game replaces this one (a reset or an
+// import): queued events and drop cards from the old game, the map pan, the hero row's scroll, and
+// the tutorial's timers and current section, so the new game's tutorials start clean.
+function resetGameSession() {
+    dropToasts = [];
+    userPanned = false;
+    drainDropEvents(); drainCombatEvents(); drainContractEvents(); drainPortalEvents(); drainRaidEvents();
+    raidFinale = null;
+    const bar = hud.querySelector<HTMLElement>('.hud-heroes');
+    if (bar) bar.scrollLeft = 0;
+    guideSig = '';
+    gearWaitSince = null;
+    craftFiltersCleared = false;
+    scrolledFor = '';
+    for (const key of Object.keys(dueAt)) delete dueAt[key];
+    shownSection = waitingSection = null;
+    sectionGapUntil = 0;
+}
+
 // Export and import through the clipboard. Where the page can't use the clipboard, the save text
 // shows in the box to copy by hand, and an import reads whatever is pasted there.
 function saveTools(): HTMLElement {
@@ -285,6 +329,7 @@ function saveTools(): HTMLElement {
         state = loadGame();
         invalidateStats();
         clearGameUi();
+        resetGameSession();
         devOpen = false;
         buildMap();
         renderAll();
@@ -342,9 +387,7 @@ function devMenu(): HTMLElement {
         speed = 1;
         dropToasts = [];
         window.clearTimeout(toastTimer); toastEl?.remove(); toastEl = null;
-        userPanned = false;
-        drainDropEvents(); drainCombatEvents(); drainContractEvents(); drainPortalEvents(); drainRaidEvents();
-        guideSig = '';
+        resetGameSession();
         devOpen = false;
         renderAll();
         saveView();
@@ -389,7 +432,7 @@ function devMenu(): HTMLElement {
             for (const key of ['amberKey', 'graveKey', 'cogKey', 'galeKey']) addMaterial(state, key, 1);
             renderAll();
         }}, 'Give one of each key'),
-        h('button', {class: 'btn', title: 'Meets every quest\'s unlock (earlier clears and fame), unlocks every modifier, reveals every encounter and reward pool (raid uniques too), skips every story beat, and opens the Shattered Throne portal for 60 minutes', onclick: () => {
+        h('button', {class: 'btn', title: 'Meets every quest\'s unlock (earlier clears and fame), unlocks every modifier, reveals every encounter and reward pool (raid uniques too), skips every story beat, reveals every Codex entry, and opens the Shattered Throne portal for 60 minutes', onclick: () => {
             for (const key of questOrder) {
                 const quest = quests[key];
                 for (const a of unlockKeys(quest)) if (!state.achievements.includes(a)) state.achievements.push(a);
@@ -410,9 +453,10 @@ function devMenu(): HTMLElement {
             const g = state.guide ??= {};
             g.storySeeded = true;
             g.seen = {...g.seen, ...Object.fromEntries(dialogs.filter(d => d.story).map(d => [d.key, true]))};
+            revealCodex(state);
             renderAll();
             renderDialog();
-            showToast('Every quest, modifier, encounter and reward pool is unlocked, and every story beat is marked seen. The portal is open for 60 minutes.');
+            showToast('Every quest, modifier, encounter and reward pool is unlocked, every story beat is marked seen and the Codex is revealed. The portal is open for 60 minutes.');
         }}, 'Unlock all quests and modifiers'),
         h('button', {class: 'btn', title: 'Sets every trophy to its top tier and adds the fame those tiers give', onclick: () => {
             state.trophies ??= {};
@@ -1323,7 +1367,7 @@ function morphInto(old: Element, next: Element, path: number[]) {
     keep.after(...nodes.slice(at + 1));
     morphInto(keep, incoming, path.slice(1));
 }
-// Narrow screens: a panel's fixed head keeps only its title (plus the character panel's level line)
+// Narrow screens: a panel's fixed head keeps only its title (with the quest arrows, or the character panel's level line)
 // and Close. The header picture and subtitle move to the top of the scrolling body, so they scroll
 // away and the content gets the height.
 function compactPanelHead(panel: HTMLElement) {
@@ -1331,7 +1375,7 @@ function compactPanelHead(panel: HTMLElement) {
     const head = panel.querySelector<HTMLElement>(':scope > .panel-head'), body = panel.querySelector<HTMLElement>(':scope > .panel-body');
     if (!head || !body) return;
     const art = panel.querySelector<HTMLElement>(':scope > .panel-header-art');
-    const subs = [...head.querySelectorAll<HTMLElement>(':scope > .grow > :not(h2):not(.panel-title-sub)')];
+    const subs = [...head.querySelectorAll<HTMLElement>(':scope > .grow > :not(h2):not(.panel-title-sub):not(.questnav)')];
     if (!art && !subs.length) return;
     const intro = document.createElement('div');
     intro.className = 'panel-intro' + (art ? ' has-art' : '');
@@ -1673,7 +1717,7 @@ function renderPanelsInner() {
 // Game speed, open panels, selections and scroll positions are kept in this browser, so a reload (a new build)
 // comes back to the same view. Panels are matched by their label for scroll.
 const VIEW_KEY = 'guildwright-view';
-const VIEW_FIELDS = ['panel', 'stripOpen', 'benchOpen', 'shopOpen', 'picker', 'hero', 'runPanel', 'view', 'selectedSlot', 'selectedEncounter', 'bench', 'materialDetail', 'statFilters', 'compareBeside', 'showEquipped', 'hideTooHigh', 'statExplorer', 'questTab', 'lastQuest', 'hideItemIcons', 'craftedCollapsed'] as const;
+const VIEW_FIELDS = ['panel', 'stripOpen', 'benchOpen', 'shopOpen', 'picker', 'hero', 'runPanel', 'view', 'selectedSlot', 'selectedEncounter', 'bench', 'materialDetail', 'statFilters', 'compareBeside', 'showEquipped', 'hideTooHigh', 'statExplorer', 'questTab', 'lastQuest', 'hideItemIcons', 'craftedCollapsed', 'codex'] as const;
 function saveView() {
     try {
         const scroll: Record<string, number> = {};
@@ -1724,9 +1768,14 @@ function renderAll() {
 // ---------------- Opening guidance ----------------
 // The map site (or hero card) the current guidance card points to pulses.
 // Whether the panel a guidance step points to is open.
+// The map is in view: not the battle view, and on phones no panel covering it.
+function mapShown(): boolean {
+    return ui.view !== 'battle' && !(narrowScreen.matches && panelsOpen());
+}
 function guideTargetOpen(t: GuideTarget | null): boolean {
     if (!t) return false;
     switch (t.kind) {
+        case 'map': return mapShown();
         case 'merchant': return !!ui.shopOpen;
         case 'bench': return ui.benchOpen;
         case 'guild': return ui.panel?.kind === 'guild';
@@ -1745,7 +1794,7 @@ function guideFocusKey(t: GuideTarget | null): string | null {
     if (t.kind === 'bench') return craftFocusKey();
     // The strip when it's on screen, else the character panel's Show run.
     if (t.kind === 'recall') return visibleEls('[data-guide="recall"]').length ? 'recall' : 'showrun';
-    return t.focus ?? null;
+    return t.kind === 'guild' ? t.focus ?? null : null;
 }
 // A trophy is waiting for its first slot: the guild site and the trophy slots pulse alongside any other step.
 function trophyWaiting(): boolean {
@@ -1801,6 +1850,8 @@ function applyGuidePulse() {
                 || t?.kind === 'recall' && !open
             : key === 'quest' ? t?.kind === 'quest' && t.focus === 'modifier' && !open
             : false);
+        // The map step: the map button on phones, the map/battle switch on wide screens.
+        if (t?.kind === 'map' && !open && key === (narrowScreen.matches ? 'map' : 'view')) el.classList.add('pulse');
     }
     // A plus on the guild hall once the next expansion's fame is reached: green when the gold is there too.
     const next = nextExpansion(state);
@@ -1832,14 +1883,14 @@ function applyGuidePulse() {
 
 let guideEl: HTMLElement | null = null;
 let guideSig = '';
-type GuideTarget = {kind: 'quest', key: string, focus?: string} | {kind: 'merchant'} | {kind: 'bench'} | {kind: 'hero'} | {kind: 'guild', focus?: string} | {kind: 'recall'};
+type GuideTarget = {kind: 'quest', key: string, focus?: string} | {kind: 'map'} | {kind: 'merchant'} | {kind: 'bench'} | {kind: 'hero'} | {kind: 'guild', focus?: string} | {kind: 'recall'};
 // Tutorial chains a focus step belongs to. Skipping any step skips the rest of its chain.
 type GuideChain = 'quest' | 'gear' | 'recall' | 'craft' | 'trophy';
 // openText replaces text on a focus step once its panel is open, naming the control to press.
 interface GuideStep {text: string, openText?: string, target: GuideTarget, chain?: GuideChain}
 // The cards only say what to do; the map sites and the controls that do it pulse, so players learn
 // where things are instead of following a shortcut.
-function guideStep(): GuideStep | null {
+function guideStep(ignoreDialogs = false): GuideStep | null {
     const g = state.guide ??= {};
     // The first run is over however it ended: a defeat, a full clear, a stop point, or a recall.
     // A hero with a run record who isn't on the road or fighting has finished it.
@@ -1848,7 +1899,7 @@ function guideStep(): GuideStep | null {
         g.firstRunDone = true;
     }
     // A story or tutorial dialog comes first; the steps wait until it's dismissed.
-    if (pendingDialog()) return null;
+    if (!ignoreDialogs && pendingDialog()) return null;
     const tutorials = !g.skipAll;
     const started = anyRunStarted();
     if (!g.firstRunDone && !started && state.adventurers.length && tutorials && !g.skipped?.quest) {
@@ -1867,6 +1918,8 @@ function guideStep(): GuideStep | null {
         const halfHp = !resting || resting.hp >= getCachedStats(state, resting).maxHealth / 2;
         if (gearWaitSince === null) { gearWaitSince = performance.now(); gearWaitFromHalf = halfHp; }
         if (!(halfHp && !gearWaitFromHalf) && performance.now() - gearWaitSince < GEAR_WAIT_MS) return null;
+        // From the battle view (or a phone panel over the map), the map comes first.
+        if (!mapShown() && !ui.shopOpen) return {text: 'Open the map to see the places your guild can visit.', target: {kind: 'map'}, chain: 'gear'};
         return {text: 'Visit the merchant to buy equipment and become stronger.', target: {kind: 'merchant'}, chain: 'gear', openText: 'Buy a piece of gear. Anything here will make your hero stronger.'};
     }
     if (g.bought && !g.equipped) {
@@ -1919,7 +1972,11 @@ let guideChain: GuideChain | null = null;
 let focusStep = false;
 function renderGuide() {
     renderDialog();
-    const step = guideStep();
+    const due = pendingDialog();
+    const dialogDue = !!due && (due.ready?.() ?? true);
+    let step = dialogDue ? null : guideStep();
+    // A dialog that is due (shown or waiting its turn) has the gate; otherwise the card's section, or none.
+    if (!dialogDue && !tutorialGate(stepSection(step))) step = null;
     guideTarget = step?.target ?? null;
     guideChain = step?.chain ?? null;
     focusStep = !!guideChain;
@@ -1966,6 +2023,7 @@ function guideAnchor(): HTMLElement | null {
     const hud = (key: string) => hudActionEls.find(a => a.key === key)?.el ?? null;
     switch (t.kind) {
         case 'recall': return hud('view');
+        case 'map': return hud(narrowScreen.matches ? 'map' : 'view');
         case 'merchant': return hud('merchant');
         case 'bench': return hud('bench');
         case 'guild': return hud('guild');
@@ -2146,6 +2204,11 @@ function updateVeil() {
         const hidden = key ? document.querySelector<HTMLElement>(`[data-guide="${key}"].guide-hl`) : null;
         if (hidden && scrolledFor !== guideSig) { scrolledFor = guideSig; hidden.scrollIntoView({block: 'center'}); }
     }
+    // The hero step's card scrolled out of the hero row: bring it back so the step can be done.
+    if (focusStep && !dialogEl && !targets.length && guideTarget?.kind === 'hero' && !guideTargetOpen(guideTarget)) {
+        const bar = hud.querySelector<HTMLElement>('.hud-heroes');
+        if (bar) keepHeroInView(bar);
+    }
     // A step whose control isn't on screen at all (nothing affordable) doesn't lock up.
     const on = targets.length > 0;
     const focusing = focusStep && !dialogEl;
@@ -2206,8 +2269,10 @@ let veilTimer = 0;
 let noTargetsSince: number | null = null;
 const VEIL_HOLD_MS = 600;
 function gamePaused(): boolean {
-    // A focus step pauses once the grey has faded in.
-    return !!dialogEl || (focusStep && !!guideEl?.isConnected && focusSince !== null && performance.now() - focusSince >= FOCUS_FADE_MS);
+    // A focus step pauses once the grey has faded in. One whose control can't be seen (no grey, so
+    // nothing is blocked) doesn't pause, or the game would sit still with no sign of why.
+    return !!dialogEl?.isConnected || (focusStep && !!guideEl?.isConnected && focusSince !== null && performance.now() - focusSince >= FOCUS_FADE_MS
+        && veilEl.classList.contains('on') && !veilEl.classList.contains('leaving'));
 }
 
 // Story and tutorial dialogs: large text with an Okay button, an X, and Enter or Escape to close.
@@ -2277,9 +2342,38 @@ function pendingDialog(): DialogDef | null {
 }
 let dialogEl: HTMLElement | null = null;
 let dialogKey: string | null = null;
+// Tutorial sections (a tutorial dialog, or a guide card and the rest of its chain) are kept apart:
+// once one ends, the next waits TUTORIAL_GAP_MS, so two in a row read as separate. Story dialogs
+// show at once, but still count as a section for the gap after them.
+const TUTORIAL_GAP_MS = 3000;
+// Every section also waits this long after it comes due. The two overlap rather than add up: a
+// section due right as another ends shows TUTORIAL_GAP_MS later, not more.
+const TUTORIAL_LEAD_MS = 1000;
+let shownSection: string | null = null;
+let sectionGapUntil = 0;
+let waitingSection: string | null = null;
+let waitingSince = 0;
+let gateCheckAt = 0;
+const stepSection = (step: GuideStep | null) => step ? `step:${step.chain ?? step.target.kind}` : null;
+// A section that takes over from one still due (a dialog over a guide card that comes back after
+// it) doesn't start the gap: that card hasn't ended.
+function tutorialGate(section: string | null, opts: {force?: boolean, preempts?: boolean} = {}): boolean {
+    const now = performance.now();
+    if (shownSection && section !== shownSection) {
+        if (!opts.preempts) sectionGapUntil = now + TUTORIAL_GAP_MS;
+        shownSection = null;
+    }
+    if (!section) { waitingSection = null; return false; }
+    if (section !== waitingSection) { waitingSection = section; waitingSince = now; }
+    const at = Math.max(sectionGapUntil, waitingSince + TUTORIAL_LEAD_MS);
+    if (!shownSection && (opts.force || now >= at)) shownSection = section;
+    else if (!shownSection && at !== gateCheckAt) { gateCheckAt = at; window.setTimeout(() => renderGuide(), at - now + 20); }
+    return section === shownSection;
+}
 function renderDialog() {
     const due = pendingDialog();
-    const d = due && (due.ready?.() ?? true) ? due : null;
+    let d = due && (due.ready?.() ?? true) ? due : null;
+    if (d && !tutorialGate(`dialog:${d.key}`, {force: !!d.story, preempts: !!shownSection?.startsWith('step:') && stepSection(guideStep(true)) === shownSection})) d = null;
     if ((d?.key ?? null) === dialogKey && (!dialogEl || dialogEl.isConnected)) return;
     dialogEl?.remove();
     dialogEl = null;
@@ -2536,9 +2630,11 @@ function frameStep(now: number) {
     sinceSlowRender += dt;
     // Skip refreshes while a pointer is down so a click never lands on a replaced element. Panels
     // also hold still while a comparison's detail is open, so it doesn't flicker.
+    if (pointerDown && performance.now() - pointerDownAt > 3000) pointerDown = false;
     if (sinceSlowRender >= 0.4 && !pointerDown) {
         sinceSlowRender = 0;
         announceUnlocks();
+        syncCodex(state);
         processDrops();
         updateMap();
         renderGuide();
@@ -2663,13 +2759,17 @@ document.addEventListener('focusin', () => requestAnimationFrame(updateTip));
 document.addEventListener('focusout', () => requestAnimationFrame(updateTip));
 
 let pointerDown = false;
-document.addEventListener('pointerdown', () => { pointerDown = true; }, true);
+// A press whose release never arrives (the window lost focus mid-press, a browser popup) mustn't
+// hold the refreshes off for good: it lapses after a few seconds.
+let pointerDownAt = 0;
+document.addEventListener('pointerdown', () => { pointerDown = true; pointerDownAt = performance.now(); }, true);
+window.addEventListener('blur', () => { pointerDown = false; });
 document.addEventListener('pointerup', () => { window.setTimeout(() => { pointerDown = false; }, 30); }, true);
 document.addEventListener('pointercancel', () => { pointerDown = false; }, true);
 
 // Keyboard shortcuts for the HUD. Each place key works like its HUD button (a second press closes
 // it). Left and right arrows step through the heroes. Ignored while typing or with a modifier held.
-const SHORTCUTS: Record<string, string> = {b: 'battle', m: 'map', s: 'merchant', q: 'quest', g: 'guild', c: 'character', w: 'bench', p: 'peddler', y: 'salvage'};
+const SHORTCUTS: Record<string, string> = {b: 'battle', m: 'map', s: 'merchant', q: 'quest', g: 'guild', c: 'character', w: 'bench', p: 'peddler', y: 'salvage', k: 'codex'};
 // The HUD quest button's quest: the selected hero's active quest, else the quest panel opened most
 // recently, else the hero's last run, else the first open quest.
 function hudQuestKey(): string | undefined {
