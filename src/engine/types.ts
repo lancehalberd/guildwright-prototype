@@ -739,7 +739,7 @@ export interface GameState {
     applicants?: Applicant[]
     // Codex discovery records (engine/codex.ts): classes seen among applicants or heroes, classes a
     // hero of has joined, monsters defeated, and each section's discovered count when last opened.
-    codex?: {classes?: string[], heroes?: string[], defeated?: string[], viewed?: Record<string, number>, filled?: boolean}
+    codex?: {classes?: string[], heroes?: string[], defeated?: string[], viewed?: Record<string, number>, filled?: boolean, fillVersion?: number}
     // A new game's free first hire: one applicant of each starter class. Cleared once one is picked.
     starters?: Applicant[]
     // The guild contract board.

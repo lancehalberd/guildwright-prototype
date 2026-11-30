@@ -26,8 +26,10 @@ export function syncCodex(state: GameState) {
     for (const a of state.adventurers) { addTo(c.classes, a.classKey); addTo(c.heroes, a.classKey); }
     for (const l of state.legends ?? []) { addTo(c.classes, l.classKey); addTo(c.heroes, l.classKey); }
     for (const app of state.applicants ?? []) addTo(c.classes, app.classKey);
-    if (!c.filled) {
-        c.filled = true;
+    // Filled again at version 2: before v405 a hero's own killing blow wasn't recorded, so most
+    // monsters stayed unknown however often they were beaten.
+    if ((c.fillVersion ?? 0) < 2) {
+        c.fillVersion = 2;
         for (const key of questOrder) {
             const quest = quests[key];
             const progress = getQuestProgress(state, key);

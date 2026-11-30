@@ -1626,11 +1626,13 @@ function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rn
                 const fallen = activity.monsters.filter(m => m !== target && m.hp <= 0);
                 if (fallen.length) {
                     activity.monsters = activity.monsters.filter(m => m === target || m.hp > 0);
+                    noteDefeated(state, fallen.map(m => m.key));
                     fallen.forEach(onKill);
                 }
             }
             if (target.hp <= 0) {
                 activity.monsters = activity.monsters.filter(m => m !== target);
+                noteDefeated(state, [target.key]);
                 onKill();
                 if (!followL) {
                     break;

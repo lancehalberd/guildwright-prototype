@@ -33,7 +33,7 @@ export const articles: Article[] = [
     {key: 'attacks', title: 'Attacks and hits', body: [
         `Each attack is a chain of hits. Hit 1 lands with chance equal to the attacker's hit rating, hit 2 with half of it, hit 3 with a third, and the chain stops at the first miss.`,
         `Hit rating is √([[stat:accuracy]] / [[stat:evasion]]) − 0.2. Equal accuracy and evasion give 80%; 1.44× the evasion never misses the first hit; it has no cap, so more accuracy keeps adding hits.`,
-        `Spells are the exception: they skip accuracy and evasion and always land exactly once, never chaining, and spells that only curse always reach you. [[stat:blockChance|Block]] and [[stat:dodgeChance|dodge]] still work against them, and [[mech:defense|resistances]] are the main defense. Spells hit about ${pct(SPELL_DAMAGE - 1)} harder to make up for the missing chain.`,
+        `Monster spells are the exception: they always land exactly once (see [[mech:spells|Spells]]).`,
         `Exposed: each whole attack a target dodges in a row lowers its evasion by ×${EXPOSED_STEP} against every later attack until a hit lands, so nobody dodges forever.`,
         `[[stat:attackSpeed|Attack speed]] sets how often each fighter attacks. [[mech:ailments|Chill]] and snare slow it, together never past ${pct(SLOW_LIMIT)}.`,
     ]},
@@ -92,6 +92,12 @@ export const articles: Article[] = [
     ]},
     {key: 'trophies', title: 'Trophies', body: [
         `Trophies come from clearing quests, pushing endless depths, defeating raid bosses and leveling each class. Each is upgraded through Bronze, Silver, Gold and Platinum and gives its bonus while it sits in a slot. Endless banners hang beneath the slots and always count.`,
+    ]},
+    {key: 'spells', title: 'Spells', body: [
+        `Some monster abilities are spells rather than attacks. A quest's encounter list marks them: "spell: always hits once" for a spell that deals damage, "spell: always lands" for one that only curses.`,
+        `An attack rolls accuracy against evasion and can chain several hits (see [[mech:attacks|Attacks and hits]]). A spell skips both: it can't be evaded, and it never chains, so it always lands exactly once. To make up for the missing chain it hits about ${pct(SPELL_DAMAGE - 1)} harder than an attack of the same size, and the number shown for it already includes that.`,
+        `[[stat:blockChance|Block]] and [[stat:dodgeChance|dodge]] still work against spells, armor still reduces their physical part, and [[mech:defense|resistances]] are the main defense against their elements. A spell that lands rolls for [[mech:ailments|ailments]] like any hit, and [[stat:avoidAilmentChance]] still protects against the curses of spells that only curse.`,
+        `Spells don't count toward Exposed: they neither lower a hero's evasion streak nor reset it. Raid bosses' spells follow the same rules. One exception: Foresight (Oracle's Eye) also turns aside a spell when it is the monster's first move.`,
     ]},
     {key: 'merchants', title: 'Merchant and peddler', body: [
         `The merchant gives each member their own stock, scaled to their level and leaning on their class's stats. A bought item is replaced a moment later.`,
