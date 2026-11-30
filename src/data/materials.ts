@@ -34,7 +34,7 @@ const DEFENSE = [0, 3, 6, 8, 11, 17, 21, 25, 30, 36, 41, 48, 55, 63, 72, 80];
 const BLOCK = [0, 0.04, 0.05, 0.06, 0.07, 0.08, 0.09, 0.1, 0.11, 0.12, 0.13, 0.14, 0.15, 0.16, 0.17, 0.18];
 // Flat elemental damage ignores armor, so a weapon carries less of it.
 const ELEMENTAL_SHARE = 0.45;
-// Max HP from a medium secondary at power 1: 50% more than the HP from the same tier's Str (2 HP each).
+// Max HP from a medium secondary at power 1: the same as the HP from the same tier's Str (3 HP each).
 const HP_UNIT = 3;
 // Ward soaks any damage and refills every encounter. Like armor and evasion, it scales with the armor
 // piece (and 0.8x on amulets, 0.5x on belts).

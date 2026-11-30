@@ -25,9 +25,9 @@ export const articles: Article[] = [
     ]},
     {key: 'core', title: 'Core stats', body: [
         `Every class grows [[stat:str]], [[stat:dex]] and [[stat:int]] each level by its growth, and gear adds more.`,
-        `Str: +2 [[stat:maxHealth|max HP]] each, and a wider damage roll. Hits roll from 85% to 115% of their damage; each Str raises the low end by 1% and the high end by 2%.`,
+        `Str: +3 [[stat:maxHealth|max HP]] each, and a wider damage roll. Hits roll from 85% to 115% of their damage; each Str raises the low end by 1% and the high end by 2%.`,
         `Dex: +1 [[stat:evasion]] and +2 [[stat:accuracy]] each. More accuracy lands more of each attack's [[mech:attacks|chain of hits]].`,
-        `Int: +1 [[stat:ward|max ward]] and +1% [[stat:critChance]] each, with no cap (see [[mech:crits|Critical hits]]).`,
+        `Int: +2 [[stat:ward|max ward]] and +1% [[stat:critChance]] each, with no cap (see [[mech:crits|Critical hits]]).`,
         `Flat damage: a class's primary stat is the one it grows fastest. Half of it is added to every hit as physical damage. A class that grows two or three stats fastest uses half their average. Martial arts adds all of it instead of half.`,
     ]},
     {key: 'attacks', title: 'Attacks and hits', body: [

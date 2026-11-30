@@ -158,9 +158,9 @@ export function getAdventurerStats(state: GameState, adventurer: Adventurer): Ad
     // wielding. A hidden combination: nothing seen before hiring a Vagabond mentions it (see data/passives.ts).
     const fists = !!martial && !!pl('dualMastery');
 
-    const maxWard = Math.floor((int + g('ward')) * b('ward') * (1 + g('increasedWard')) * (1 + SIPHON_WARD * ps('siphonWard')));
+    const maxWard = Math.floor((2 * int + g('ward')) * b('ward') * (1 + g('increasedWard')) * (1 + SIPHON_WARD * ps('siphonWard')));
     // The Pale Crown: max ward also counts as max HP.
-    const maxHealth = Math.floor((20 + 4 * level + 2 * str + g('maxHealth')) * (1 + g('increasedMaxHealth')) * b('maxHealth')) + (sig.deathHeldIn ? Math.floor(DEATH_HELD_LIFE * maxWard) : 0);
+    const maxHealth = Math.floor((20 + 4 * level + 3 * str + g('maxHealth')) * (1 + g('increasedMaxHealth')) * b('maxHealth')) + (sig.deathHeldIn ? Math.floor(DEATH_HELD_LIFE * maxWard) : 0);
     const physicalMore = 1 + g('increasedDamage') + g('increasedPhysicalDamage');
     const elementalMore = (1 + g('increasedDamage') + g('increasedElementalDamage')) * (1 + ELEMENTAL_MORE * ps('elementalMastery'));
     // Conversion moves physical damage to elements before scaling. Over 100% in total is scaled down.

@@ -15,9 +15,9 @@ export interface StatDef {
 }
 
 const list: StatDef[] = [
-    {key: 'str', label: 'Str', group: 'core', format: 'number', description: '+2 max HP, 1% increased minimum damage and 2% increased maximum damage each, for every damage type.'},
+    {key: 'str', label: 'Str', group: 'core', format: 'number', description: '+3 max HP, 1% increased minimum damage and 2% increased maximum damage each, for every damage type.'},
     {key: 'dex', label: 'Dex', group: 'core', format: 'number', description: '+1 evasion and +2 accuracy each. Accuracy drives multihits: after a hit lands, another hit is rolled at 1/2 accuracy, then 1/3, and so on until one misses.'},
-    {key: 'int', label: 'Int', group: 'core', format: 'number', description: '+1 ward and +1% crit chance each, with no cap. Crits chain: a crit rolls again at 1/2 the crit chance, then 1/3, and each crit level adds the crit multiplier bonus once more.'},
+    {key: 'int', label: 'Int', group: 'core', format: 'number', description: '+2 ward and +1% crit chance each, with no cap. Crits chain: a crit rolls again at 1/2 the crit chance, then 1/3, and each crit level adds the crit multiplier bonus once more.'},
 
     {key: 'maxHealth', label: 'max HP', group: 'life', format: 'number', description: 'Added to max HP.'},
     {key: 'increasedMaxHealth', label: 'increased max HP', group: 'life', format: 'percent', description: 'Multiplies max HP.'},

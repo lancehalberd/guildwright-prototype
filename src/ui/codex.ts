@@ -326,8 +326,9 @@ function monsterPage(ctx: Ctx, key: string, status: Discovery): Node[] {
     const homes = monsterHomes(key);
     const openQuests = homes.quests.filter(q => isQuestUnlocked(state, q));
     const raidKey = homes.raids[0];
-    // Its numbers at its first appearance, as the quest panel shows them there (with its art).
-    const at = status === 'known' && !raidKey ? firstAppearance(key) : undefined;
+    // Its numbers at its first appearance, as the quest panel shows them there (with its art). Like the
+    // quest panel, they show as soon as it has been seen, so the Codex can help against it before a win.
+    const at = !raidKey ? firstAppearance(key) : undefined;
     const out: Node[] = [
         at ? null : h('div', {class: 'cx-art'}, art ? h('img', {class: 'cx-monster', src: art, alt: ''}) : monsterIcon(key, 'cx-icon')),
         facts([
@@ -337,7 +338,6 @@ function monsterPage(ctx: Ctx, key: string, status: Discovery): Node[] {
             ['Status', status === 'known' ? 'Defeated' : 'Seen, not yet defeated'],
         ]),
     ].filter(Boolean) as Node[];
-    if (status !== 'known') { out.push(para(h('span', {class: 'muted'}, 'Its numbers show once the guild defeats one.'))); return out; }
     if (raidKey) {
         const s = raidBossStats(raids[raidKey]);
         out.push(para(`Life ${Math.round(s.hp).toLocaleString('en-US')} · ${Math.round(s.attacksPerSecond * 100) / 100} attacks/s.`));
@@ -410,7 +410,7 @@ export function codexPanel(ctx: Ctx, shell: (title: string, subtitle: string | N
         h('span', {class: 'cx-ico'}, e.status === 'unknown' ? (e.id.startsWith('classes:') ? h('span', {class: 'cx-pair'}, h('span', {class: 'cx-q big'}, '?'), h('span', {class: 'cx-q big'}, '?')) : h('span', {class: 'cx-q'}, '?')) : e.icon?.() ?? null),
         h('span', {class: 'grow'}, e.status === 'unknown' ? '???' : e.name, section ? h('span', {class: 'muted small'}, ' · ' + section) : null,
             e.status === 'unknown' && e.hint ? h('div', {class: 'muted small'}, e.hint) : null),
-        e.status === 'seen' && cx.section !== 'mechanics' ? h('span', {class: 'cx-seen', title: 'Seen, not fully known'}) : null);
+        e.status === 'seen' && cx.section !== 'mechanics' ? h('span', {class: 'cx-seen', title: e.id.startsWith('monsters:') ? 'Seen, not yet defeated' : 'Seen, not fully known'}) : null);
 
     let list: HTMLElement;
     if (q) {
