@@ -587,7 +587,10 @@ export class CombatView {
         }
         // A slain boss stays in the attempt at 0 life: its card shows as defeated. The boss's card is
         // marked so it stands clear of the heroes and keeps its full look until its death throes.
-        this.cards.get(attempt.monsters[0]?.slot ?? 0)?.root.classList.add('raidboss');
+        // Only the boss's own card: its adds use the usual faded defeat. (The class used to go on whichever
+        // monster was listed first, and was never taken off, so adds could keep it.)
+        const bossSlot = attempt.monsters.find(m => m.key === def.boss)?.slot ?? 0;
+        for (const [slot, card] of this.cards) card.root.classList.toggle('raidboss', slot === bossSlot);
         this.syncCards(attempt.monsters.filter(m => m.hp > 0));
         // The line: heroes walk in from the left and, once down, fade out walking back left.
         const line = attempt.line;

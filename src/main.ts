@@ -105,6 +105,23 @@ const themeIcons: Record<Theme, string> = {
     dark: '<svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg>',
 };
 let devOpen = false;
+// Motion preference, kept per browser apart from the save (Chris, v410). Full is the default even
+// when the device asks for reduced motion: players met with that Windows setting on didn't know it
+// was. Reduced keeps the floating numbers drifting gently and stops lunges, shakes and pulses.
+type MotionPref = 'full' | 'reduced' | 'device';
+const MOTION_KEY = 'guildwright-motion';
+const deviceReducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let motionPref: MotionPref = (() => { try { const v = localStorage.getItem(MOTION_KEY); return v === 'reduced' || v === 'device' ? v : 'full'; } catch { return 'full'; } })();
+const reducedMotion = () => motionPref === 'reduced' || (motionPref === 'device' && deviceReducedMotion.matches);
+function applyMotion() { document.body.classList.toggle('reduce-motion', reducedMotion()); }
+applyMotion();
+deviceReducedMotion.addEventListener('change', applyMotion);
+function setMotionPref(pref: MotionPref) {
+    motionPref = pref;
+    try { if (pref === 'full') localStorage.removeItem(MOTION_KEY); else localStorage.setItem(MOTION_KEY, pref); } catch { /* not kept */ }
+    applyMotion();
+}
+const motionLabel: Record<MotionPref, string> = {full: 'Full', reduced: 'Reduced', device: 'Follow device'};
 let toastTimer = 0;
 // The UI as a new player first sees it. Reset save goes back to this (only the theme is kept).
 function freshUi(): UiState {
@@ -395,6 +412,20 @@ function devMenu(): HTMLElement {
     }}, 'Yes, erase my save');
     confirmReset.hidden = true;
     const menu = h('div', {class: 'devmenu'},
+        // Player preferences sit first. Add any new preference here, with the others, not among the
+        // testing tools below.
+        h('strong', null, 'Preferences'),
+        h('button', {class: 'btn', title: 'Animation in battles and on the map. Full by default; Reduced keeps damage numbers drifting gently and stops lunges, shakes and pulses; Follow device uses the device\'s reduced motion setting.', onclick: () => {
+            const order: MotionPref[] = ['full', 'reduced', 'device'];
+            setMotionPref(order[(order.indexOf(motionPref) + 1) % order.length]);
+            renderHud();
+        }}, `Motion: ${motionLabel[motionPref]}`),
+        h('button', {class: 'btn', title: 'Hide the item icons in the crafted items and equip lists and use larger text there. Equipment slots keep their icons.', onclick: () => { ui.hideItemIcons = !ui.hideItemIcons; saveView(); renderAll(); }}, ui.hideItemIcons ? 'Show item icons in lists' : 'Hide item icons in lists'),
+        h('button', {class: 'btn', 'aria-pressed': String(hideDropToasts), title: 'Hides the cards and notes for material drops (new, rare, mythic, premium and low-stock finds). Trophy cards still show.', onclick: () => {
+            setHideDropToasts(!hideDropToasts);
+            renderHud();
+            showToast(hideDropToasts ? 'Item drop toasts are hidden' : 'Item drop toasts are back');
+        }}, hideDropToasts ? 'Show item drop toasts' : 'Hide item drop toasts'),
         h('strong', null, 'Testing tools'),
         h('button', {class: 'btn', onclick: () => { state.gold += 100; renderAll(); }}, '+100 gold'),
         h('button', {class: 'btn', onclick: () => { state.fame += 10; renderAll(); }}, '+10 fame'),
@@ -419,7 +450,6 @@ function devMenu(): HTMLElement {
         h('button', {class: 'btn', title: 'Step through every encounter as the battle view lays it out, and every class portrait and battle sprite', onclick: () => { devOpen = false; renderAll(); openPreview(document.body); }}, 'Art preview'),
         h('button', {class: 'btn', title: 'Every source of a stat from bases, decorations and worn materials', onclick: () => { ui.panel = {kind: 'statExplorer'}; devOpen = false; renderAll(); }}, 'Stat explorer'),
         h('button', {class: 'btn', onclick: () => { showFuture = !showFuture; buildMap(); renderAll(); }}, showFuture ? 'Hide future map areas' : 'Preview future map areas'),
-        h('button', {class: 'btn', title: 'Hide the item icons in the crafted items and equip lists and use larger text there. Equipment slots keep their icons.', onclick: () => { ui.hideItemIcons = !ui.hideItemIcons; saveView(); renderAll(); }}, ui.hideItemIcons ? 'Show item icons in lists' : 'Hide item icons in lists'),
         h('button', {class: 'btn', title: 'Drag places to move them, add or remove roads and change their curves, then copy the layout', onclick: () => { devOpen = false; openLayoutEditor(); renderAll(); }}, 'Edit map layout'),
         h('button', {class: 'btn', onclick: () => {
             // Starts visits without the Hollow Mines clear that normally unlocks them.
@@ -469,11 +499,6 @@ function devMenu(): HTMLElement {
             renderAll();
             showToast('Every trophy is at its top tier');
         }}, 'Unlock all trophies'),
-        h('button', {class: 'btn', 'aria-pressed': String(hideDropToasts), title: 'Hides the cards and notes for material drops (new, rare, mythic, premium and low-stock finds). Trophy cards still show.', onclick: () => {
-            setHideDropToasts(!hideDropToasts);
-            renderHud();
-            showToast(hideDropToasts ? 'Item drop toasts are hidden' : 'Item drop toasts are back');
-        }}, hideDropToasts ? 'Show item drop toasts' : 'Hide item drop toasts'),
         saveTools(),
         h('button', {class: 'btn danger', onclick: (event) => {
             (event.currentTarget as HTMLElement).hidden = true;
@@ -1810,7 +1835,7 @@ function focusSite(id: string, at: {x: number, y: number} | undefined) {
     pan.x = w / 2 - at.x;
     pan.y = hgt * 0.25 - at.y;
     userPanned = true;
-    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (!reducedMotion()) {
         canvas.style.transition = 'transform 450ms ease';
         world.style.transition = 'background-position 450ms ease';
         window.setTimeout(() => { canvas.style.transition = ''; world.style.transition = ''; }, 500);

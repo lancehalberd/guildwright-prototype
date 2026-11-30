@@ -526,9 +526,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .site .sub { display: none; }
     .bench { grid-template-columns: 1fr; }
 }
-@media (prefers-reduced-motion: reduce) {
-    .token, .site .glyph { transition: none; }
-}
+body.reduce-motion .token, body.reduce-motion .site .glyph { transition: none; }
 
 /* Material detail card, over the map and side panels. */
 .matdetail-backdrop {
@@ -617,7 +615,7 @@ button.pickname:focus-visible { outline: none; }
     box-shadow: 0 3px 10px var(--shadow); animation: drop-in 180ms ease-out;
 }
 @keyframes drop-in { from { opacity: 0; transform: translateY(-6px); } }
-@media (prefers-reduced-motion: reduce) { .dropcard, .dropnote { animation: none; } }
+body.reduce-motion .dropcard, body.reduce-motion .dropnote { animation: none; }
 
 .threats { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
 .threat { font-size: 12px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; color: var(--ink-soft); cursor: help; }
@@ -702,10 +700,28 @@ button.pickname:focus-visible { outline: none; }
     100% { opacity: 0; transform: translate(-50%, -38px) scale(1); }
 }
 @keyframes fade-out { from { opacity: 1; } to { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) {
-    .floater, .floater.fly, .arena .floater.word.ability, .arena.has-bg .floater.word.ability { animation: fade-out 900ms linear both; }
-    .arena .lunge > .avatar, .arena .monster.lunge > .avatar, .arena .struck .avatar { animation: none; }
+/* Reduced motion (the Motion preference, main.ts): numbers still drift, a third as far and with no
+   pop, each kind in its own direction so they don't stack. */
+body.reduce-motion .floater { animation-name: float-up-soft; }
+body.reduce-motion .floater.fly { animation-name: float-dir-soft; }
+body.reduce-motion .arena .floater.word.ability, body.reduce-motion .arena.has-bg .floater.word.ability { animation-name: float-ability-soft; }
+@keyframes float-up-soft {
+    0% { opacity: 0; transform: translate(-50%, 0); }
+    15% { opacity: 1; transform: translate(-50%, -2px); }
+    100% { opacity: 0; transform: translate(-50%, -13px); }
 }
+@keyframes float-dir-soft {
+    0% { opacity: 0; transform: translate(-50%, 0); }
+    15% { opacity: 1; transform: translate(calc(-50% + var(--fx) * 0.08), calc(var(--fy) * 0.08)); }
+    100% { opacity: 0; transform: translate(calc(-50% + var(--fx) * 0.35), calc(var(--fy) * 0.35)); }
+}
+@keyframes float-ability-soft {
+    0% { opacity: 0; transform: translate(-50%, 0); }
+    10% { opacity: 1; transform: translate(-50%, 0); }
+    80% { opacity: 1; transform: translate(-50%, 5px); }
+    100% { opacity: 0; transform: translate(-50%, 6px); }
+}
+body.reduce-motion .arena .lunge > .avatar, body.reduce-motion .arena .monster.lunge > .avatar, body.reduce-motion .arena .struck .avatar { animation: none; }
 .runnow { flex: 0 1 300px; }
 /* The run panel keeps an empty slot; the combat view is positioned over it from main.ts. */
 .arena-slot { height: 210px; }
@@ -840,7 +856,7 @@ button.trophy-slot:hover .tcase, button.trophy-slot:focus-visible .tcase { borde
 .flash { animation: flash 1.6s ease-out; border-radius: 8px; }
 .flash.flash-hold { animation: none; box-shadow: 0 0 0 2px var(--accent); }
 @keyframes flash { 0% { box-shadow: 0 0 0 3px var(--accent); } 100% { box-shadow: 0 0 0 3px transparent; } }
-@media (prefers-reduced-motion: reduce) { .flash { animation: none; } }
+body.reduce-motion .flash { animation: none; }
 .reqtag { font-size: 11px; font-family: var(--font-data); color: var(--ink-soft); margin-left: 6px; white-space: nowrap; }
 .reqtag.raises { color: var(--accent); font-weight: 600; }
 .craftedhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
@@ -961,7 +977,7 @@ button.trophy-slot:hover .tcase, button.trophy-slot:focus-visible .tcase { borde
 .guide-hl:not(.btn) { animation-name: guide-pulse-inset; }
 /* A disabled target (the bench before there's gold for it) still shows where to go. */
 .guide-hl:disabled { opacity: 0.8; }
-@media (prefers-reduced-motion: reduce) { .site.pulse .glyph, .herocard.pulse, .guide-hl { animation: none; outline: 2px solid var(--accent); outline-offset: 2px; } }
+body.reduce-motion .site.pulse .glyph, body.reduce-motion .herocard.pulse, body.reduce-motion .guide-hl { animation: none; outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Above the right-hand panel and the gear picker (z-index 5), which it may overlap. */
 .comparefloat { position: absolute; z-index: 6; width: 300px; max-height: calc(100% - 16px); overflow-y: auto; background: var(--surface);
     border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; box-shadow: 0 6px 18px var(--shadow); }
@@ -1143,9 +1159,9 @@ button.trophy-slot:hover .tcase, button.trophy-slot:focus-visible .tcase { borde
 .arena .monster.lunge.struck > .avatar { animation: lunge-left 160ms ease-out, struck 160ms ease-out; }
 .arena .lunge.struck > .avatar.sprite { animation: lunge-right 160ms ease-out, struck-sprite 160ms ease-out; }
 .arena .monster.lunge.struck > .avatar.sprite { animation: lunge-left 160ms ease-out, struck-sprite 160ms ease-out; }
-@media (prefers-reduced-motion: reduce) { .arena .fighter.lunge.struck > .avatar { animation: none; } }
+body.reduce-motion .arena .fighter.lunge.struck > .avatar { animation: none; }
 @keyframes struck-sprite { 50% { filter: brightness(1.8) drop-shadow(0 0 3px var(--bad)); } }
-@media (prefers-reduced-motion: reduce) { .arena .struck .avatar.sprite { animation: none; } }
+body.reduce-motion .arena .struck .avatar.sprite { animation: none; }
 
 /* The legendary slot sits apart at the right end of the encounter track. */
 .track .enc.legendary { grid-column: -2; color: var(--tier-l); border-color: var(--tier-l); border-style: dashed; font-weight: 700; }
@@ -1241,7 +1257,7 @@ button.trophy-slot:hover .tcase, button.trophy-slot:focus-visible .tcase { borde
 .hudact.viewact { width: 38px; height: 38px; margin-right: 6px; }
 .hudact.viewact svg { width: 21px; height: 21px; }
 .hudact.pulse { animation: guide-pulse 0.9s ease-in-out infinite alternate; }
-@media (prefers-reduced-motion: reduce) { .hudact.pulse { animation: none; outline: 2px solid var(--accent); outline-offset: 2px; } }
+body.reduce-motion .hudact.pulse { animation: none; outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 640px) { .hudact { width: 30px; height: 30px; } .hudact.viewact { width: 32px; height: 32px; } .hudact svg { width: 16px; height: 16px; } }
 .arena-expand {
     position: absolute; top: 6px; right: 6px; z-index: 2; width: 26px; height: 26px; padding: 0;
@@ -1280,7 +1296,7 @@ button.trophy-slot:hover .tcase, button.trophy-slot:focus-visible .tcase { borde
 .arena.has-bg .arena-overlay { color: #f4ead8; text-shadow: 0 1px 2px #000; }
 .arena.has-bg .floater { text-shadow: 0 1px 0 #000, 0 0 3px #000; }
 .arena.has-bg .floater.word { color: #e8dcc6; }
-@media (prefers-reduced-motion: reduce) { .arena-bg { transition: none; } }
+body.reduce-motion .arena-bg { transition: none; }
 /* ---- Battle sprites at native size (v171) ----
    Heroes and monsters with art draw at their own size (96px, bosses 144px) and overlap: whoever
    stands lower on the field is nearer and drawn in front. Floating numbers and notes stay on top. */
@@ -1294,9 +1310,7 @@ button.trophy-slot:hover .tcase, button.trophy-slot:focus-visible .tcase { borde
 .arena .hero.entering { animation: enter-left 500ms ease-out both; }
 @keyframes enter-right { from { opacity: 0; translate: 90px 0; } }
 @keyframes enter-left { from { opacity: 0; translate: -90px 0; } }
-@media (prefers-reduced-motion: reduce) {
-    .arena .monster.entering, .arena .hero.entering { animation: fade-in 300ms ease-out both; }
-}
+body.reduce-motion .arena .monster.entering, body.reduce-motion .arena .hero.entering { animation: fade-in 300ms ease-out both; }
 @keyframes fade-in { from { opacity: 0; } }
 
 /* v173: the combat log hides on phones, where it covers too much of the battle. */
@@ -1350,7 +1364,7 @@ button.trophy-slot:hover .tcase, button.trophy-slot:focus-visible .tcase { borde
     transform: translate(-50%, 30%); border-radius: 50%; background: rgba(0, 0, 0, 0.28); pointer-events: none;
 }
 .arena .monster.flying.dead .flyshadow { opacity: 0.4; }
-@media (prefers-reduced-motion: reduce) { .arena .monster.flying .avatar.sprite img { animation: none; } }
+body.reduce-motion .arena .monster.flying .avatar.sprite img { animation: none; }
 /* Crowded fights shrink icon avatars only; sprites keep their size, the front one included. */
 .arena .monsters.many .monster .avatar.sprite, .arena .monsters.many .monster.front .avatar.sprite { width: var(--sprite, 96px); height: var(--sprite, 96px); }
 /* Recover over the faded hero, battle view only. Sizes divide by the arena's scale. */
@@ -1426,7 +1440,8 @@ body.guiding .toast, body.guiding .drops { display: none; }
 }
 .site.pulse .glyph.art { animation: none; }
 .site.pulse .glyph.art img { animation: art-pulse 0.9s ease-in-out infinite alternate; }
-@media (prefers-reduced-motion: reduce) { .site.pulse .glyph.art img { animation: none; filter: drop-shadow(0 0 3px var(--accent)) drop-shadow(0 0 8px var(--accent)); } .site.pulse .glyph.art { outline: none; } }
+body.reduce-motion .site.pulse .glyph.art img { animation: none; filter: drop-shadow(0 0 3px var(--accent)) drop-shadow(0 0 8px var(--accent)); }
+body.reduce-motion .site.pulse .glyph.art { outline: none; }
 .world .site .name, .world .site .sub { --ground: #f3ecd2; }
 @media (max-width: 560px) {
     .site .glyph.art, .site .glyph.art img { width: 80px; height: 68px; }
@@ -1534,7 +1549,8 @@ img.ic.matart { width: 1.55em; height: 1.55em; vertical-align: -0.42em; margin-r
 .arena .swinging .avatar .swing { display: block; animation: swing 300ms steps(3, jump-none) both; }
 .arena .swinging .avatar.sprite > img { visibility: hidden; }
 @keyframes swing { from { background-position: 0 0; } to { background-position: -288px 0; } }
-@media (prefers-reduced-motion: reduce) { .arena .swinging .avatar .swing { display: none; } .arena .swinging .avatar.sprite > img { visibility: visible; } }
+body.reduce-motion .arena .swinging .avatar .swing { display: none; }
+body.reduce-motion .arena .swinging .avatar.sprite > img { visibility: visible; }
 
 /* Art preview: the attack strip looping in the Classes tab. */
 .pv-anim { position: relative; width: 96px; height: 96px; margin: 0 20px; box-sizing: content-box; overflow: visible; }
@@ -1550,7 +1566,8 @@ img.ic.matart { width: 1.55em; height: 1.55em; vertical-align: -0.42em; margin-r
 @keyframes fx-slash { from { scale: 0.2 1; opacity: 1; } 60% { scale: 1 1; opacity: 1; } to { scale: 1.1 0.3; opacity: 0; } }
 .arena .fx-burst { width: 44px; height: 44px; border-radius: 50%; background: radial-gradient(circle, #fff 0 18%, rgba(255, 228, 150, 0.9) 30%, rgba(255, 170, 60, 0.5) 50%, transparent 70%); animation: fx-burst 240ms ease-out forwards; }
 @keyframes fx-burst { from { scale: 0.3; opacity: 1; } to { scale: 1.4; opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .arena .shaking .avatar, .arena .shaking .avatar.sprite { animation: none; } .arena .fx { display: none; } }
+body.reduce-motion .arena .shaking .avatar, body.reduce-motion .arena .shaking .avatar.sprite { animation: none; }
+body.reduce-motion .arena .fx { display: none; }
 
 /* Monster abilities: a cast pulse on the caster, the ability's name, and its effect strip. */
 .arena .casting .avatar { animation: cast 360ms ease-out; }
@@ -1559,7 +1576,7 @@ img.ic.matart { width: 1.55em; height: 1.55em; vertical-align: -0.42em; margin-r
 .arena .fx-strip { width: 112px; height: 112px; background-repeat: no-repeat; background-size: 448px 112px; image-rendering: pixelated; animation: fx-strip 480ms steps(4, jump-none) forwards; }
 
 @keyframes fx-strip { from { background-position: 0 0; } to { background-position: -336px 0; } }
-@media (prefers-reduced-motion: reduce) { .arena .casting .avatar { animation: none; } }
+body.reduce-motion .arena .casting .avatar { animation: none; }
 .arena .fx.fx-strip { translate: -50% 0; }
 .ailb.weaken { background: #7c3aed; }
 .ailb.snare { background: #6b7280; }
@@ -1602,10 +1619,8 @@ img.ic.matart { width: 1.55em; height: 1.55em; vertical-align: -0.42em; margin-r
 .shopcard .soldtag { font-family: var(--font-data); font-size: 12px; color: var(--ink-soft); white-space: nowrap; }
 .shopcard.arrive { animation: shop-arrive 350ms ease-out both; box-shadow: -6px 0 14px var(--shadow); }
 @keyframes shop-arrive { from { transform: translateX(105%); } to { transform: none; } }
-@media (prefers-reduced-motion: reduce) {
-    .shopcard.arrive { animation-name: shop-fade; box-shadow: none; }
-    @keyframes shop-fade { from { opacity: 0; } to { opacity: 1; } }
-}
+body.reduce-motion .shopcard.arrive { animation-name: shop-fade; box-shadow: none; }
+@keyframes shop-fade { from { opacity: 0; } to { opacity: 1; } }
 .shoppop-back { position: fixed; inset: 0; z-index: 30; background: rgba(20, 16, 10, 0.35); display: flex; align-items: center; justify-content: center; padding: 16px; }
 .shoppop { background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px var(--shadow); padding: 12px 14px; width: min(420px, 100%); max-height: calc(100% - 32px); overflow: auto; box-sizing: border-box; font-size: 13px; }
 .shoppop .mods { margin-top: 4px; }
@@ -1719,7 +1734,7 @@ body.no-item-icons .craftedbody .mods, body.no-item-icons .gearopt .mods { font-
 .startercard { cursor: pointer; transition: border-color 120ms, box-shadow 120ms, transform 120ms, background-color 120ms; }
 .startercard:hover, .startercard:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent), 0 6px 16px var(--shadow); transform: translateY(-2px); outline: none; }
 .startercard:active { transform: translateY(0); box-shadow: 0 0 0 2px var(--accent); }
-@media (prefers-reduced-motion: reduce) { .startercard, .startercard:hover, .startercard:focus-visible { transition: none; transform: none; } }
+body.reduce-motion .startercard, body.reduce-motion .startercard:hover, body.reduce-motion .startercard:focus-visible { transition: none; transform: none; }
 
 /* Cleared by the selected hero: a small blue banner on the map site and beside the quest title. */
 .clearflag { display: inline-block; width: 14px; height: 19px; vertical-align: -2px; margin-left: 6px; }
@@ -1782,7 +1797,7 @@ body.focus-card > .guidecard.focus { animation: veil-in 300ms ease-out both; }
 body.focusing:not(.focus-bar) .skipbar { opacity: 0; pointer-events: none; }
 body.focus-bar .skipbar:not(.leaving) { animation: veil-in 300ms ease-out both; }
 body > .guidecard.leaving, .skipbar.leaving { pointer-events: none; animation: veil-out 250ms ease-in both; }
-@media (prefers-reduced-motion: reduce) { .focusveil.on, .focusveil.on.leaving, body.focus-card > .guidecard.focus, body.focus-bar .skipbar, body > .guidecard.leaving, .skipbar.leaving { animation-duration: 1ms; animation-delay: 0ms; } }
+body.reduce-motion .focusveil.on, body.reduce-motion .focusveil.on.leaving, body.reduce-motion.focus-card > .guidecard.focus, body.reduce-motion.focus-bar .skipbar, body.reduce-motion > .guidecard.leaving, body.reduce-motion .skipbar.leaving { animation-duration: 1ms; animation-delay: 0ms; }
 body > .guidecard.focus { z-index: 910; font-size: 19px; line-height: 1.4; padding: 14px 18px; max-width: min(480px, calc(100vw - 16px)); border-left-width: 6px;
     box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35); }
 body > .guidecard.focus.floating { bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
@@ -1796,7 +1811,7 @@ body.focusing .toast, body.focusing .drops { display: none; }
 .dialogveil { animation: veil-in 350ms ease-out both; }
 .dialog { animation: dialog-in 420ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 @keyframes dialog-in { from { opacity: 0; transform: translateY(14px) scale(0.98); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .dialogveil, .dialog { animation-duration: 1ms; } }
+body.reduce-motion .dialogveil, body.reduce-motion .dialog { animation-duration: 1ms; }
 .dialogveil { position: fixed; inset: 0; z-index: 1100; display: grid; place-items: center; padding: 16px; background: rgba(12, 10, 8, 0.55); }
 .dialog { position: relative; box-sizing: border-box; width: min(560px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; padding: 26px 28px 22px;
     border-radius: 14px; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45); }
@@ -1862,7 +1877,7 @@ body.focusing .toast, body.focusing .drops { display: none; }
 .expandcard.can .xarrows svg path:nth-child(2) { animation-delay: 0.15s; }
 .expandcard.can .xarrows svg path:nth-child(3) { animation-delay: 0.3s; }
 @keyframes xrise { 0%, 100% { transform: translateY(0); opacity: 1; } 50% { transform: translateY(-3px); opacity: 0.6; } }
-@media (prefers-reduced-motion: reduce) { .expandcard.can .xarrows svg path { animation: none; } }
+body.reduce-motion .expandcard.can .xarrows svg path { animation: none; }
 .expandcard .xbody { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
 .expandcard .xkicker { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-soft); }
 .expandcard .xtitle { font-family: var(--font-display); font-weight: 700; font-size: 17px; line-height: 1.1; }

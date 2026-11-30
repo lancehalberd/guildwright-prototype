@@ -514,6 +514,8 @@ const list: MaterialDef[] = [
         base: {
             weapon: craft(4, 'balanced', {fireDamage: 1}, {increasedElementalDamage: 1}),
             armor: craft(4, 'balanced', {armor: 1}, {fireResist: 0.5, maxHealth: 0.5}),
+            // Body armor HP raised to about 1.35x the HP of the best Str body armor at its power or lower (Chris, v408).
+            bodyArmor: withStats(craft(4, 'balanced', {armor: 1}, {fireResist: 0.5, maxHealth: 0.5}), {maxHealth: 20}),
         },
         decoration: {weapon: {fireDamage: 3, physicalToFire: 0.15, igniteChance: 0.05}, armor: {fireResist: 0.06}},
     },
@@ -785,7 +787,8 @@ const list: MaterialDef[] = [
         description: 'A scale from the Ashen Wyrm. Turns blades and flame alike.',
         base: {
             armor: craft(6, 'capMixed', {armor: 1}, {fireResist: 0.6, maxHealth: 0.4}),
-            bodyArmor: craft(6, 'capMixed', {armor: 1}, {fireResist: 0.6, maxHealth: 0.4}, {itemLabel: 'Wyrmscale Armor'}),
+// Body armor HP raised to about 1.35x the HP of the best Str body armor at its power or lower (Chris, v408).
+            bodyArmor: withStats(craft(6, 'capMixed', {armor: 1}, {fireResist: 0.6, maxHealth: 0.4}, {itemLabel: 'Wyrmscale Armor'}), {maxHealth: 32}),
             shield: craft(6, 'capMixed', {armor: 1, blockChance: 1}, {fireResist: 1}),
         },
         decoration: {armor: {armor: 5, fireResist: 0.05}, accessory: {increasedArmor: 0.1}},
@@ -1062,6 +1065,8 @@ const list: MaterialDef[] = [
         description: 'Armor from the necropolis guardians, heavy enough to stand a thousand years of blows.',
         base: {
             armor: craft(12, 'capMixed', {armor: 1}, {maxHealth: 0.5, coldResist: 0.5}),
+            // Body armor HP raised to about 1.35x the HP of the best Str body armor at its power or lower (Chris, v408).
+            bodyArmor: withStats(craft(12, 'capMixed', {armor: 1}, {maxHealth: 0.5, coldResist: 0.5}), {maxHealth: 65}),
             shield: craft(12, 'value', {armor: 1, blockChance: 1}),
         },
         decoration: {armor: {armor: 14, maxHealth: 16}, shield: {blockChance: 0.05}},
@@ -1275,6 +1280,8 @@ const list: MaterialDef[] = [
         description: 'Stone from the broken throne room, heavy with something older than the stone.',
         base: {
             armor: craft(12, 'capMixed', {armor: 1}, {maxHealth: 1}),
+            // Body armor HP raised to about 1.35x the HP of the best Str body armor at its power or lower (Chris, v408).
+            bodyArmor: withStats(craft(12, 'capMixed', {armor: 1}, {maxHealth: 1}), {maxHealth: 65}),
             shield: craft(12, 'balanced', {armor: 1, blockChance: 1}, {maxHealth: 1}),
         },
         decoration: {armor: {armor: 12, ward: 5}},
@@ -1311,7 +1318,8 @@ const list: MaterialDef[] = [
         description: 'Plate of the throne\'s last guard, who never left their post.',
         base: {
             armor: craft(13, 'capMixed', {armor: 1}, {fireResist: 0.34, coldResist: 0.33, lightningResist: 0.33}),
-            bodyArmor: craft(13, 'capMixed', {armor: 0.5, evasion: 0.5}, {maxHealth: 1}, {itemLabel: 'Kingsguard Plate'}),
+// Body armor HP raised to about 1.35x the HP of the best Str body armor at its power or lower (Chris, v408).
+            bodyArmor: withStats(craft(13, 'capMixed', {armor: 0.5, evasion: 0.5}, {maxHealth: 1}, {itemLabel: 'Kingsguard Plate'}), {maxHealth: 65}),
         },
         decoration: {armor: {fireResist: 0.13, coldResist: 0.13, lightningResist: 0.13}},
     },
@@ -1394,6 +1402,8 @@ const list: MaterialDef[] = [
         base: {
             weapon: craft(8, 'balanced', {fireDamage: 1}, {critChance: 1}, {boost: LEGENDARY}),
             armor: craft(8, 'capMixed', {armor: 1}, {fireResist: 0.5, maxHealth: 0.5}, {boost: LEGENDARY}),
+            // Body armor HP raised to about 1.35x the HP of the best Str body armor at its power or lower (Chris, v408).
+            bodyArmor: withStats(craft(8, 'capMixed', {armor: 1}, {fireResist: 0.5, maxHealth: 0.5}, {boost: LEGENDARY}), {maxHealth: 45}),
         },
         decoration: {weapon: {critMultiplier: 0.3, physicalToFire: 0.4}, armor: {fireResist: 0.12, maxHealth: 15}},
         equip: {itemType: 'amulet', name: 'Ember of the Wyrmqueen', stats: {critChance: 0.2, critMultiplier: 0.4, fireResist: 0.25}, signature: 'weakSpot'},
