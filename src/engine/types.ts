@@ -228,10 +228,12 @@ export interface MonsterDef {
     name: string
     // Drawn hovering above its ground line, bobbing.
     flying?: boolean
-    // Multipliers on the encounter's power-scaled baseline. Missing accuracy and evasion = 1.
+    // Shares of a common encounter's curve targets at that point (data/quests.ts curveUnit): hp of its
+    // life, damage of its DPS. Attack speed only sets how that DPS is split into hits.
     hp: number
     damage: number
     attacksPerSecond: number
+    // Multipliers on the encounter's power-scaled baseline. Missing accuracy and evasion = 1.
     armor: number
     accuracy?: number
     evasion?: number
@@ -297,8 +299,10 @@ export interface QuestDef {
     name: string
     description: string
     basePower: number
-    // Multiplies monster HP and damage only, for tuning difficulty without moving rewards or levels.
-    monsterScale?: number
+    // Difficulty curve anchor (data/quests.ts curveUnit): the final encounter's DPS and life, summons
+    // included, and how many times the base curve rises across the quest (defaults CURVE_DPS_SPAN and
+    // CURVE_LIFE_SPAN).
+    curve?: {dps: number, life: number, dpsSpan?: number, lifeSpan?: number}
     entryFee: number
     fameToUnlock: number
     // An achievement (such as 'clear-hollowMines') that must be earned before the quest opens.

@@ -7,13 +7,9 @@ import type {AbilityAilment, AbilityEffect, DamageType, Element, MonsterDef, Que
 // cleared (and the raid before it has been beaten), runs on a time limit, and goes away for a while
 // after each kill. Raids are fought by hand only, so they may drop bespoke uniques (data/uniques.ts).
 //
-// Scale: a raid boss has RAID_HP (1000) times its lifeShare times the life of its baseline boss (the strongest final rare of the
-// unlocking tier, at its quest's final encounter) and RAID_DAMAGE times its damage per second. Its
-// other stats come from its own definition at the same power. See engine/raids.ts.
-
-// 1000x (Chris, v358): a raid should be far too hard for the power a guild has when it unlocks.
-export const RAID_HP = 1000;
-export const RAID_DAMAGE = 2;
+// Scale: a raid boss has its own life and DPS (set in v413 to what they were before the curve switch:
+// 1000x its home tier's strongest final rare's life, cut with the time limits, and 2x its DPS). Its
+// other stats come from its own definition at its home quest's final encounter. See engine/raids.ts.
 // Erosion: every EROSION_EVERY seconds a hero spends fighting a raid boss adds a stack, and each stack
 // lowers every defensive layer by EROSION_PER_STACK, adding up to EROSION_CAP. Stacks are the hero's
 // and clear when they leave the fight, so a hero rotating in fresh starts at full strength.
@@ -56,9 +52,8 @@ export interface RaidDef {
     title: string
     // The boss's monster key (its definition is below).
     boss: string
-    // The quest whose final encounter sets the boss's power, and the baseline boss fought there.
+    // The quest whose final encounter sets the boss's power.
     home: string
-    baseline: string
     // Every one of these quests must be cleared, and `after` (the raid before) beaten.
     unlock: string[]
     after?: string
@@ -67,10 +62,9 @@ export interface RaidDef {
     // Seconds of game time per attempt, and away after a kill.
     timeLimit: number
     cooldown: number
-    // Share of RAID_HP the boss gets: the time limits were cut from 10/12/15/20 minutes to 2/3/4/5
-    // (Chris, v367) and the bosses' life cut by the same proportion, so a kill takes the same share
-    // of the clock as before.
-    lifeShare: number
+    // The boss's life and damage per second (before modifiers and its own abilities' multipliers).
+    life: number
+    dps: number
     abilities: RaidAbility[]
     // Deep Frenzy: at each share of life in `at` (falling), attack speed rises by `speed`, adding up.
     frenzy?: {at: number[], speed: number}
@@ -86,8 +80,8 @@ export interface RaidDef {
 
 export const raidList: RaidDef[] = [
     {
-        key: 'gloamjaw', name: 'Gloamjaw', title: 'the Deep Burrower', boss: 'gloamjaw', home: 'hollowMines', baseline: 'broodmother',
-        unlock: ['hollowMines'], party: 1, fame: 100, timeLimit: 2 * 60, cooldown: 10 * 60, lifeShare: 2 / 10,
+        key: 'gloamjaw', name: 'Gloamjaw', title: 'the Deep Burrower', boss: 'gloamjaw', home: 'hollowMines',
+        unlock: ['hollowMines'], party: 1, fame: 100, timeLimit: 2 * 60, cooldown: 10 * 60, life: 311600, dps: 173,
         abilities: [
             {name: 'Burrow', every: 25, first: 15, special: 'burrow', effect: 'earth',
                 then: {delay: 3, ability: {name: 'Eruption', every: 0, targets: 'front', damage: 2.5, effect: 'earth'}}},
@@ -101,8 +95,8 @@ export const raidList: RaidDef[] = [
         mapPosition: {x: 630, y: 35},
     },
     {
-        key: 'maelstrom', name: 'The Maelstrom', title: 'Three Storms in One', boss: 'maelstrom', home: 'thunderheadCrags', baseline: 'thunderbird',
-        unlock: ['ashenPeaks', 'sunkenMarsh', 'thunderheadCrags'], after: 'gloamjaw', party: 2, fame: 240, timeLimit: 3 * 60, cooldown: 12 * 60, lifeShare: 3 / 12,
+        key: 'maelstrom', name: 'The Maelstrom', title: 'Three Storms in One', boss: 'maelstrom', home: 'thunderheadCrags',
+        unlock: ['ashenPeaks', 'sunkenMarsh', 'thunderheadCrags'], after: 'gloamjaw', party: 2, fame: 240, timeLimit: 3 * 60, cooldown: 12 * 60, life: 1959500, dps: 572,
         abilities: [
             {name: 'Chain Lightning', every: 8, first: 5, targets: 'all', damage: 0.7, type: 'lightning', applies: {ailment: 'shock', amount: 0.2}, effect: 'lightning', spell: true},
             {name: 'Frost Breath', every: 12, first: 9, targets: 'all', damage: 0.3, type: 'cold', applies: {ailment: 'chill', amount: 0.25}, effect: 'chill', spell: true},
@@ -116,8 +110,8 @@ export const raidList: RaidDef[] = [
         mapPosition: {x: 965, y: 215},
     },
     {
-        key: 'riftmaw', name: 'The Riftmaw', title: 'Hunger from the Rift', boss: 'riftmaw', home: 'sunderedRift', baseline: 'riftWarden',
-        unlock: ['sunderedRift'], after: 'maelstrom', party: 3, fame: 500, timeLimit: 4 * 60, cooldown: 15 * 60, lifeShare: 4 / 15,
+        key: 'riftmaw', name: 'The Riftmaw', title: 'Hunger from the Rift', boss: 'riftmaw', home: 'sunderedRift',
+        unlock: ['sunderedRift'], after: 'maelstrom', party: 3, fame: 500, timeLimit: 4 * 60, cooldown: 15 * 60, life: 25903733, dps: 1366,
         abilities: [
             {name: 'Rift Cleave', every: 5, first: 3, targets: 'front2', damage: 0.8, effect: 'slash'},
             {name: 'Displace', every: 15, first: 12, special: 'displace', effect: 'mirror', spell: true},
@@ -130,8 +124,8 @@ export const raidList: RaidDef[] = [
         mapPosition: {x: 925, y: 515},
     },
     {
-        key: 'lockwarden', name: 'The Lockwarden', title: 'Keeper of the Sealed Door', boss: 'lockwarden', home: 'skyspireAerie', baseline: 'skySovereign',
-        unlock: ['amberHive', 'duskgraveNecropolis', 'ironboundFoundry', 'skyspireAerie'], after: 'riftmaw', party: 4, fame: 1000, timeLimit: 5 * 60, cooldown: 20 * 60, lifeShare: 5 / 20,
+        key: 'lockwarden', name: 'The Lockwarden', title: 'Keeper of the Sealed Door', boss: 'lockwarden', home: 'skyspireAerie',
+        unlock: ['amberHive', 'duskgraveNecropolis', 'ironboundFoundry', 'skyspireAerie'], after: 'riftmaw', party: 4, fame: 1000, timeLimit: 5 * 60, cooldown: 20 * 60, life: 120586750, dps: 3266,
         abilities: [
             {name: 'Sweep', every: 10, first: 6, targets: 'all', damage: 0.6, effect: 'smash'},
             {name: 'Lockdown', every: 18, first: 12, targets: 'all', applies: {ailment: 'snare', amount: 0.3}, effect: 'chains', spell: true},
@@ -148,7 +142,7 @@ export const raidList: RaidDef[] = [
 
 export const raids: Record<string, RaidDef> = Object.fromEntries(raidList.map(r => [r.key, r]));
 
-// The bosses. Life and damage here are ignored (engine/raids.ts sets them from the baseline boss);
+// The bosses. Life and damage here are ignored (each raid sets its boss's own life and DPS);
 // the rest is their own.
 const bossList: MonsterDef[] = [
     {key: 'gloamjaw', name: 'Gloamjaw', hp: 1, damage: 1, attacksPerSecond: 0.8, armor: 2, evasion: 0.6, accuracy: 1.1, damageTypes: {physical: 0.6, cold: 0.4}, resist: {cold: 0.4, fire: -0.2},

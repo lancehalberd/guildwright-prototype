@@ -71,116 +71,117 @@ export function classPassive(classKey: string) {
     return classes[classKey]?.passiveKey;
 }
 
-// Monster stats are multipliers on an encounter's baseline, which scales with encounter power.
+// Monster stats: hp and damage are shares of the encounter's curve targets (curveUnit); armor, accuracy
+// and evasion are multipliers on a baseline that scales with encounter power.
 const monsterList: MonsterDef[] = [
     // Quest 1: Bramble Road
-    {key: 'rat', name: 'Giant Rat', hp: 0.45, damage: 0.6, attacksPerSecond: 1.5, armor: 0, evasion: 1.5, abilities: [{name: 'Gnaw', every: 4, damage: 0.6, applies: {ailment: 'bleed', amount: 0.5}, effect: 'bleed'}], basics: ['bite', 'scratch']},
-    {key: 'goblin', name: 'Goblin', hp: 1, damage: 1, attacksPerSecond: 1, armor: 0, abilities: [{name: 'Rusty Shiv', every: 4, damage: 0.8, applies: {ailment: 'bleed', amount: 0.5}, effect: 'bleed'}], basics: ['stab', 'slash']},
-    {key: 'wolf', name: 'Wolf', hp: 0.9, damage: 1.1, attacksPerSecond: 1.3, armor: 0, evasion: 1.5, abilities: [{name: 'Pounce', every: 3, damage: 1.4, accuracy: 0.85, effect: 'bite'}], basics: ['bite']},
-    {key: 'bandit', name: 'Bandit', hp: 1.2, damage: 1.2, attacksPerSecond: 1, armor: 1, accuracy: 1.2, abilities: [{name: 'Pocket Sand', every: 4, spell: true, applies: {ailment: 'blind', amount: 0.25}, effect: 'dust'}], basics: ['slash', 'stab']},
-    {key: 'goblinBrute', name: 'Goblin Brute', hp: 2.2, damage: 1.4, attacksPerSecond: 0.8, armor: 1, evasion: 0.5, accuracy: 0.8, abilities: [{name: 'Heavy Swing', every: 3, damage: 1.6, accuracy: 0.75, effect: 'smash'}], basics: ['smash']},
-    {key: 'alphaWolf', name: 'Alpha Wolf', hp: 1.8, damage: 1.15, attacksPerSecond: 1.3, armor: 0.5, evasion: 1.5, abilities: [{name: 'Rending Bite', every: 3, damage: 1, applies: {ailment: 'bleed', amount: 0.6}, effect: 'bleed'}], basics: ['bite', 'scratch']},
-    {key: 'banditCaptain', name: 'Bandit Captain', hp: 2.5, damage: 1.6, attacksPerSecond: 1, armor: 1.5, accuracy: 1.3, abilities: [{name: 'Rally', every: 8, rally: {amount: 0.15, turns: 3}, effect: 'rally'}], basics: ['slash']},
-    {key: 'troll', name: 'Bridge Troll', hp: 6, damage: 2, attacksPerSecond: 0.7, armor: 2, evasion: 0.3, accuracy: 0.8, abilities: [{name: 'Club Smash', every: 3, damage: 1.4, accuracy: 0.75, effect: 'smash'}, {name: 'Troll Blood', every: 6, heal: 0.04, effect: 'heal'}], basics: ['smash', 'slam']},
+    {key: 'rat', name: 'Giant Rat', hp: 0.397, damage: 0.663, attacksPerSecond: 1.5, armor: 0, evasion: 1.5, abilities: [{name: 'Gnaw', every: 4, damage: 0.6, applies: {ailment: 'bleed', amount: 0.5}, effect: 'bleed'}], basics: ['bite', 'scratch']},
+    {key: 'goblin', name: 'Goblin', hp: 0.61, damage: 0.563, attacksPerSecond: 1, armor: 0, abilities: [{name: 'Rusty Shiv', every: 4, damage: 0.8, applies: {ailment: 'bleed', amount: 0.5}, effect: 'bleed'}], basics: ['stab', 'slash']},
+    {key: 'wolf', name: 'Wolf', hp: 0.419, damage: 0.709, attacksPerSecond: 1.3, armor: 0, evasion: 1.5, abilities: [{name: 'Pounce', every: 3, damage: 1.4, accuracy: 0.85, effect: 'bite'}], basics: ['bite']},
+    {key: 'bandit', name: 'Bandit', hp: 0.492, damage: 0.782, attacksPerSecond: 1, armor: 1, accuracy: 1.2, abilities: [{name: 'Pocket Sand', every: 4, spell: true, applies: {ailment: 'blind', amount: 0.25}, effect: 'dust'}], basics: ['slash', 'stab']},
+    {key: 'goblinBrute', name: 'Goblin Brute', hp: 1.68, damage: 1.31, attacksPerSecond: 0.8, armor: 1, evasion: 0.5, accuracy: 0.8, abilities: [{name: 'Heavy Swing', every: 3, damage: 1.6, accuracy: 0.75, effect: 'smash'}], basics: ['smash']},
+    {key: 'alphaWolf', name: 'Alpha Wolf', hp: 0.961, damage: 1.31, attacksPerSecond: 1.3, armor: 0.5, evasion: 1.5, abilities: [{name: 'Rending Bite', every: 3, damage: 1, applies: {ailment: 'bleed', amount: 0.6}, effect: 'bleed'}], basics: ['bite', 'scratch']},
+    {key: 'banditCaptain', name: 'Bandit Captain', hp: 1.3, damage: 1.53, attacksPerSecond: 1, armor: 1.5, accuracy: 1.3, abilities: [{name: 'Rally', every: 8, rally: {amount: 0.15, turns: 3}, effect: 'rally'}], basics: ['slash']},
+    {key: 'troll', name: 'Bridge Troll', hp: 2.4, damage: 1.6, attacksPerSecond: 0.7, armor: 2, evasion: 0.3, accuracy: 0.8, abilities: [{name: 'Club Smash', every: 3, damage: 1.4, accuracy: 0.75, effect: 'smash'}, {name: 'Troll Blood', every: 6, heal: 0.04, effect: 'heal'}], basics: ['smash', 'slam']},
     // Quest 2: Hollow Mines
-    {key: 'kobold', name: 'Kobold', hp: 0.9, damage: 1, attacksPerSecond: 1.2, armor: 0.5, abilities: [{name: 'Rock Toss', every: 3, damage: 1.3, accuracy: 0.75, effect: 'throw'}], basics: ['stab']},
-    {key: 'caveSpider', name: 'Cave Spider', hp: 0.8, damage: 1.2, attacksPerSecond: 1.4, armor: 0, evasion: 2, accuracy: 1.3, abilities: [{name: 'Web Shot', every: 4, damage: 0.4, applies: {ailment: 'snare', amount: 0.15}, effect: 'web'}], basics: ['bite']},
-    {key: 'skeleton', name: 'Skeleton Miner', hp: 1.3, damage: 1.1, attacksPerSecond: 1, armor: 1.5, resist: {cold: 0.5}, basics: [['throw', 'Bone Throw'], 'smash']},
+    {key: 'kobold', name: 'Kobold', hp: 0.492, damage: 0.598, attacksPerSecond: 1.2, armor: 0.5, abilities: [{name: 'Rock Toss', every: 3, damage: 1.3, accuracy: 0.75, effect: 'throw'}], basics: ['stab']},
+    {key: 'caveSpider', name: 'Cave Spider', hp: 0.461, damage: 0.709, attacksPerSecond: 1.4, armor: 0, evasion: 2, accuracy: 1.3, abilities: [{name: 'Web Shot', every: 4, damage: 0.4, applies: {ailment: 'snare', amount: 0.15}, effect: 'web'}], basics: ['bite']},
+    {key: 'skeleton', name: 'Skeleton Miner', hp: 0.579, damage: 0.711, attacksPerSecond: 1, armor: 1.5, resist: {cold: 0.5}, basics: [['throw', 'Bone Throw'], 'smash']},
     // Weak hangers-on: every monster in a group attacks all fight, so most groups pair one real
     // threat with one of these.
-    {key: 'caveBat', flying: true, name: 'Cave Bat', hp: 0.45, damage: 0.6, attacksPerSecond: 1.5, armor: 0, evasion: 1.8, accuracy: 1.1, abilities: [{name: 'Sonar Screech', every: 5, spell: true, applies: {ailment: 'weaken', amount: 0.15}, effect: 'sonar'}], basics: ['bite']},
-    {key: 'koboldShaman', name: 'Kobold Shaman', hp: 1.8, damage: 1.7, attacksPerSecond: 0.9, armor: 0.5, accuracy: 1.3, damageTypes: {fire: 1}, resist: {fire: 0.5}, abilities: [{name: 'Kindle', every: 4, spell: true, applies: {ailment: 'burn', amount: 0.3}, effect: 'kindle'}], basics: [['bolt', 'Fire Bolt']]},
+    {key: 'caveBat', flying: true, name: 'Cave Bat', hp: 0.22, damage: 0.504, attacksPerSecond: 1.5, armor: 0, evasion: 1.8, accuracy: 1.1, abilities: [{name: 'Sonar Screech', every: 5, spell: true, applies: {ailment: 'weaken', amount: 0.15}, effect: 'sonar'}], basics: ['bite']},
+    {key: 'koboldShaman', name: 'Kobold Shaman', hp: 1.15, damage: 1.02, attacksPerSecond: 0.9, armor: 0.5, accuracy: 1.3, damageTypes: {fire: 1}, resist: {fire: 0.5}, abilities: [{name: 'Kindle', every: 4, spell: true, applies: {ailment: 'burn', amount: 0.3}, effect: 'kindle'}], basics: [['bolt', 'Fire Bolt']]},
     // Quest 3: Ashen Peaks. Fire damage and heavy armor; most of them are weak to cold.
-    {key: 'emberMote', flying: true, name: 'Ember Mote', hp: 0.45, damage: 0.6, attacksPerSecond: 1.4, armor: 0, evasion: 1.5, damageTypes: {fire: 1}, resist: {fire: 0.75, cold: -0.5}, abilities: [{name: 'Blinding Flare', every: 4, spell: true, applies: {ailment: 'blind', amount: 0.2}, effect: 'dust'}], basics: [['touch', 'Ember Touch']]},
-    {key: 'ashImp', name: 'Ash Imp', hp: 0.8, damage: 1, attacksPerSecond: 1.3, armor: 0.5, evasion: 1.3, damageTypes: {fire: 1}, resist: {fire: 0.5, cold: -0.3}, basics: [['scratch', 'Searing Claw'], ['bolt', 'Cinder Bolt']]},
-    {key: 'cinderHound', name: 'Cinder Hound', hp: 1, damage: 1.1, attacksPerSecond: 1.2, armor: 1, damageTypes: {physical: 0.5, fire: 0.5}, resist: {fire: 0.3}, abilities: [{name: 'Flame Breath', types: ['fire'], every: 2, spell: true, effect: 'fire'}], basics: ['bite']},
-    {key: 'obsidianGolem', name: 'Obsidian Golem', hp: 2.4, damage: 1.3, attacksPerSecond: 0.7, armor: 4, evasion: 0.3, accuracy: 0.8, resist: {fire: 0.5, cold: -0.3}, abilities: [{name: 'Rock Slam', every: 3, damage: 1.25, accuracy: 0.85, effect: 'earth'}], basics: ['smash']},
-    {key: 'salamander', name: 'Magma Salamander', hp: 1.8, damage: 1.6, attacksPerSecond: 1, armor: 2, damageTypes: {fire: 1}, resist: {fire: 0.75, cold: -0.5}, abilities: [{name: 'Magma Spit', every: 3, damage: 0.8, spell: true, applies: {ailment: 'burn', amount: 0.15}, effect: 'fire'}], basics: [['bite', 'Searing Bite'], ['lash', 'Tail Lash']]},
-    {key: 'flameKnight', name: 'Flame Knight', hp: 2.2, damage: 1.5, attacksPerSecond: 0.9, armor: 3, accuracy: 1.1, damageTypes: {physical: 0.6, fire: 0.4}, resist: {fire: 0.3}, abilities: [{name: 'Searing Slash', types: ['fire'], every: 3, spell: true, effect: 'fire'}], basics: ['slash']},
-    {key: 'ashenWyrm', name: 'Ashen Wyrm', hp: 4, damage: 1.8, attacksPerSecond: 0.8, armor: 3, damageTypes: {physical: 0.4, fire: 0.6}, resist: {fire: 0.5, cold: -0.4}, abilities: [{name: 'Flame Breath', types: ['fire'], every: 2, spell: true, effect: 'fire'}, {name: 'Ash Cloud', every: 5, spell: true, applies: {ailment: 'blind', amount: 0.25}, effect: 'dust'}], basics: ['bite', ['lash', 'Tail Lash']]},
-    {key: 'oreGolem', name: 'Ore Golem', hp: 3, damage: 1.4, attacksPerSecond: 0.7, armor: 3, evasion: 0.3, resist: {lightning: 0.5}, abilities: [{name: 'Rock Slam', every: 3, damage: 1.25, accuracy: 0.85, effect: 'earth'}], basics: ['smash']},
-    {key: 'broodmother', name: 'Broodmother', hp: 3.6, damage: 1.6, attacksPerSecond: 1, armor: 1.5, accuracy: 0.7, damageTypes: {physical: 0.5, cold: 0.5}, resist: {cold: 0.3, fire: -0.5}, abilities: [{name: 'Web Spray', every: 3, damage: 0.4, applies: {ailment: 'snare', amount: 0.25}, effect: 'web'}, {name: 'Frost Bite', types: ['cold'], every: 2, effect: 'ice'}], summon: {at: [0.5], monster: 'caveSpider', count: 1, name: 'Hatch', hp: 0.5}, basics: ['bite', 'sting']},
+    {key: 'emberMote', flying: true, name: 'Ember Mote', hp: 0.21, damage: 0.498, attacksPerSecond: 1.4, armor: 0, evasion: 1.5, damageTypes: {fire: 1}, resist: {fire: 0.75, cold: -0.5}, abilities: [{name: 'Blinding Flare', every: 4, spell: true, applies: {ailment: 'blind', amount: 0.2}, effect: 'dust'}], basics: [['touch', 'Ember Touch']]},
+    {key: 'ashImp', name: 'Ash Imp', hp: 0.431, damage: 0.646, attacksPerSecond: 1.3, armor: 0.5, evasion: 1.3, damageTypes: {fire: 1}, resist: {fire: 0.5, cold: -0.3}, basics: [['scratch', 'Searing Claw'], ['bolt', 'Cinder Bolt']]},
+    {key: 'cinderHound', name: 'Cinder Hound', hp: 0.52, damage: 0.6, attacksPerSecond: 1.2, armor: 1, damageTypes: {physical: 0.5, fire: 0.5}, resist: {fire: 0.3}, abilities: [{name: 'Flame Breath', types: ['fire'], every: 2, spell: true, effect: 'fire'}], basics: ['bite']},
+    {key: 'obsidianGolem', name: 'Obsidian Golem', hp: 0.844, damage: 0.439, attacksPerSecond: 0.7, armor: 4, evasion: 0.3, accuracy: 0.8, resist: {fire: 0.5, cold: -0.3}, abilities: [{name: 'Rock Slam', every: 3, damage: 1.25, accuracy: 0.85, effect: 'earth'}], basics: ['smash']},
+    {key: 'salamander', name: 'Magma Salamander', hp: 1.07, damage: 1.17, attacksPerSecond: 1, armor: 2, damageTypes: {fire: 1}, resist: {fire: 0.75, cold: -0.5}, abilities: [{name: 'Magma Spit', every: 3, damage: 0.8, spell: true, applies: {ailment: 'burn', amount: 0.15}, effect: 'fire'}], basics: [['bite', 'Searing Bite'], ['lash', 'Tail Lash']]},
+    {key: 'flameKnight', name: 'Flame Knight', hp: 1.42, damage: 1.09, attacksPerSecond: 0.9, armor: 3, accuracy: 1.1, damageTypes: {physical: 0.6, fire: 0.4}, resist: {fire: 0.3}, abilities: [{name: 'Searing Slash', types: ['fire'], every: 3, spell: true, effect: 'fire'}], basics: ['slash']},
+    {key: 'ashenWyrm', name: 'Ashen Wyrm', hp: 2.4, damage: 1.6, attacksPerSecond: 0.8, armor: 3, damageTypes: {physical: 0.4, fire: 0.6}, resist: {fire: 0.5, cold: -0.4}, abilities: [{name: 'Flame Breath', types: ['fire'], every: 2, spell: true, effect: 'fire'}, {name: 'Ash Cloud', every: 5, spell: true, applies: {ailment: 'blind', amount: 0.25}, effect: 'dust'}], basics: ['bite', ['lash', 'Tail Lash']]},
+    {key: 'oreGolem', name: 'Ore Golem', hp: 1.61, damage: 0.692, attacksPerSecond: 0.7, armor: 3, evasion: 0.3, resist: {lightning: 0.5}, abilities: [{name: 'Rock Slam', every: 3, damage: 1.25, accuracy: 0.85, effect: 'earth'}], basics: ['smash']},
+    {key: 'broodmother', name: 'Broodmother', hp: 2.17, damage: 1.53, attacksPerSecond: 1, armor: 1.5, accuracy: 0.7, damageTypes: {physical: 0.5, cold: 0.5}, resist: {cold: 0.3, fire: -0.5}, abilities: [{name: 'Web Spray', every: 3, damage: 0.4, applies: {ailment: 'snare', amount: 0.25}, effect: 'web'}, {name: 'Frost Bite', types: ['cold'], every: 2, effect: 'ice'}], summon: {at: [0.5], monster: 'caveSpider', count: 1, name: 'Hatch', hp: 0.5}, basics: ['bite', 'sting']},
     // Sunken Marsh: cold damage and evasive monsters. Weak to fire.
-    {key: 'bogLeech', name: 'Bog Leech', hp: 0.5, damage: 0.6, attacksPerSecond: 1.4, armor: 0, evasion: 1.8, resist: {cold: 0.3, fire: -0.3}, abilities: [{name: 'Drain', every: 3, damage: 1, drain: 1, effect: 'drain'}], basics: ['bite']},
-    {key: 'marshWisp', flying: true, name: 'Marsh Wisp', hp: 0.45, damage: 0.6, attacksPerSecond: 1.4, armor: 0, evasion: 2, damageTypes: {cold: 1}, resist: {cold: 0.75, fire: -0.5}, abilities: [{name: "Will-o'-wisp", every: 4, spell: true, applies: {ailment: 'blind', amount: 0.2}, effect: 'dust'}], basics: [['touch', 'Frost Touch']]},
-    {key: 'mireStalker', name: 'Mire Stalker', hp: 1, damage: 1.1, attacksPerSecond: 1.2, armor: 0.5, evasion: 2, accuracy: 1.1, damageTypes: {physical: 0.6, cold: 0.4}, resist: {cold: 0.3}, abilities: [{name: 'Mire Fang', types: ['cold'], every: 3, spell: true, effect: 'ice'}], basics: ['scratch', 'stab']},
-    {key: 'frostToad', name: 'Frost Toad', hp: 1.7, damage: 1.5, attacksPerSecond: 0.9, armor: 1, evasion: 1.3, damageTypes: {cold: 1}, resist: {cold: 0.5, fire: -0.3}, abilities: [{name: 'Sticky Tongue', every: 3, damage: 0.6, applies: {ailment: 'snare', amount: 0.2}, effect: 'lash'}], basics: [['lash', 'Tongue Lash'], ['slam', 'Body Slam']]},
-    {key: 'drownedKnight', name: 'Drowned Knight', hp: 2.2, damage: 1.5, attacksPerSecond: 0.9, armor: 2.5, evasion: 1.1, damageTypes: {physical: 0.6, cold: 0.4}, resist: {cold: 0.3, fire: -0.2}, abilities: [{name: 'Tidal Slash', types: ['cold'], every: 3, spell: true, effect: 'water'}], basics: ['slash']},
-    {key: 'bogHag', name: 'Bog Hag', hp: 3.6, damage: 1.7, attacksPerSecond: 1, armor: 1.5, evasion: 1.8, accuracy: 1.2, damageTypes: {physical: 0.3, cold: 0.7}, resist: {cold: 0.5, fire: -0.4}, abilities: [{name: 'Chilling Hex', every: 6, spell: true, applies: {ailment: 'chill', amount: 0.2}, effect: 'chill'}, {name: 'Hex of Frailty', every: 7, spell: true, applies: {ailment: 'weaken', amount: 0.2}, effect: 'curse'}, {name: 'Frost Shard', types: ['cold'], every: 2, spell: true, effect: 'ice'}], basics: ['scratch']},
+    {key: 'bogLeech', name: 'Bog Leech', hp: 0.323, damage: 0.42, attacksPerSecond: 1.4, armor: 0, evasion: 1.8, resist: {cold: 0.3, fire: -0.3}, abilities: [{name: 'Drain', every: 3, damage: 1, drain: 1, effect: 'drain'}], basics: ['bite']},
+    {key: 'marshWisp', flying: true, name: 'Marsh Wisp', hp: 0.251, damage: 0.586, attacksPerSecond: 1.4, armor: 0, evasion: 2, damageTypes: {cold: 1}, resist: {cold: 0.75, fire: -0.5}, abilities: [{name: "Will-o'-wisp", every: 4, spell: true, applies: {ailment: 'blind', amount: 0.2}, effect: 'dust'}], basics: [['touch', 'Frost Touch']]},
+    {key: 'mireStalker', name: 'Mire Stalker', hp: 0.578, damage: 0.634, attacksPerSecond: 1.2, armor: 0.5, evasion: 2, accuracy: 1.1, damageTypes: {physical: 0.6, cold: 0.4}, resist: {cold: 0.3}, abilities: [{name: 'Mire Fang', types: ['cold'], every: 3, spell: true, effect: 'ice'}], basics: ['scratch', 'stab']},
+    {key: 'frostToad', name: 'Frost Toad', hp: 1.15, damage: 0.989, attacksPerSecond: 0.9, armor: 1, evasion: 1.3, damageTypes: {cold: 1}, resist: {cold: 0.5, fire: -0.3}, abilities: [{name: 'Sticky Tongue', every: 3, damage: 0.6, applies: {ailment: 'snare', amount: 0.2}, effect: 'lash'}], basics: [['lash', 'Tongue Lash'], ['slam', 'Body Slam']]},
+    {key: 'drownedKnight', name: 'Drowned Knight', hp: 1.66, damage: 1.07, attacksPerSecond: 0.9, armor: 2.5, evasion: 1.1, damageTypes: {physical: 0.6, cold: 0.4}, resist: {cold: 0.3, fire: -0.2}, abilities: [{name: 'Tidal Slash', types: ['cold'], every: 3, spell: true, effect: 'water'}], basics: ['slash']},
+    {key: 'bogHag', name: 'Bog Hag', hp: 2.4, damage: 1.6, attacksPerSecond: 1, armor: 1.5, evasion: 1.8, accuracy: 1.2, damageTypes: {physical: 0.3, cold: 0.7}, resist: {cold: 0.5, fire: -0.4}, abilities: [{name: 'Chilling Hex', every: 6, spell: true, applies: {ailment: 'chill', amount: 0.2}, effect: 'chill'}, {name: 'Hex of Frailty', every: 7, spell: true, applies: {ailment: 'weaken', amount: 0.2}, effect: 'curse'}, {name: 'Frost Shard', types: ['cold'], every: 2, spell: true, effect: 'ice'}], basics: ['scratch']},
     // Stormwrack Coast: lightning damage, fast and accurate attackers. Weak to cold.
-    {key: 'sparkWisp', flying: true, name: 'Spark Wisp', hp: 0.45, damage: 0.55, attacksPerSecond: 1.7, armor: 0, evasion: 1.4, accuracy: 1.3, damageTypes: {lightning: 1}, resist: {lightning: 0.75, cold: -0.3}, abilities: [{name: 'Static Spark', every: 4, spell: true, applies: {ailment: 'shock', amount: 0.1}, effect: 'static'}], basics: [['touch', 'Shock Touch']]},
-    {key: 'stormHarpy', name: 'Storm Harpy', hp: 0.8, damage: 0.9, attacksPerSecond: 1.6, armor: 0.5, evasion: 1.5, accuracy: 1.5, damageTypes: {physical: 0.5, lightning: 0.5}, resist: {lightning: 0.3}, abilities: [{name: 'Shriek', every: 5, spell: true, applies: {ailment: 'weaken', amount: 0.15}, effect: 'sonar'}, {name: 'Lightning Bolt', types: ['lightning'], every: 2, spell: true, effect: 'lightning'}], basics: ['talon']},
-    {key: 'cragLynx', name: 'Wrecker', hp: 1, damage: 1, attacksPerSecond: 1.6, armor: 0.5, evasion: 1.3, accuracy: 1.5, abilities: [{name: 'Harpoon', every: 4, damage: 0.8, applies: {ailment: 'snare', amount: 0.2}, effect: 'chains'}], basics: ['smash', 'stab']},
-    {key: 'thunderRam', name: 'Thunder Crab', hp: 2.2, damage: 1.5, attacksPerSecond: 1, armor: 2, accuracy: 1.3, damageTypes: {physical: 0.6, lightning: 0.4}, resist: {lightning: 0.3, cold: -0.2}, abilities: [{name: 'Lightning Bolt', types: ['lightning'], every: 3, spell: true, effect: 'lightning'}], basics: [['smash', 'Pincer']]},
-    {key: 'stormcaller', name: 'Stormcaller', hp: 1.8, damage: 1.6, attacksPerSecond: 1.2, armor: 1, accuracy: 1.6, damageTypes: {lightning: 1}, resist: {lightning: 0.5, cold: -0.3}, abilities: [{name: 'Static Charge', every: 4, spell: true, applies: {ailment: 'shock', amount: 0.15}, effect: 'static'}], basics: [['bolt', 'Lightning Bolt']]},
-    {key: 'thunderbird', flying: true, name: 'Thunderbird', hp: 3.6, damage: 1.5, attacksPerSecond: 1.4, armor: 1.5, evasion: 1.2, accuracy: 1.5, damageTypes: {physical: 0.4, lightning: 0.6}, resist: {lightning: 0.6, cold: -0.4}, abilities: [{name: 'Thunderclap', types: ['lightning'], every: 2, spell: true, effect: 'lightning'}, {name: 'Talon Dive', every: 4, damage: 1.5, accuracy: 0.75, effect: 'dive'}], basics: ['talon']},
+    {key: 'sparkWisp', flying: true, name: 'Spark Wisp', hp: 0.397, damage: 0.654, attacksPerSecond: 1.7, armor: 0, evasion: 1.4, accuracy: 1.3, damageTypes: {lightning: 1}, resist: {lightning: 0.75, cold: -0.3}, abilities: [{name: 'Static Spark', every: 4, spell: true, applies: {ailment: 'shock', amount: 0.1}, effect: 'static'}], basics: [['touch', 'Shock Touch']]},
+    {key: 'stormHarpy', name: 'Storm Harpy', hp: 0.448, damage: 0.727, attacksPerSecond: 1.6, armor: 0.5, evasion: 1.5, accuracy: 1.5, damageTypes: {physical: 0.5, lightning: 0.5}, resist: {lightning: 0.3}, abilities: [{name: 'Shriek', every: 5, spell: true, applies: {ailment: 'weaken', amount: 0.15}, effect: 'sonar'}, {name: 'Lightning Bolt', types: ['lightning'], every: 2, spell: true, effect: 'lightning'}], basics: ['talon']},
+    {key: 'cragLynx', name: 'Wrecker', hp: 0.465, damage: 0.7, attacksPerSecond: 1.6, armor: 0.5, evasion: 1.3, accuracy: 1.5, abilities: [{name: 'Harpoon', every: 4, damage: 0.8, applies: {ailment: 'snare', amount: 0.2}, effect: 'chains'}], basics: ['smash', 'stab']},
+    {key: 'thunderRam', name: 'Thunder Crab', hp: 0.989, damage: 0.801, attacksPerSecond: 1, armor: 2, accuracy: 1.3, damageTypes: {physical: 0.6, lightning: 0.4}, resist: {lightning: 0.3, cold: -0.2}, abilities: [{name: 'Lightning Bolt', types: ['lightning'], every: 3, spell: true, effect: 'lightning'}], basics: [['smash', 'Pincer']]},
+    {key: 'stormcaller', name: 'Stormcaller', hp: 1.16, damage: 0.692, attacksPerSecond: 1.2, armor: 1, accuracy: 1.6, damageTypes: {lightning: 1}, resist: {lightning: 0.5, cold: -0.3}, abilities: [{name: 'Static Charge', every: 4, spell: true, applies: {ailment: 'shock', amount: 0.15}, effect: 'static'}], basics: [['bolt', 'Lightning Bolt']]},
+    {key: 'thunderbird', flying: true, name: 'Thunderbird', hp: 2.4, damage: 1.6, attacksPerSecond: 1.4, armor: 1.5, evasion: 1.2, accuracy: 1.5, damageTypes: {physical: 0.4, lightning: 0.6}, resist: {lightning: 0.6, cold: -0.4}, abilities: [{name: 'Thunderclap', types: ['lightning'], every: 2, spell: true, effect: 'lightning'}, {name: 'Talon Dive', every: 4, damage: 1.5, accuracy: 0.75, effect: 'dive'}], basics: ['talon']},
     // Ambition bosses, fought after a quest's final encounter, on its baseline: about 1.5x the HP and
     // 1.1x the damage of the quest's own final monster.
     // The Sundered Sanctum: all three elements, often in one monster. Every resistance matters.
-    {key: 'riftMote', flying: true, name: 'Rift Mote', hp: 0.5, damage: 0.6, attacksPerSecond: 1.5, armor: 0, evasion: 1.8, damageTypes: {fire: 0.34, cold: 0.33, lightning: 0.33}, resist: {fire: 0.5, cold: 0.5, lightning: 0.5}, abilities: [{name: 'Prismatic Spark', types: ['cold', 'lightning'], every: 2, spell: true, effect: 'prism'}], basics: ['touch']},
-    {key: 'riftHound', name: 'Rift Hound', hp: 1, damage: 1.1, attacksPerSecond: 1.4, armor: 0.5, evasion: 1.4, accuracy: 1.3, damageTypes: {physical: 0.5, fire: 0.25, cold: 0.25}, resist: {fire: 0.3, cold: 0.3}, abilities: [{name: 'Rift Fang', types: ['fire', 'cold'], every: 3, effect: 'prism'}], basics: ['bite']},
-    {key: 'shardGolem', name: 'Shard Golem', hp: 2.4, damage: 1.4, attacksPerSecond: 0.8, armor: 4, evasion: 0.4, accuracy: 0.9, damageTypes: {physical: 0.6, lightning: 0.4}, resist: {lightning: 0.5, cold: 0.3, fire: -0.3}, abilities: [{name: 'Rock Slam', types: ['physical'], every: 2, effect: 'earth'}], basics: [['smash', 'Static Fist']]},
-    {key: 'emberRevenant', name: 'Ember Revenant', hp: 1.8, damage: 1.6, attacksPerSecond: 1, armor: 2, damageTypes: {physical: 0.4, fire: 0.6}, resist: {fire: 0.5, cold: -0.3}, abilities: [{name: 'Searing Slash', types: ['fire'], every: 2, effect: 'fire'}], basics: ['slash']},
-    {key: 'frostRevenant', name: 'Frost Revenant', hp: 1.8, damage: 1.5, attacksPerSecond: 1, armor: 2, evasion: 1.2, damageTypes: {physical: 0.4, cold: 0.6}, resist: {cold: 0.5, fire: -0.3}, abilities: [{name: 'Frost Slash', types: ['cold'], every: 2, effect: 'ice'}], basics: ['slash']},
-    {key: 'stormRevenant', name: 'Storm Revenant', hp: 1.6, damage: 1.5, attacksPerSecond: 1.2, armor: 1.5, accuracy: 1.5, damageTypes: {physical: 0.4, lightning: 0.6}, resist: {lightning: 0.5, cold: -0.3}, abilities: [{name: 'Storm Slash', types: ['lightning'], every: 2, effect: 'lightning'}], basics: ['slash']},
-    {key: 'riftWarden', name: 'Rift Warden', hp: 4, damage: 1.8, attacksPerSecond: 1, armor: 3, evasion: 1, accuracy: 1.3, damageTypes: {physical: 0.1, fire: 0.3, cold: 0.3, lightning: 0.3}, resist: {fire: 0.4, cold: 0.4, lightning: 0.4}, abilities: [{name: 'Rift Ward', every: 7, buff: {kind: 'ward', amount: 0.15}, effect: 'shield'}, {name: 'Fire Burst', types: ['fire'], every: 5, spell: true, effect: 'fire'}, {name: 'Frost Shard', types: ['cold'], every: 5, spell: true, effect: 'ice'}, {name: 'Lightning Bolt', types: ['lightning'], every: 5, spell: true, effect: 'lightning'}], basics: ['slash']},
+    {key: 'riftMote', flying: true, name: 'Rift Mote', hp: 0.185, damage: 0.347, attacksPerSecond: 1.5, armor: 0, evasion: 1.8, damageTypes: {fire: 0.34, cold: 0.33, lightning: 0.33}, resist: {fire: 0.5, cold: 0.5, lightning: 0.5}, abilities: [{name: 'Prismatic Spark', types: ['cold', 'lightning'], every: 2, spell: true, effect: 'prism'}], basics: ['touch']},
+    {key: 'riftHound', name: 'Rift Hound', hp: 0.37, damage: 0.443, attacksPerSecond: 1.4, armor: 0.5, evasion: 1.4, accuracy: 1.3, damageTypes: {physical: 0.5, fire: 0.25, cold: 0.25}, resist: {fire: 0.3, cold: 0.3}, abilities: [{name: 'Rift Fang', types: ['fire', 'cold'], every: 3, effect: 'prism'}], basics: ['bite']},
+    {key: 'shardGolem', name: 'Shard Golem', hp: 0.959, damage: 0.795, attacksPerSecond: 0.8, armor: 4, evasion: 0.4, accuracy: 0.9, damageTypes: {physical: 0.6, lightning: 0.4}, resist: {lightning: 0.5, cold: 0.3, fire: -0.3}, abilities: [{name: 'Rock Slam', types: ['physical'], every: 2, effect: 'earth'}], basics: [['smash', 'Static Fist']]},
+    {key: 'emberRevenant', name: 'Ember Revenant', hp: 0.737, damage: 0.915, attacksPerSecond: 1, armor: 2, damageTypes: {physical: 0.4, fire: 0.6}, resist: {fire: 0.5, cold: -0.3}, abilities: [{name: 'Searing Slash', types: ['fire'], every: 2, effect: 'fire'}], basics: ['slash']},
+    {key: 'frostRevenant', name: 'Frost Revenant', hp: 0.65, damage: 0.793, attacksPerSecond: 1, armor: 2, evasion: 1.2, damageTypes: {physical: 0.4, cold: 0.6}, resist: {cold: 0.5, fire: -0.3}, abilities: [{name: 'Frost Slash', types: ['cold'], every: 2, effect: 'ice'}], basics: ['slash']},
+    {key: 'stormRevenant', name: 'Storm Revenant', hp: 0.646, damage: 1.13, attacksPerSecond: 1.2, armor: 1.5, accuracy: 1.5, damageTypes: {physical: 0.4, lightning: 0.6}, resist: {lightning: 0.5, cold: -0.3}, abilities: [{name: 'Storm Slash', types: ['lightning'], every: 2, effect: 'lightning'}], basics: ['slash']},
+    {key: 'riftWarden', name: 'Rift Warden', hp: 2.21, damage: 1.36, attacksPerSecond: 1, armor: 3, evasion: 1, accuracy: 1.3, damageTypes: {physical: 0.1, fire: 0.3, cold: 0.3, lightning: 0.3}, resist: {fire: 0.4, cold: 0.4, lightning: 0.4}, abilities: [{name: 'Rift Ward', every: 7, buff: {kind: 'ward', amount: 0.15}, effect: 'shield'}, {name: 'Fire Burst', types: ['fire'], every: 5, spell: true, effect: 'fire'}, {name: 'Frost Shard', types: ['cold'], every: 5, spell: true, effect: 'ice'}, {name: 'Lightning Bolt', types: ['lightning'], every: 5, spell: true, effect: 'lightning'}], basics: ['slash']},
     // The Amber Hive (tier 5, Corrosion): many quick, light strikes, so every hit that lands wears defenses down.
-    {key: 'swarmling', flying: true, name: 'Swarmling', hp: 0.35, damage: 0.35, attacksPerSecond: 2.5, armor: 0, evasion: 2, accuracy: 1.2, abilities: [{name: 'Venom Sting', every: 4, damage: 0.7, applies: {ailment: 'bleed', amount: 0.4}, effect: 'poison'}], basics: ['sting', 'bite']},
-    {key: 'hiveDrone', flying: true, name: 'Hive Drone', hp: 0.55, damage: 0.45, attacksPerSecond: 2.2, armor: 0.5, evasion: 1.8, accuracy: 1.3, abilities: [{name: 'Drone Buzz', every: 5, spell: true, applies: {ailment: 'weaken', amount: 0.12}, effect: 'sonar'}], basics: ['sting']},
-    {key: 'acidSpitter', name: 'Acid Spitter', hp: 0.9, damage: 0.6, attacksPerSecond: 1.8, armor: 0.5, accuracy: 1.4, damageTypes: {physical: 0.6, fire: 0.4}, resist: {fire: 0.5}, abilities: [{name: 'Acid Glob', types: ['fire'], every: 3, applies: {ailment: 'sunder', amount: 0.2}, effect: 'acid'}], basics: ['bite']},
-    {key: 'thornMantis', name: 'Thorn Mantis', hp: 1.1, damage: 0.7, attacksPerSecond: 2, armor: 1, evasion: 1.5, accuracy: 1.6, abilities: [{name: 'Twin Scythes', every: 3, damage: 1, hits: 2, effect: 'slash'}], basics: ['slash', 'stab']},
-    {key: 'amberBeetle', name: 'Amber Beetle', hp: 2.6, damage: 0.9, attacksPerSecond: 1.2, armor: 4, evasion: 0.4, accuracy: 1, resist: {fire: 0.3, cold: 0.3}, abilities: [{name: 'Amber Shell', every: 5, buff: {kind: 'guard', amount: 0.4, turns: 2}, effect: 'shield'}], basics: ['slam', 'bite']},
-    {key: 'broodGuard', name: 'Brood Guard', hp: 2, damage: 0.8, attacksPerSecond: 1.6, armor: 2.5, evasion: 1, accuracy: 1.4, abilities: [{name: 'Impale', every: 4, damage: 1.3, accuracy: 0.8, effect: 'stab'}], basics: ['stab', 'bite']},
-    {key: 'hiveQueen', name: 'The Hive Queen', hp: 3, damage: 0.55, attacksPerSecond: 1.8, armor: 2, evasion: 1.2, accuracy: 1.5, damageTypes: {physical: 0.6, fire: 0.4}, resist: {fire: 0.5}, abilities: [{name: 'Acid Spit', types: ['fire'], every: 3, spell: true, applies: {ailment: 'sunder', amount: 0.25}, effect: 'acid'}], summon: {at: [0.5], monster: 'swarmling', count: 2, name: 'Call the Swarm', hp: 0.5}, basics: ['sting']},
+    {key: 'swarmling', flying: true, name: 'Swarmling', hp: 0.16, damage: 0.372, attacksPerSecond: 2.5, armor: 0, evasion: 2, accuracy: 1.2, abilities: [{name: 'Venom Sting', every: 4, damage: 0.7, applies: {ailment: 'bleed', amount: 0.4}, effect: 'poison'}], basics: ['sting', 'bite']},
+    {key: 'hiveDrone', flying: true, name: 'Hive Drone', hp: 0.256, damage: 0.455, attacksPerSecond: 2.2, armor: 0.5, evasion: 1.8, accuracy: 1.3, abilities: [{name: 'Drone Buzz', every: 5, spell: true, applies: {ailment: 'weaken', amount: 0.12}, effect: 'sonar'}], basics: ['sting']},
+    {key: 'acidSpitter', name: 'Acid Spitter', hp: 0.356, damage: 0.387, attacksPerSecond: 1.8, armor: 0.5, accuracy: 1.4, damageTypes: {physical: 0.6, fire: 0.4}, resist: {fire: 0.5}, abilities: [{name: 'Acid Glob', types: ['fire'], every: 3, applies: {ailment: 'sunder', amount: 0.2}, effect: 'acid'}], basics: ['bite']},
+    {key: 'thornMantis', name: 'Thorn Mantis', hp: 0.433, damage: 0.678, attacksPerSecond: 2, armor: 1, evasion: 1.5, accuracy: 1.6, abilities: [{name: 'Twin Scythes', every: 3, damage: 1, hits: 2, effect: 'slash'}], basics: ['slash', 'stab']},
+    {key: 'amberBeetle', name: 'Amber Beetle', hp: 1.11, damage: 0.728, attacksPerSecond: 1.2, armor: 4, evasion: 0.4, accuracy: 1, resist: {fire: 0.3, cold: 0.3}, abilities: [{name: 'Amber Shell', every: 5, buff: {kind: 'guard', amount: 0.4, turns: 2}, effect: 'shield'}], basics: ['slam', 'bite']},
+    {key: 'broodGuard', name: 'Brood Guard', hp: 1.22, damage: 0.946, attacksPerSecond: 1.6, armor: 2.5, evasion: 1, accuracy: 1.4, abilities: [{name: 'Impale', every: 4, damage: 1.3, accuracy: 0.8, effect: 'stab'}], basics: ['stab', 'bite']},
+    {key: 'hiveQueen', name: 'The Hive Queen', hp: 1.92, damage: 0.973, attacksPerSecond: 1.8, armor: 2, evasion: 1.2, accuracy: 1.5, damageTypes: {physical: 0.6, fire: 0.4}, resist: {fire: 0.5}, abilities: [{name: 'Acid Spit', types: ['fire'], every: 3, spell: true, applies: {ailment: 'sunder', amount: 0.25}, effect: 'acid'}], summon: {at: [0.5], monster: 'swarmling', count: 2, name: 'Call the Swarm', hp: 0.5}, basics: ['sting']},
     // Duskgrave Necropolis (tier 5, Lifeless): steady, hard-hitting undead. Nothing heals, so every hit adds up.
-    {key: 'boneThrall', name: 'Bone Thrall', hp: 1, damage: 1, attacksPerSecond: 1, armor: 1.5, resist: {cold: 0.5}, abilities: [{name: 'Bone Volley', every: 4, damage: 0.8, hits: 3, effect: 'throw'}], basics: [['throw', 'Bone Throw'], 'slash']},
-    {key: 'cryptGhoul', name: 'Crypt Ghoul', hp: 1, damage: 0.9, attacksPerSecond: 1.5, armor: 0.5, evasion: 1.2, accuracy: 1.3, resist: {cold: 0.3}, abilities: [{name: 'Paralytic Claw', every: 3, damage: 0.9, applies: {ailment: 'snare', amount: 0.2}, effect: 'poison'}], basics: ['scratch', 'bite']},
-    {key: 'wailingShade', flying: true, name: 'Wailing Shade', hp: 0.7, damage: 1, attacksPerSecond: 1.2, armor: 0, evasion: 2, accuracy: 1.4, damageTypes: {cold: 1}, resist: {cold: 0.75, fire: -0.3}, abilities: [{name: 'Wail', every: 4, spell: true, applies: {ailment: 'weaken', amount: 0.2}, effect: 'sonar'}], basics: [['touch', 'Frost Touch']]},
-    {key: 'barrowKnight', name: 'Barrow Knight', hp: 2.4, damage: 1.5, attacksPerSecond: 0.9, armor: 3.5, accuracy: 1.2, damageTypes: {physical: 0.7, cold: 0.3}, resist: {cold: 0.5}, abilities: [{name: 'Grave Blade', types: ['cold'], every: 3, effect: 'ice'}], basics: ['slash', 'smash']},
-    {key: 'plagueBearer', name: 'Plague Bearer', hp: 2, damage: 1.2, attacksPerSecond: 1, armor: 1.5, damageTypes: {physical: 0.5, cold: 0.5}, resist: {cold: 0.5, fire: -0.3}, abilities: [{name: 'Plague Cloud', every: 4, spell: true, applies: {ailment: 'bleed', amount: 0.5}, effect: 'poison'}, {name: 'Rot Touch', types: ['cold'], every: 2, effect: 'ice'}], basics: ['smash']},
-    {key: 'lichAcolyte', name: 'Lich Acolyte', hp: 1.4, damage: 1.5, attacksPerSecond: 1, armor: 1, accuracy: 1.6, damageTypes: {cold: 1}, resist: {cold: 0.6, fire: -0.3}, abilities: [{name: 'Frost Nova', every: 4, spell: true, applies: {ailment: 'chill', amount: 0.15}, effect: 'chill'}], basics: [['bolt', 'Frost Bolt']]},
-    {key: 'paleLich', name: 'The Pale Lich', hp: 3, damage: 1.3, attacksPerSecond: 1, armor: 2, evasion: 1, accuracy: 1.5, damageTypes: {physical: 0.3, cold: 0.7}, resist: {cold: 0.7, fire: -0.2}, abilities: [{name: 'Frost Nova', every: 3, spell: true, damage: 0.8, applies: {ailment: 'chill', amount: 0.15}, effect: 'ice'}, {name: 'Soul Drain', every: 5, spell: true, damage: 1, drain: 0.5, effect: 'drain'}], summon: {at: [0.5], monster: 'boneThrall', count: 2, name: 'Raise Dead', hp: 0.5}, basics: [['touch', 'Grave Touch']]},
+    {key: 'boneThrall', name: 'Bone Thrall', hp: 0.319, damage: 0.473, attacksPerSecond: 1, armor: 1.5, resist: {cold: 0.5}, abilities: [{name: 'Bone Volley', every: 4, damage: 0.8, hits: 3, effect: 'throw'}], basics: [['throw', 'Bone Throw'], 'slash']},
+    {key: 'cryptGhoul', name: 'Crypt Ghoul', hp: 0.521, damage: 0.611, attacksPerSecond: 1.5, armor: 0.5, evasion: 1.2, accuracy: 1.3, resist: {cold: 0.3}, abilities: [{name: 'Paralytic Claw', every: 3, damage: 0.9, applies: {ailment: 'snare', amount: 0.2}, effect: 'poison'}], basics: ['scratch', 'bite']},
+    {key: 'wailingShade', flying: true, name: 'Wailing Shade', hp: 0.281, damage: 0.613, attacksPerSecond: 1.2, armor: 0, evasion: 2, accuracy: 1.4, damageTypes: {cold: 1}, resist: {cold: 0.75, fire: -0.3}, abilities: [{name: 'Wail', every: 4, spell: true, applies: {ailment: 'weaken', amount: 0.2}, effect: 'sonar'}], basics: [['touch', 'Frost Touch']]},
+    {key: 'barrowKnight', name: 'Barrow Knight', hp: 1.18, damage: 0.879, attacksPerSecond: 0.9, armor: 3.5, accuracy: 1.2, damageTypes: {physical: 0.7, cold: 0.3}, resist: {cold: 0.5}, abilities: [{name: 'Grave Blade', types: ['cold'], every: 3, effect: 'ice'}], basics: ['slash', 'smash']},
+    {key: 'plagueBearer', name: 'Plague Bearer', hp: 1.16, damage: 0.767, attacksPerSecond: 1, armor: 1.5, damageTypes: {physical: 0.5, cold: 0.5}, resist: {cold: 0.5, fire: -0.3}, abilities: [{name: 'Plague Cloud', every: 4, spell: true, applies: {ailment: 'bleed', amount: 0.5}, effect: 'poison'}, {name: 'Rot Touch', types: ['cold'], every: 2, effect: 'ice'}], basics: ['smash']},
+    {key: 'lichAcolyte', name: 'Lich Acolyte', hp: 0.604, damage: 0.765, attacksPerSecond: 1, armor: 1, accuracy: 1.6, damageTypes: {cold: 1}, resist: {cold: 0.6, fire: -0.3}, abilities: [{name: 'Frost Nova', every: 4, spell: true, applies: {ailment: 'chill', amount: 0.15}, effect: 'chill'}], basics: [['bolt', 'Frost Bolt']]},
+    {key: 'paleLich', name: 'The Pale Lich', hp: 1.8, damage: 1.01, attacksPerSecond: 1, armor: 2, evasion: 1, accuracy: 1.5, damageTypes: {physical: 0.3, cold: 0.7}, resist: {cold: 0.7, fire: -0.2}, abilities: [{name: 'Frost Nova', every: 3, spell: true, damage: 0.8, applies: {ailment: 'chill', amount: 0.15}, effect: 'ice'}, {name: 'Soul Drain', every: 5, spell: true, damage: 1, drain: 0.5, effect: 'drain'}], summon: {at: [0.5], monster: 'boneThrall', count: 2, name: 'Raise Dead', hp: 0.5}, basics: [['touch', 'Grave Touch']]},
     // Ironbound Foundry (tier 5, Reflection): heavily armored constructs. Hits that land are smaller, and so is what comes back.
-    {key: 'cogSpider', name: 'Cog Spider', hp: 0.7, damage: 0.7, attacksPerSecond: 1.8, armor: 2, evasion: 1.4, accuracy: 1.3, abilities: [{name: 'Wire Snare', every: 4, damage: 0.4, applies: {ailment: 'snare', amount: 0.15}, effect: 'web'}], basics: ['bite', 'stab']},
-    {key: 'brassSentry', name: 'Brass Sentry', hp: 1.3, damage: 1, attacksPerSecond: 1.1, armor: 4, accuracy: 1.2, abilities: [{name: 'Overclock', every: 6, rally: {amount: 0.3, turns: 3}, effect: 'steam'}], basics: ['stab', 'throw']},
-    {key: 'steamHound', name: 'Steam Hound', hp: 1.1, damage: 1, attacksPerSecond: 1.4, armor: 2.5, evasion: 1.2, damageTypes: {physical: 0.6, fire: 0.4}, resist: {fire: 0.4}, abilities: [{name: 'Steam Breath', types: ['fire'], every: 3, spell: true, effect: 'steam'}], basics: ['bite']},
-    {key: 'smelterGolem', name: 'Smelter Golem', hp: 2.6, damage: 1.4, attacksPerSecond: 0.8, armor: 5, evasion: 0.3, accuracy: 0.9, damageTypes: {physical: 0.5, fire: 0.5}, resist: {fire: 0.6, cold: -0.2}, abilities: [{name: 'Rock Slam', types: ['physical'], every: 2, effect: 'earth'}], basics: [['smash', 'Molten Fist']]},
-    {key: 'clockworkKnight', name: 'Clockwork Knight', hp: 2, damage: 1.3, attacksPerSecond: 1.1, armor: 4.5, evasion: 0.8, accuracy: 1.3, resist: {lightning: -0.3}, abilities: [{name: 'Shield Wall', every: 5, buff: {kind: 'guard', amount: 0.4, turns: 2}, effect: 'shield'}], basics: ['slash', 'stab']},
-    {key: 'forgeWarden', name: 'Forge Warden', hp: 1.8, damage: 1.5, attacksPerSecond: 1, armor: 3, accuracy: 1.4, damageTypes: {physical: 0.4, fire: 0.6}, resist: {fire: 0.5}, abilities: [{name: 'Molten Strike', types: ['fire'], every: 2, effect: 'fire'}, {name: 'Forge Hammer', every: 4, damage: 1.3, accuracy: 0.8, effect: 'earth'}], basics: ['smash']},
-    {key: 'forgeTitan', name: 'The Forge Titan', hp: 3.2, damage: 1.4, attacksPerSecond: 0.8, armor: 6, evasion: 0.4, accuracy: 1.2, damageTypes: {physical: 0.6, fire: 0.4}, resist: {fire: 0.6, lightning: -0.2}, abilities: [{name: 'Hammerfall', every: 4, damage: 1.6, accuracy: 0.7, applies: {ailment: 'sunder', amount: 0.25}, effect: 'earth'}, {name: 'Molten Spray', types: ['fire'], every: 3, spell: true, applies: {ailment: 'burn', amount: 0.1}, effect: 'fire'}], basics: ['smash', 'slam']},
+    {key: 'cogSpider', name: 'Cog Spider', hp: 0.274, damage: 0.377, attacksPerSecond: 1.8, armor: 2, evasion: 1.4, accuracy: 1.3, abilities: [{name: 'Wire Snare', every: 4, damage: 0.4, applies: {ailment: 'snare', amount: 0.15}, effect: 'web'}], basics: ['bite', 'stab']},
+    {key: 'brassSentry', name: 'Brass Sentry', hp: 0.482, damage: 0.596, attacksPerSecond: 1.1, armor: 4, accuracy: 1.2, abilities: [{name: 'Overclock', every: 6, rally: {amount: 0.3, turns: 3}, effect: 'steam'}], basics: ['stab', 'throw']},
+    {key: 'steamHound', name: 'Steam Hound', hp: 0.508, damage: 0.629, attacksPerSecond: 1.4, armor: 2.5, evasion: 1.2, damageTypes: {physical: 0.6, fire: 0.4}, resist: {fire: 0.4}, abilities: [{name: 'Steam Breath', types: ['fire'], every: 3, spell: true, effect: 'steam'}], basics: ['bite']},
+    {key: 'smelterGolem', name: 'Smelter Golem', hp: 1.34, damage: 0.858, attacksPerSecond: 0.8, armor: 5, evasion: 0.3, accuracy: 0.9, damageTypes: {physical: 0.5, fire: 0.5}, resist: {fire: 0.6, cold: -0.2}, abilities: [{name: 'Rock Slam', types: ['physical'], every: 2, effect: 'earth'}], basics: [['smash', 'Molten Fist']]},
+    {key: 'clockworkKnight', name: 'Clockwork Knight', hp: 1.09, damage: 0.95, attacksPerSecond: 1.1, armor: 4.5, evasion: 0.8, accuracy: 1.3, resist: {lightning: -0.3}, abilities: [{name: 'Shield Wall', every: 5, buff: {kind: 'guard', amount: 0.4, turns: 2}, effect: 'shield'}], basics: ['slash', 'stab']},
+    {key: 'forgeWarden', name: 'Forge Warden', hp: 0.714, damage: 0.698, attacksPerSecond: 1, armor: 3, accuracy: 1.4, damageTypes: {physical: 0.4, fire: 0.6}, resist: {fire: 0.5}, abilities: [{name: 'Molten Strike', types: ['fire'], every: 2, effect: 'fire'}, {name: 'Forge Hammer', every: 4, damage: 1.3, accuracy: 0.8, effect: 'earth'}], basics: ['smash']},
+    {key: 'forgeTitan', name: 'The Forge Titan', hp: 2.13, damage: 1.38, attacksPerSecond: 0.8, armor: 6, evasion: 0.4, accuracy: 1.2, damageTypes: {physical: 0.6, fire: 0.4}, resist: {fire: 0.6, lightning: -0.2}, abilities: [{name: 'Hammerfall', every: 4, damage: 1.6, accuracy: 0.7, applies: {ailment: 'sunder', amount: 0.25}, effect: 'earth'}, {name: 'Molten Spray', types: ['fire'], every: 3, spell: true, applies: {ailment: 'burn', amount: 0.1}, effect: 'fire'}], basics: ['smash', 'slam']},
     // Skyspire Aerie (tier 5, Karma): quick, evasive flyers with thin hides. One clean blow beats a flurry.
-    {key: 'galeKestrel', flying: true, name: 'Gale Kestrel', hp: 0.5, damage: 0.7, attacksPerSecond: 1.8, armor: 0, evasion: 2.2, accuracy: 1.4, abilities: [{name: 'Gust', every: 4, applies: {ailment: 'gale', amount: 0.2}, effect: 'gust'}], basics: ['talon']},
-    {key: 'skyHarpy', flying: true, name: 'Sky Harpy', hp: 0.8, damage: 0.9, attacksPerSecond: 1.5, armor: 0.5, evasion: 1.8, accuracy: 1.5, damageTypes: {physical: 0.6, lightning: 0.4}, resist: {lightning: 0.3}, abilities: [{name: 'Storm Shriek', types: ['lightning'], every: 3, spell: true, effect: 'lightning'}], basics: ['talon', 'scratch']},
-    {key: 'stormHawk', flying: true, name: 'Storm Hawk', hp: 0.7, damage: 1, attacksPerSecond: 1.6, armor: 0, evasion: 2, accuracy: 1.5, damageTypes: {lightning: 1}, resist: {lightning: 0.6}, abilities: [{name: 'Static Dive', every: 4, damage: 1.4, accuracy: 0.75, effect: 'dive'}], basics: ['talon', ['bolt', 'Lightning Bolt']]},
-    {key: 'cloudSerpent', flying: true, name: 'Cloud Serpent', hp: 1.8, damage: 1.3, attacksPerSecond: 1, armor: 1.5, evasion: 1.3, damageTypes: {physical: 0.5, lightning: 0.5}, resist: {lightning: 0.5}, abilities: [{name: 'Cloud Coil', every: 4, damage: 0.6, applies: {ailment: 'snare', amount: 0.2}, effect: 'lash'}, {name: 'Thunder Breath', types: ['lightning'], every: 2, spell: true, effect: 'lightning'}], basics: ['bite', 'lash']},
-    {key: 'thunderEagle', flying: true, name: 'Thunder Eagle', hp: 1.5, damage: 1.4, attacksPerSecond: 1.2, armor: 1, evasion: 1.6, accuracy: 1.6, damageTypes: {physical: 0.4, lightning: 0.6}, resist: {lightning: 0.5}, abilities: [{name: 'Thunder Dive', types: ['lightning'], every: 2, effect: 'lightning'}], basics: ['talon']},
-    {key: 'windWarden', name: 'Wind Warden', hp: 2.2, damage: 1.3, attacksPerSecond: 1.1, armor: 2.5, evasion: 1.4, accuracy: 1.4, resist: {lightning: 0.3}, abilities: [{name: 'Gust', every: 4, applies: {ailment: 'gale', amount: 0.2}, effect: 'gust'}], basics: ['stab', 'slash']},
-    {key: 'skySovereign', name: 'The Sky Sovereign', hp: 3, damage: 1.25, attacksPerSecond: 1.3, armor: 2, evasion: 1.6, accuracy: 1.6, damageTypes: {physical: 0.4, lightning: 0.6}, resist: {lightning: 0.6}, abilities: [{name: 'Storm Call', types: ['lightning'], every: 2, spell: true, effect: 'lightning'}, {name: 'Sovereign Dive', every: 4, damage: 1.6, accuracy: 0.7, effect: 'dive'}], basics: ['talon', 'bite']},
+    {key: 'galeKestrel', flying: true, name: 'Gale Kestrel', hp: 0.22, damage: 0.648, attacksPerSecond: 1.8, armor: 0, evasion: 2.2, accuracy: 1.4, abilities: [{name: 'Gust', every: 4, applies: {ailment: 'gale', amount: 0.2}, effect: 'gust'}], basics: ['talon']},
+    {key: 'skyHarpy', flying: true, name: 'Sky Harpy', hp: 0.489, damage: 0.745, attacksPerSecond: 1.5, armor: 0.5, evasion: 1.8, accuracy: 1.5, damageTypes: {physical: 0.6, lightning: 0.4}, resist: {lightning: 0.3}, abilities: [{name: 'Storm Shriek', types: ['lightning'], every: 3, spell: true, effect: 'lightning'}], basics: ['talon', 'scratch']},
+    {key: 'stormHawk', flying: true, name: 'Storm Hawk', hp: 0.368, damage: 0.749, attacksPerSecond: 1.6, armor: 0, evasion: 2, accuracy: 1.5, damageTypes: {lightning: 1}, resist: {lightning: 0.6}, abilities: [{name: 'Static Dive', every: 4, damage: 1.4, accuracy: 0.75, effect: 'dive'}], basics: ['talon', ['bolt', 'Lightning Bolt']]},
+    {key: 'cloudSerpent', flying: true, name: 'Cloud Serpent', hp: 0.704, damage: 0.563, attacksPerSecond: 1, armor: 1.5, evasion: 1.3, damageTypes: {physical: 0.5, lightning: 0.5}, resist: {lightning: 0.5}, abilities: [{name: 'Cloud Coil', every: 4, damage: 0.6, applies: {ailment: 'snare', amount: 0.2}, effect: 'lash'}, {name: 'Thunder Breath', types: ['lightning'], every: 2, spell: true, effect: 'lightning'}], basics: ['bite', 'lash']},
+    {key: 'thunderEagle', flying: true, name: 'Thunder Eagle', hp: 0.965, damage: 0.966, attacksPerSecond: 1.2, armor: 1, evasion: 1.6, accuracy: 1.6, damageTypes: {physical: 0.4, lightning: 0.6}, resist: {lightning: 0.5}, abilities: [{name: 'Thunder Dive', types: ['lightning'], every: 2, effect: 'lightning'}], basics: ['talon']},
+    {key: 'windWarden', name: 'Wind Warden', hp: 1.28, damage: 1.07, attacksPerSecond: 1.1, armor: 2.5, evasion: 1.4, accuracy: 1.4, resist: {lightning: 0.3}, abilities: [{name: 'Gust', every: 4, applies: {ailment: 'gale', amount: 0.2}, effect: 'gust'}], basics: ['stab', 'slash']},
+    {key: 'skySovereign', name: 'The Sky Sovereign', hp: 2.18, damage: 1.05, attacksPerSecond: 1.3, armor: 2, evasion: 1.6, accuracy: 1.6, damageTypes: {physical: 0.4, lightning: 0.6}, resist: {lightning: 0.6}, abilities: [{name: 'Storm Call', types: ['lightning'], every: 2, spell: true, effect: 'lightning'}, {name: 'Sovereign Dive', every: 4, damage: 1.6, accuracy: 0.7, effect: 'dive'}], basics: ['talon', 'bite']},
     // The Oracle's Rite (Sundered Sanctum): its boss shifts between the tier 5 rules as its life drops.
-    {key: 'veiledOracle', name: 'The Veiled Oracle', hp: 9, damage: 2, attacksPerSecond: 1, armor: 3, evasion: 1.3, accuracy: 1.5, damageTypes: {physical: 0.25, fire: 0.25, cold: 0.25, lightning: 0.25}, resist: {fire: 0.4, cold: 0.4, lightning: 0.4}, abilities: [{name: 'Foresight', every: 5, buff: {kind: 'evade', amount: 0.5, turns: 3}, effect: 'shimmer'}, {name: 'Hex of Doom', every: 6, spell: true, applies: {ailment: 'weaken', amount: 0.25}, effect: 'curse'}, {name: 'Starfall', types: ['fire', 'cold', 'lightning'], every: 3, spell: true, effect: 'starfall'}], basics: [['touch', 'Veiled Touch']]},
+    {key: 'veiledOracle', name: 'The Veiled Oracle', hp: 3.69, damage: 0.938, attacksPerSecond: 1, armor: 3, evasion: 1.3, accuracy: 1.5, damageTypes: {physical: 0.25, fire: 0.25, cold: 0.25, lightning: 0.25}, resist: {fire: 0.4, cold: 0.4, lightning: 0.4}, abilities: [{name: 'Foresight', every: 5, buff: {kind: 'evade', amount: 0.5, turns: 3}, effect: 'shimmer'}, {name: 'Hex of Doom', every: 6, spell: true, applies: {ailment: 'weaken', amount: 0.25}, effect: 'curse'}, {name: 'Starfall', types: ['fire', 'cold', 'lightning'], every: 3, spell: true, effect: 'starfall'}], basics: [['touch', 'Veiled Touch']]},
     // The Shattered Throne (tier 6): a bit of everything the earlier areas threw at you, all very strong.
-    {key: 'riftStalker', name: 'Rift Stalker', hp: 0.9, damage: 1, attacksPerSecond: 1.7, armor: 1, evasion: 2.2, accuracy: 1.5, abilities: [{name: 'Shadowstep', every: 5, buff: {kind: 'evade', amount: 0.5, turns: 2}, effect: 'shimmer'}], basics: ['slash', 'stab']},
-    {key: 'starfallMote', flying: true, name: 'Starfall Mote', hp: 0.6, damage: 0.8, attacksPerSecond: 1.6, armor: 0, evasion: 1.8, accuracy: 1.3, damageTypes: {fire: 0.34, cold: 0.33, lightning: 0.33}, resist: {fire: 0.5, cold: 0.5, lightning: 0.5}, abilities: [{name: 'Starfall', types: ['cold', 'lightning'], every: 2, spell: true, effect: 'starfall'}], basics: ['touch']},
-    {key: 'voidWraith', flying: true, name: 'Void Wraith', hp: 1.2, damage: 1.3, attacksPerSecond: 1.2, armor: 0.5, evasion: 2, accuracy: 1.5, damageTypes: {cold: 0.7, physical: 0.3}, resist: {cold: 0.6}, abilities: [{name: 'Void Touch', types: ['cold'], every: 3, drain: 0.5, effect: 'drain'}], basics: ['scratch']},
-    {key: 'throneSentinel', name: 'Throne Sentinel', hp: 2.6, damage: 1.4, attacksPerSecond: 0.9, armor: 5, evasion: 0.5, accuracy: 1.2, resist: {fire: 0.3, cold: 0.3, lightning: 0.3}, abilities: [{name: 'Bulwark', every: 5, buff: {kind: 'guard', amount: 0.4, turns: 2}, effect: 'shield'}], basics: ['smash', 'stab']},
-    {key: 'shatteredKnight', name: 'Shattered Knight', hp: 2, damage: 1.5, attacksPerSecond: 1.1, armor: 3, evasion: 1, accuracy: 1.5, damageTypes: {physical: 0.6, lightning: 0.4}, resist: {lightning: 0.4}, abilities: [{name: 'Storm Blade', types: ['lightning'], every: 2, effect: 'lightning'}], basics: ['slash']},
-    {key: 'emberColossus', name: 'Ember Colossus', hp: 3, damage: 1.7, attacksPerSecond: 0.8, armor: 3.5, evasion: 0.4, accuracy: 1, damageTypes: {physical: 0.4, fire: 0.6}, resist: {fire: 0.6, cold: -0.2}, abilities: [{name: 'Magma Slam', types: ['fire'], every: 2, effect: 'fire'}], basics: ['smash', 'slam']},
-    {key: 'shatteredKing', name: 'The Shattered King', hp: 9, damage: 1.2, attacksPerSecond: 1, armor: 3, evasion: 1.2, accuracy: 1.5, damageTypes: {physical: 0.4, fire: 0.2, cold: 0.2, lightning: 0.2}, resist: {fire: 0.4, cold: 0.4, lightning: 0.4}, abilities: [{name: "Crown's Command", every: 6, spell: true, applies: {ailment: 'weaken', amount: 0.25}, effect: 'curse'}, {name: 'Shard Storm', types: ['fire', 'cold', 'lightning'], every: 3, spell: true, effect: 'starfall'}], basics: ['slash', 'smash'],
+    {key: 'riftStalker', name: 'Rift Stalker', hp: 0.271, damage: 0.46, attacksPerSecond: 1.7, armor: 1, evasion: 2.2, accuracy: 1.5, abilities: [{name: 'Shadowstep', every: 5, buff: {kind: 'evade', amount: 0.5, turns: 2}, effect: 'shimmer'}], basics: ['slash', 'stab']},
+    {key: 'starfallMote', flying: true, name: 'Starfall Mote', hp: 0.207, damage: 0.394, attacksPerSecond: 1.6, armor: 0, evasion: 1.8, accuracy: 1.3, damageTypes: {fire: 0.34, cold: 0.33, lightning: 0.33}, resist: {fire: 0.5, cold: 0.5, lightning: 0.5}, abilities: [{name: 'Starfall', types: ['cold', 'lightning'], every: 2, spell: true, effect: 'starfall'}], basics: ['touch']},
+    {key: 'voidWraith', flying: true, name: 'Void Wraith', hp: 0.462, damage: 0.518, attacksPerSecond: 1.2, armor: 0.5, evasion: 2, accuracy: 1.5, damageTypes: {cold: 0.7, physical: 0.3}, resist: {cold: 0.6}, abilities: [{name: 'Void Touch', types: ['cold'], every: 3, drain: 0.5, effect: 'drain'}], basics: ['scratch']},
+    {key: 'throneSentinel', name: 'Throne Sentinel', hp: 0.879, damage: 0.616, attacksPerSecond: 0.9, armor: 5, evasion: 0.5, accuracy: 1.2, resist: {fire: 0.3, cold: 0.3, lightning: 0.3}, abilities: [{name: 'Bulwark', every: 5, buff: {kind: 'guard', amount: 0.4, turns: 2}, effect: 'shield'}], basics: ['smash', 'stab']},
+    {key: 'shatteredKnight', name: 'Shattered Knight', hp: 0.575, damage: 0.647, attacksPerSecond: 1.1, armor: 3, evasion: 1, accuracy: 1.5, damageTypes: {physical: 0.6, lightning: 0.4}, resist: {lightning: 0.4}, abilities: [{name: 'Storm Blade', types: ['lightning'], every: 2, effect: 'lightning'}], basics: ['slash']},
+    {key: 'emberColossus', name: 'Ember Colossus', hp: 1.16, damage: 0.797, attacksPerSecond: 0.8, armor: 3.5, evasion: 0.4, accuracy: 1, damageTypes: {physical: 0.4, fire: 0.6}, resist: {fire: 0.6, cold: -0.2}, abilities: [{name: 'Magma Slam', types: ['fire'], every: 2, effect: 'fire'}], basics: ['smash', 'slam']},
+    {key: 'shatteredKing', name: 'The Shattered King', hp: 1.3, damage: 1.03, attacksPerSecond: 1, armor: 3, evasion: 1.2, accuracy: 1.5, damageTypes: {physical: 0.4, fire: 0.2, cold: 0.2, lightning: 0.2}, resist: {fire: 0.4, cold: 0.4, lightning: 0.4}, abilities: [{name: "Crown's Command", every: 6, spell: true, applies: {ailment: 'weaken', amount: 0.25}, effect: 'curse'}, {name: 'Shard Storm', types: ['fire', 'cold', 'lightning'], every: 3, spell: true, effect: 'starfall'}], basics: ['slash', 'smash'],
         shatter: {at: [0.75, 0.5, 0.25], shard: 'kingShard', count: 2, damageTaken: 0.5}, risingWill: {every: 10, growth: 0.1, heal: 0.05}},
-    {key: 'kingShard', name: 'Shard of the King', hp: 0.6, damage: 0.5, attacksPerSecond: 1.2, armor: 2, evasion: 1, accuracy: 1.4, damageTypes: {physical: 0.4, fire: 0.2, cold: 0.2, lightning: 0.2}, resist: {fire: 0.4, cold: 0.4, lightning: 0.4}, abilities: [{name: 'Shard Pulse', types: ['fire', 'cold', 'lightning'], every: 3, spell: true, effect: 'prism'}], basics: ['slam']},
-    {key: 'briarKing', name: 'The Briar King', hp: 9, damage: 2.2, attacksPerSecond: 0.9, armor: 2.5, accuracy: 1.1, thorns: 10, abilities: [{name: 'Root Snare', every: 4, spell: true, applies: {ailment: 'snare', amount: 0.3}, effect: 'vines'}, {name: 'Bramble Lash', every: 3, damage: 1, hits: 2, effect: 'lash'}], basics: ['lash', 'slash']},
-    {key: 'stormveinColossus', name: 'Stormvein Colossus', hp: 5.5, damage: 1.8, attacksPerSecond: 0.8, armor: 2.5, evasion: 0.4, damageTypes: {physical: 0.6, lightning: 0.4}, resist: {lightning: 0.6}, abilities: [{name: 'Rock Slam', types: ['physical'], every: 2, effect: 'earth'}, {name: 'Static Discharge', every: 5, spell: true, applies: {ailment: 'shock', amount: 0.2}, effect: 'static'}], basics: [['smash', 'Static Fist'], ['slam', 'Static Slam']]},
-    {key: 'wyrmqueen', name: 'The Wyrmqueen', hp: 6, damage: 2, attacksPerSecond: 0.9, armor: 3, accuracy: 1.1, damageTypes: {physical: 0.4, fire: 0.6}, resist: {fire: 0.6, cold: -0.3}, abilities: [{name: 'Inferno', types: ['fire'], every: 2, spell: true, applies: {ailment: 'burn', amount: 0.08}, effect: 'fire'}, {name: 'Wing Buffet', every: 4, damage: 0.8, applies: {ailment: 'weaken', amount: 0.2}, effect: 'gust'}], basics: ['bite', ['lash', 'Tail Lash'], 'talon']},
-    {key: 'mireMother', name: 'The Mire Mother', hp: 6, damage: 1.9, attacksPerSecond: 1, armor: 2, evasion: 1.8, accuracy: 1.2, damageTypes: {physical: 0.4, cold: 0.6}, resist: {cold: 0.6, fire: -0.3}, abilities: [{name: 'Drowning Grasp', every: 4, spell: true, applies: {ailment: 'snare', amount: 0.35}, effect: 'water'}, {name: 'Frost Shard', types: ['cold'], every: 2, spell: true, effect: 'ice'}], summon: {at: [0.6, 0.3], monster: 'bogLeech', count: 2, name: 'Leech Brood'}, basics: [['lash', 'Grasping Tide'], 'slam']},
-    {key: 'riftTyrant', name: 'The Rift Tyrant', hp: 6.5, damage: 2, attacksPerSecond: 1, armor: 3, evasion: 1.2, accuracy: 1.3, damageTypes: {physical: 0.25, fire: 0.25, cold: 0.25, lightning: 0.25}, resist: {fire: 0.5, cold: 0.5, lightning: 0.5}, abilities: [{name: 'Prismatic Beam', types: ['fire', 'cold', 'lightning'], every: 3, spell: true, effect: 'prism'}, {name: 'Phase Shift', every: 5, buff: {kind: 'evade', amount: 0.5, turns: 2}, effect: 'shimmer'}], basics: ['slash', 'smash']},
+    {key: 'kingShard', name: 'Shard of the King', hp: 0.0869, damage: 0.52, attacksPerSecond: 1.2, armor: 2, evasion: 1, accuracy: 1.4, damageTypes: {physical: 0.4, fire: 0.2, cold: 0.2, lightning: 0.2}, resist: {fire: 0.4, cold: 0.4, lightning: 0.4}, abilities: [{name: 'Shard Pulse', types: ['fire', 'cold', 'lightning'], every: 3, spell: true, effect: 'prism'}], basics: ['slam']},
+    {key: 'briarKing', name: 'The Briar King', hp: 6.85, damage: 2.33, attacksPerSecond: 0.9, armor: 2.5, accuracy: 1.1, thorns: 10, abilities: [{name: 'Root Snare', every: 4, spell: true, applies: {ailment: 'snare', amount: 0.3}, effect: 'vines'}, {name: 'Bramble Lash', every: 3, damage: 1, hits: 2, effect: 'lash'}], basics: ['lash', 'slash']},
+    {key: 'stormveinColossus', name: 'Stormvein Colossus', hp: 6.29, damage: 1.66, attacksPerSecond: 0.8, armor: 2.5, evasion: 0.4, damageTypes: {physical: 0.6, lightning: 0.4}, resist: {lightning: 0.6}, abilities: [{name: 'Rock Slam', types: ['physical'], every: 2, effect: 'earth'}, {name: 'Static Discharge', every: 5, spell: true, applies: {ailment: 'shock', amount: 0.2}, effect: 'static'}], basics: [['smash', 'Static Fist'], ['slam', 'Static Slam']]},
+    {key: 'wyrmqueen', name: 'The Wyrmqueen', hp: 5.54, damage: 1.42, attacksPerSecond: 0.9, armor: 3, accuracy: 1.1, damageTypes: {physical: 0.4, fire: 0.6}, resist: {fire: 0.6, cold: -0.3}, abilities: [{name: 'Inferno', types: ['fire'], every: 2, spell: true, applies: {ailment: 'burn', amount: 0.08}, effect: 'fire'}, {name: 'Wing Buffet', every: 4, damage: 0.8, applies: {ailment: 'weaken', amount: 0.2}, effect: 'gust'}], basics: ['bite', ['lash', 'Tail Lash'], 'talon']},
+    {key: 'mireMother', name: 'The Mire Mother', hp: 6.15, damage: 1.38, attacksPerSecond: 1, armor: 2, evasion: 1.8, accuracy: 1.2, damageTypes: {physical: 0.4, cold: 0.6}, resist: {cold: 0.6, fire: -0.3}, abilities: [{name: 'Drowning Grasp', every: 4, spell: true, applies: {ailment: 'snare', amount: 0.35}, effect: 'water'}, {name: 'Frost Shard', types: ['cold'], every: 2, spell: true, effect: 'ice'}], summon: {at: [0.6, 0.3], monster: 'bogLeech', count: 2, name: 'Leech Brood'}, basics: [['lash', 'Grasping Tide'], 'slam']},
+    {key: 'riftTyrant', name: 'The Rift Tyrant', hp: 5.33, damage: 1.03, attacksPerSecond: 1, armor: 3, evasion: 1.2, accuracy: 1.3, damageTypes: {physical: 0.25, fire: 0.25, cold: 0.25, lightning: 0.25}, resist: {fire: 0.5, cold: 0.5, lightning: 0.5}, abilities: [{name: 'Prismatic Beam', types: ['fire', 'cold', 'lightning'], every: 3, spell: true, effect: 'prism'}, {name: 'Phase Shift', every: 5, buff: {kind: 'evade', amount: 0.5, turns: 2}, effect: 'shimmer'}], basics: ['slash', 'smash']},
     // Ambition bosses for the tier 5 areas and the Throne.
-    {key: 'amberEmpress', name: 'The Amber Empress', hp: 6.5, damage: 1.5, attacksPerSecond: 1.6, armor: 2.5, evasion: 1.7, accuracy: 1.6, damageTypes: {physical: 0.6, fire: 0.4}, resist: {fire: 0.5}, abilities: [{name: 'Amber Prison', every: 6, spell: true, applies: {ailment: 'snare', amount: 0.4}, effect: 'chains'}, {name: 'Royal Stinger', every: 3, damage: 1, applies: {ailment: 'bleed', amount: 0.6}, effect: 'sting'}, {name: 'Molten Amber', types: ['fire'], every: 2, spell: true, effect: 'fire'}], basics: ['sting', 'slash']},
-    {key: 'duskRegent', name: 'The Dusk Regent', hp: 7, damage: 2, attacksPerSecond: 0.9, armor: 3, evasion: 0.8, accuracy: 1.4, damageTypes: {physical: 0.4, cold: 0.6}, resist: {cold: 0.7, fire: -0.2}, abilities: [{name: 'Withering Curse', every: 5, spell: true, applies: {ailment: 'weaken', amount: 0.25}, effect: 'curse'}, {name: 'Blood Tithe', every: 3, damage: 1, drain: 1, effect: 'drain'}, {name: 'Night Frost', types: ['cold'], every: 2, spell: true, effect: 'ice'}], basics: ['slash', 'bite']},
-    {key: 'ironOverseer', name: 'The Ironbound Overseer', hp: 7, damage: 1.6, attacksPerSecond: 0.8, armor: 7, evasion: 0.4, accuracy: 1.3, damageTypes: {physical: 0.6, fire: 0.4}, resist: {fire: 0.6, lightning: -0.2}, abilities: [{name: 'Shackles', every: 5, spell: true, applies: {ailment: 'snare', amount: 0.35}, effect: 'chains'}, {name: 'Steam Burst', types: ['fire'], every: 3, spell: true, effect: 'steam'}], summon: {at: [0.5], monster: 'brassSentry', count: 2, name: 'Call Sentries', hp: 0.5}, basics: ['lash', 'smash']},
-    {key: 'stormHerald', name: 'The Storm Herald', hp: 6, damage: 1.5, attacksPerSecond: 1.4, armor: 2, evasion: 1.8, accuracy: 1.7, damageTypes: {physical: 0.3, lightning: 0.7}, resist: {lightning: 0.6, cold: -0.2}, abilities: [{name: 'Chain Lightning', types: ['lightning'], every: 3, spell: true, hits: 3, effect: 'lightning'}, {name: "Herald's Gale", every: 5, applies: {ailment: 'gale', amount: 0.25}, effect: 'gust'}, {name: 'Static Field', every: 6, spell: true, applies: {ailment: 'shock', amount: 0.2}, effect: 'static'}], basics: ['slash']},
-    {key: 'pretender', name: 'The Pretender', hp: 10, damage: 1.6, attacksPerSecond: 1.1, armor: 3.5, evasion: 1.4, accuracy: 1.7, damageTypes: {physical: 0.25, fire: 0.25, cold: 0.25, lightning: 0.25}, resist: {fire: 0.5, cold: 0.5, lightning: 0.5}, abilities: [{name: 'Borrowed Crown', every: 6, buff: {kind: 'guard', amount: 0.5, turns: 2}, effect: 'mirror'}, {name: 'Mimicry', types: ['fire', 'cold', 'lightning'], every: 3, spell: true, mimic: true, effect: 'mirror'}], basics: ['slash', 'stab'],
+    {key: 'amberEmpress', name: 'The Amber Empress', hp: 5.93, damage: 1.2, attacksPerSecond: 1.6, armor: 2.5, evasion: 1.7, accuracy: 1.6, damageTypes: {physical: 0.6, fire: 0.4}, resist: {fire: 0.5}, abilities: [{name: 'Amber Prison', every: 6, spell: true, applies: {ailment: 'snare', amount: 0.4}, effect: 'chains'}, {name: 'Royal Stinger', every: 3, damage: 1, applies: {ailment: 'bleed', amount: 0.6}, effect: 'sting'}, {name: 'Molten Amber', types: ['fire'], every: 2, spell: true, effect: 'fire'}], basics: ['sting', 'slash']},
+    {key: 'duskRegent', name: 'The Dusk Regent', hp: 5.5, damage: 0.655, attacksPerSecond: 0.9, armor: 3, evasion: 0.8, accuracy: 1.4, damageTypes: {physical: 0.4, cold: 0.6}, resist: {cold: 0.7, fire: -0.2}, abilities: [{name: 'Withering Curse', every: 5, spell: true, applies: {ailment: 'weaken', amount: 0.25}, effect: 'curse'}, {name: 'Blood Tithe', every: 3, damage: 1, drain: 1, effect: 'drain'}, {name: 'Night Frost', types: ['cold'], every: 2, spell: true, effect: 'ice'}], basics: ['slash', 'bite']},
+    {key: 'ironOverseer', name: 'The Ironbound Overseer', hp: 6.63, damage: 0.714, attacksPerSecond: 0.8, armor: 7, evasion: 0.4, accuracy: 1.3, damageTypes: {physical: 0.6, fire: 0.4}, resist: {fire: 0.6, lightning: -0.2}, abilities: [{name: 'Shackles', every: 5, spell: true, applies: {ailment: 'snare', amount: 0.35}, effect: 'chains'}, {name: 'Steam Burst', types: ['fire'], every: 3, spell: true, effect: 'steam'}], summon: {at: [0.5], monster: 'brassSentry', count: 2, name: 'Call Sentries', hp: 0.5}, basics: ['lash', 'smash']},
+    {key: 'stormHerald', name: 'The Storm Herald', hp: 6.33, damage: 2.08, attacksPerSecond: 1.4, armor: 2, evasion: 1.8, accuracy: 1.7, damageTypes: {physical: 0.3, lightning: 0.7}, resist: {lightning: 0.6, cold: -0.2}, abilities: [{name: 'Chain Lightning', types: ['lightning'], every: 3, spell: true, hits: 3, effect: 'lightning'}, {name: "Herald's Gale", every: 5, applies: {ailment: 'gale', amount: 0.25}, effect: 'gust'}, {name: 'Static Field', every: 6, spell: true, applies: {ailment: 'shock', amount: 0.2}, effect: 'static'}], basics: ['slash']},
+    {key: 'pretender', name: 'The Pretender', hp: 2.53, damage: 0.748, attacksPerSecond: 1.1, armor: 3.5, evasion: 1.4, accuracy: 1.7, damageTypes: {physical: 0.25, fire: 0.25, cold: 0.25, lightning: 0.25}, resist: {fire: 0.5, cold: 0.5, lightning: 0.5}, abilities: [{name: 'Borrowed Crown', every: 6, buff: {kind: 'guard', amount: 0.5, turns: 2}, effect: 'mirror'}, {name: 'Mimicry', types: ['fire', 'cold', 'lightning'], every: 3, spell: true, mimic: true, effect: 'mirror'}], basics: ['slash', 'stab'],
         risingWill: {every: 12, growth: 0.08}},
-    {key: 'tempestRoc', flying: true, name: 'The Tempest Roc', hp: 5.5, damage: 1.7, attacksPerSecond: 1.4, armor: 2, evasion: 1.3, accuracy: 1.5, damageTypes: {physical: 0.4, lightning: 0.6}, resist: {lightning: 0.6, cold: -0.3}, abilities: [{name: 'Chain Lightning', types: ['lightning'], every: 3, spell: true, hits: 3, effect: 'lightning'}, {name: 'Gale', every: 5, applies: {ailment: 'gale', amount: 0.25}, effect: 'gust'}], basics: ['talon', 'slam']},
+    {key: 'tempestRoc', flying: true, name: 'The Tempest Roc', hp: 5.64, damage: 2.9, attacksPerSecond: 1.4, armor: 2, evasion: 1.3, accuracy: 1.5, damageTypes: {physical: 0.4, lightning: 0.6}, resist: {lightning: 0.6, cold: -0.3}, abilities: [{name: 'Chain Lightning', types: ['lightning'], every: 3, spell: true, hits: 3, effect: 'lightning'}, {name: 'Gale', every: 5, applies: {ailment: 'gale', amount: 0.25}, effect: 'gust'}], basics: ['talon', 'slam']},
 ];
 export const monsters: Record<string, MonsterDef> = Object.fromEntries(monsterList.map(m => [m.key, m]));
 
@@ -220,7 +221,7 @@ const questList: QuestDef[] = [
         name: 'Bramble Road',
         description: 'Goblins, wolves and bandits along an overgrown trade road.',
         basePower: 1,
-        monsterScale: 1.05,
+        curve: {dps: 35.8, life: 1100, dpsSpan: 11.2, lifeSpan: 15.4},
         entryFee: 0,
         fameToUnlock: 0,
         fameForFirstClear: 10,
@@ -228,7 +229,7 @@ const questList: QuestDef[] = [
         mapPosition: {x: 430, y: 110},
         encounters: buildEncounters([
             ['rat', 'rat'],
-            ['goblin'],
+            ['goblin', 'wolf'],
             ['goblin', 'rat'],
             ['wolf', 'rat'],
             ['goblinBrute'],
@@ -237,7 +238,7 @@ const questList: QuestDef[] = [
             ['alphaWolf', 'rat'],
             ['banditCaptain'],
             ['bandit', 'wolf'],
-            ['bandit', 'rat', 'rat'],
+            ['bandit', 'goblin'],
             ['troll'],
         ]),
         pools: {
@@ -283,7 +284,7 @@ const questList: QuestDef[] = [
         name: 'Hollow Mines',
         description: 'Abandoned mine shafts overrun by kobolds and worse things below.',
         basePower: 3.2,
-        monsterScale: 1.05,
+        curve: {dps: 100, life: 2000},
         entryFee: 20,
         fameToUnlock: 10,
         fameForFirstClear: 25,
@@ -292,15 +293,15 @@ const questList: QuestDef[] = [
         encounters: buildEncounters([
             ['kobold', 'kobold'],
             ['caveSpider', 'kobold'],
-            ['skeleton'],
-            ['caveSpider', 'caveBat'],
+            ['skeleton', 'caveSpider'],
+            ['caveSpider', 'caveSpider'],
             ['koboldShaman', 'caveBat'],
             ['skeleton', 'caveBat'],
             ['kobold', 'caveSpider'],
-            ['oreGolem'],
+            ['oreGolem', 'caveBat'],
             ['koboldShaman', 'caveBat'],
             ['skeleton', 'kobold'],
-            ['skeleton', 'caveBat', 'caveBat'],
+            ['kobold', 'caveBat', 'caveBat'],
             ['broodmother'],
         ]),
         pools: {
@@ -348,7 +349,7 @@ const questList: QuestDef[] = [
         name: 'Ashen Peaks',
         description: 'Smoking slopes where fire-born beasts and burning knights guard the old wyrm\'s roost. Armor and fire resistance keep you alive; cold damage cuts through.',
         basePower: 6.5,
-        monsterScale: 1.3,
+        curve: {dps: 208, life: 10700},
         entryFee: 100,
         fameToUnlock: 0,
         unlockAchievement: 'clear-hollowMines',
@@ -358,15 +359,15 @@ const questList: QuestDef[] = [
         encounters: buildEncounters([
             ['ashImp', 'ashImp'],
             ['cinderHound', 'ashImp'],
-            ['obsidianGolem'],
-            ['cinderHound', 'emberMote'],
+            ['obsidianGolem', 'ashImp'],
+            ['cinderHound', 'cinderHound'],
             ['salamander', 'emberMote'],
             ['obsidianGolem', 'emberMote'],
             ['cinderHound', 'ashImp'],
             ['flameKnight'],
             ['salamander', 'emberMote'],
-            ['obsidianGolem', 'ashImp'],
-            ['flameKnight', 'emberMote', 'emberMote'],
+            ['obsidianGolem', 'cinderHound'],
+            ['cinderHound', 'emberMote', 'emberMote'],
             ['ashenWyrm'],
         ]),
         pools: {
@@ -414,7 +415,7 @@ const questList: QuestDef[] = [
         name: 'Sunken Marsh',
         description: 'Drowned woods where cold things slip between the reeds. Accuracy finds them; fire burns them out.',
         basePower: 6.5,
-        monsterScale: 1.3,
+        curve: {dps: 239, life: 9660},
         entryFee: 100,
         fameToUnlock: 0,
         unlockAchievement: 'clear-hollowMines',
@@ -422,17 +423,17 @@ const questList: QuestDef[] = [
         travelSeconds: 0,
         mapPosition: {x: 860, y: 275},
         encounters: buildEncounters([
-            ['bogLeech', 'bogLeech'],
-            ['mireStalker', 'bogLeech'],
+            ['bogLeech', 'bogLeech', 'bogLeech'],
+            ['mireStalker', 'bogLeech', 'bogLeech'],
             ['frostToad'],
             ['mireStalker', 'marshWisp'],
-            ['drownedKnight', 'marshWisp'],
             ['frostToad', 'bogLeech'],
+            ['mireStalker', 'bogLeech'],
             ['mireStalker', 'marshWisp'],
             ['drownedKnight'],
             ['frostToad', 'marshWisp'],
             ['mireStalker', 'mireStalker'],
-            ['drownedKnight', 'marshWisp', 'marshWisp'],
+            ['mireStalker', 'marshWisp', 'bogLeech'],
             ['bogHag'],
         ]),
         pools: {
@@ -479,7 +480,7 @@ const questList: QuestDef[] = [
         name: 'Stormwrack Coast',
         description: 'Sea cliffs and shipwrecks under a storm that never breaks. Everything here strikes fast and true. Evasion and block keep you standing; cold slows them down.',
         basePower: 6.5,
-        monsterScale: 1.3,
+        curve: {dps: 318, life: 8690},
         entryFee: 100,
         fameToUnlock: 0,
         unlockAchievement: 'clear-hollowMines',
@@ -489,15 +490,15 @@ const questList: QuestDef[] = [
         encounters: buildEncounters([
             ['sparkWisp', 'sparkWisp'],
             ['cragLynx', 'sparkWisp'],
-            ['thunderRam'],
+            ['sparkWisp', 'thunderRam'],
             ['stormHarpy', 'sparkWisp'],
             ['stormcaller', 'sparkWisp'],
-            ['thunderRam', 'cragLynx'],
+            ['thunderRam'],
             ['stormHarpy', 'cragLynx'],
-            ['stormcaller'],
-            ['thunderRam', 'sparkWisp'],
+            ['stormcaller', 'sparkWisp'],
+            ['thunderRam', 'cragLynx'],
             ['stormHarpy', 'stormHarpy'],
-            ['stormcaller', 'sparkWisp', 'sparkWisp'],
+            ['cragLynx', 'cragLynx'],
             ['thunderbird'],
         ]),
         pools: {
@@ -544,7 +545,7 @@ const questList: QuestDef[] = [
         name: 'Sundered Sanctum',
         description: 'An oracle\'s ruined temple, raised where the storms of all three wilds meet and tear the world open. Its creatures burn, freeze and shock at once, so every resistance counts.',
         basePower: 14.5,
-        monsterScale: 1.3,
+        curve: {dps: 962, life: 150000},
         entryFee: 300,
         fameToUnlock: 0,
         unlockAchievement: ['clear-ashenPeaks', 'clear-sunkenMarsh', 'clear-thunderheadCrags'],
@@ -552,13 +553,13 @@ const questList: QuestDef[] = [
         travelSeconds: 0,
         mapPosition: {x: 1015, y: 410},
         encounters: buildEncounters([
-            ['riftMote', 'riftMote', 'riftMote'],
-            ['riftHound', 'riftMote'],
+            ['riftMote', 'riftMote', 'riftMote', 'riftHound'],
+            ['riftHound', 'riftMote', 'riftHound'],
             ['shardGolem'],
-            ['riftHound', 'riftHound'],
+            ['riftHound', 'riftHound', 'riftHound'],
             ['emberRevenant', 'frostRevenant'],
             ['shardGolem', 'riftMote'],
-            ['riftHound', 'riftMote', 'riftMote'],
+            ['riftHound', 'riftMote', 'riftMote', 'riftHound'],
             ['stormRevenant', 'frostRevenant'],
             ['emberRevenant', 'stormRevenant'],
             ['shardGolem', 'riftHound'],
@@ -604,7 +605,7 @@ const questList: QuestDef[] = [
         description: 'A hive grown over a sunken forest, humming with things that sting. Their acid eats at armor and nerve alike, so the best answer is never to be hit at all.',
         rules: ['corrosion'],
         basePower: 32,
-        monsterScale: 1.3,
+        curve: {dps: 2860, life: 1010000},
         entryFee: 800,
         fameToUnlock: 0,
         unlockAchievement: 'clear-sunderedRift',
@@ -613,15 +614,15 @@ const questList: QuestDef[] = [
         mapPosition: {x: 1245, y: 350},
         encounters: buildEncounters([
             ['swarmling', 'swarmling', 'hiveDrone', 'hiveDrone'],
-            ['hiveDrone', 'acidSpitter', 'hiveDrone'],
+            ['hiveDrone', 'thornMantis', 'hiveDrone'],
             ['thornMantis', 'swarmling', 'swarmling'],
-            ['amberBeetle', 'hiveDrone'],
+            ['amberBeetle', 'swarmling'],
             ['broodGuard', 'acidSpitter'],
             ['thornMantis', 'thornMantis'],
             ['acidSpitter', 'acidSpitter', 'swarmling', 'swarmling'],
             ['amberBeetle', 'thornMantis'],
-            ['broodGuard', 'hiveDrone', 'hiveDrone'],
-            ['swarmling', 'swarmling', 'swarmling', 'swarmling'],
+            ['amberBeetle', 'hiveDrone', 'hiveDrone'],
+            ['acidSpitter', 'swarmling', 'swarmling', 'swarmling'],
             ['thornMantis', 'acidSpitter', 'hiveDrone'],
             ['hiveQueen', 'swarmling', 'swarmling'],
         ]),
@@ -659,7 +660,7 @@ const questList: QuestDef[] = [
         description: 'A city of the dead under a sky that never brightens. Nothing heals here and ward fades for good, so a hero walks in with all the life they will get.',
         rules: ['noRecovery'],
         basePower: 32,
-        monsterScale: 1.3,
+        curve: {dps: 3490, life: 1170000},
         entryFee: 800,
         fameToUnlock: 0,
         unlockAchievement: 'clear-sunderedRift',
@@ -668,7 +669,7 @@ const questList: QuestDef[] = [
         mapPosition: {x: 1000, y: 605},
         encounters: buildEncounters([
             ['boneThrall', 'boneThrall', 'cryptGhoul'],
-            ['wailingShade', 'boneThrall'],
+            ['wailingShade', 'lichAcolyte'],
             ['cryptGhoul', 'cryptGhoul'],
             ['barrowKnight'],
             ['plagueBearer', 'wailingShade'],
@@ -676,8 +677,8 @@ const questList: QuestDef[] = [
             ['lichAcolyte', 'cryptGhoul'],
             ['barrowKnight', 'wailingShade'],
             ['plagueBearer', 'lichAcolyte'],
-            ['cryptGhoul', 'wailingShade', 'boneThrall'],
-            ['barrowKnight', 'boneThrall'],
+            ['cryptGhoul', 'wailingShade'],
+            ['lichAcolyte', 'boneThrall'],
             ['paleLich', 'wailingShade'],
         ]),
         pools: {
@@ -714,7 +715,7 @@ const questList: QuestDef[] = [
         description: 'A foundry that never stopped working after its makers left. Its brass constructs throw every blow back at the striker, so measured hits and a tough hide win.',
         rules: ['reflect'],
         basePower: 32,
-        monsterScale: 1.3,
+        curve: {dps: 2330, life: 971000},
         entryFee: 800,
         fameToUnlock: 0,
         unlockAchievement: 'clear-sunderedRift',
@@ -723,7 +724,7 @@ const questList: QuestDef[] = [
         mapPosition: {x: 1245, y: 520},
         encounters: buildEncounters([
             ['cogSpider', 'cogSpider', 'brassSentry'],
-            ['steamHound', 'cogSpider'],
+            ['forgeWarden', 'cogSpider'],
             ['brassSentry', 'brassSentry'],
             ['smelterGolem'],
             ['clockworkKnight', 'cogSpider'],
@@ -732,7 +733,7 @@ const questList: QuestDef[] = [
             ['smelterGolem', 'cogSpider'],
             ['clockworkKnight', 'forgeWarden'],
             ['steamHound', 'cogSpider', 'cogSpider'],
-            ['smelterGolem', 'brassSentry'],
+            ['steamHound', 'brassSentry'],
             ['forgeTitan', 'cogSpider'],
         ]),
         pools: {
@@ -769,7 +770,7 @@ const questList: QuestDef[] = [
         description: 'A spire above the clouds where the storm gods keep watch. Every blow struck there is judged, so the fewest, heaviest blows win.',
         rules: ['karma'],
         basePower: 32,
-        monsterScale: 1.3,
+        curve: {dps: 3140, life: 872000},
         entryFee: 800,
         fameToUnlock: 0,
         unlockAchievement: 'clear-sunderedRift',
@@ -778,16 +779,16 @@ const questList: QuestDef[] = [
         mapPosition: {x: 750, y: 560},
         encounters: buildEncounters([
             ['galeKestrel', 'galeKestrel', 'skyHarpy'],
-            ['stormHawk', 'galeKestrel'],
+            ['skyHarpy', 'galeKestrel'],
             ['skyHarpy', 'skyHarpy'],
-            ['cloudSerpent'],
+            ['cloudSerpent', 'galeKestrel'],
             ['thunderEagle', 'galeKestrel'],
             ['stormHawk', 'stormHawk'],
-            ['windWarden', 'skyHarpy'],
-            ['cloudSerpent', 'stormHawk'],
-            ['thunderEagle', 'windWarden'],
-            ['galeKestrel', 'galeKestrel', 'galeKestrel'],
             ['cloudSerpent', 'skyHarpy'],
+            ['cloudSerpent', 'thunderEagle'],
+            ['galeKestrel', 'windWarden'],
+            ['galeKestrel', 'galeKestrel', 'cloudSerpent'],
+            ['stormHawk', 'skyHarpy'],
             ['skySovereign', 'galeKestrel'],
         ]),
         pools: {
@@ -824,24 +825,24 @@ const questList: QuestDef[] = [
         description: 'A throne room adrift in a pocket of the rift, reached only through the Sanctum\'s portal. Every kind of foe the wilds hold waits here, stronger than anywhere else.',
         portal: true,
         basePower: 70,
-        monsterScale: 1.3,
+        curve: {dps: 8600, life: 17100000},
         entryFee: 2000,
         fameToUnlock: 0,
         fameForFirstClear: 0,
         travelSeconds: 0,
         mapPosition: {x: 1175, y: 705},
         encounters: buildEncounters([
-            ['riftStalker', 'starfallMote', 'starfallMote'],
-            ['voidWraith', 'riftStalker'],
+            ['voidWraith', 'starfallMote', 'starfallMote'],
+            ['throneSentinel', 'riftStalker'],
             ['throneSentinel', 'starfallMote'],
             ['shatteredKnight', 'voidWraith'],
             ['emberColossus', 'riftStalker'],
             ['starfallMote', 'starfallMote', 'starfallMote', 'riftStalker'],
-            ['throneSentinel', 'shatteredKnight'],
-            ['voidWraith', 'voidWraith', 'starfallMote'],
+            ['shatteredKnight', 'shatteredKnight'],
+            ['throneSentinel', 'voidWraith', 'starfallMote'],
             ['emberColossus', 'shatteredKnight'],
             ['riftStalker', 'riftStalker', 'voidWraith'],
-            ['throneSentinel', 'emberColossus'],
+            ['starfallMote', 'emberColossus'],
             ['shatteredKing', 'shatteredKnight'],
         ]),
         pools: {
@@ -893,14 +894,40 @@ export function questTier(questKey: string): number {
     return quest ? tierPowers.indexOf(quest.basePower) : 0;
 }
 
-// Campaign difficulty: every monster in a quest (bosses, summons and the quest's Endless included)
-// gets this much more life and damage, by the quest's campaign tier (index = questTier: 0 is Bramble
-// Road, 5 the Shattered Throne).
-export const CAMPAIGN_HP = [1, 1, 2, 10, 30, 100];
-export const CAMPAIGN_DAMAGE = [1, 1, 1, 1.25, 1.5, 2];
-export function campaignScale(quest: QuestDef): {hp: number, damage: number} {
-    const tier = questTier(quest.endless?.baseKey ?? quest.key);
-    return {hp: CAMPAIGN_HP[tier] ?? 1, damage: CAMPAIGN_DAMAGE[tier] ?? 1};
+// Difficulty curve (Chris, v413). Each quest has a boss target (its final encounter's DPS and life,
+// summons included), and every encounter's targets come off one exponential curve down from it: the
+// base rises dpsSpan (life: lifeSpan) times from the first encounter to the last, uncommons are
+// CURVE_U times the base and the boss CURVE_R times, and the boss has BOSS_LIFE times more life on
+// top. A monster's hp and damage are shares of a common encounter's targets at that point: two
+// monsters with hp 0.5 make a common encounter's life, and damage 0.5 is half its DPS (alive the
+// whole fight, against a hero hit by first hits 80% of the time). scripts/difficultyCurve.ts reports
+// how far each encounter is from its targets.
+export const CURVE_DPS_SPAN = 1.66;
+export const CURVE_LIFE_SPAN = 4;
+export const CURVE_U = 1.35;
+export const CURVE_R = 1.6;
+export const BOSS_LIFE = 1.5;
+export function curveTierFactor(tier: EncounterTier, kind: 'dps' | 'life'): number {
+    return tier === 'U' ? CURVE_U : tier === 'R' ? CURVE_R * (kind === 'life' ? BOSS_LIFE : 1) : 1;
+}
+// A common encounter's DPS and life targets at this index. Endless quests start at their base quest's
+// first encounter and grow with their power from there.
+export function curveUnit(quest: QuestDef, index: number): {dps: number, life: number} {
+    const base = quest.endless ? quests[quest.endless.baseKey] : quest;
+    const c = base.curve ?? {dps: 1, life: 1};
+    const last = base.encounters.length - 1;
+    const at = quest.endless ? 0 : Math.min(index, last);
+    const grow = quest.endless ? basePowerAt(quest, index) / basePowerAt(quest, 0) : 1;
+    const step = (span: number) => Math.pow(span, (at - last) / Math.max(1, last));
+    return {
+        dps: c.dps / CURVE_R * step(c.dpsSpan ?? CURVE_DPS_SPAN) * grow,
+        life: c.life / (CURVE_R * BOSS_LIFE) * step(c.lifeSpan ?? CURVE_LIFE_SPAN) * grow,
+    };
+}
+// An encounter's targets: the common targets times its tier's factor.
+export function encounterTargets(quest: QuestDef, index: number): {dps: number, life: number} {
+    const u = curveUnit(quest, index), tier = quest.encounters[index].tier;
+    return {dps: u.dps * curveTierFactor(tier, 'dps'), life: u.life * curveTierFactor(tier, 'life')};
 }
 
 // Endless variants: one per quest, built from that quest's own encounters so each keeps its
@@ -915,6 +942,8 @@ export const ENDLESS_GROWTH = 0.1;
 export const ENDLESS_STEP = 1.2;
 const ENDLESS_LENGTH = 1000;
 // Gentler steps than a normal quest, so a rare is a bump rather than a wall and records spread out.
+// Power only (levels, armor, accuracy, evasion): life and damage follow curveUnit, and the uncommon and
+// rare groups bring their own extra strength.
 export const endlessTierMultiplier: Record<EncounterTier, number> = {C: 1, U: 1.6, R: 2.4};
 export function endlessKey(questKey: string): string {
     return questKey + ':endless';
@@ -936,7 +965,6 @@ function makeEndless(base: QuestDef): QuestDef {
         name: `${base.name}: Endless`,
         description: `How deep can an adventurer get? ${base.name}'s monsters, growing stronger every encounter, with no rewards.`,
         basePower: base.basePower,
-        monsterScale: base.monsterScale,
         growth: ENDLESS_GROWTH,
         stepMultiplier: {every: ENDLESS_PATTERN.length, factor: ENDLESS_STEP},
         tierMultiplier: endlessTierMultiplier,
@@ -1008,7 +1036,8 @@ export function xpMultiplier(heroLevel: number, questLevel: number, modifierCoun
     return Math.max(0, 1 - Math.max(0, over) / xpFalloffLevels(questLevel));
 }
 
-// Baseline monster stats at power 1, before each monster's multipliers.
+// Baseline monster armor, accuracy and evasion at power 1, before each monster's multipliers (hp and
+// damage here are only the gear comparison's reference monster and the ailment threshold).
 export const EVASION_GROWTH = 0.7;
 // Monster accuracy grows slower than power too, so hero evasion can keep chains short.
 export const ACCURACY_GROWTH = 0.5;

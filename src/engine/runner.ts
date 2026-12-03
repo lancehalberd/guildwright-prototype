@@ -4,7 +4,7 @@ import {bloodPactBonus, cursePremium, CLEAVE_SHARE, CLEAVE_LONE_GUARD, COUNTER_D
 import {isPremium, PREMIUM_CHANCE, premiumKey, requireMaterial} from '../data/materials';
 import {kitHit, monsterKit, nextAbility, SPELL_DAMAGE, type KitEntry} from './abilities';
 import {noteDefeated} from './codex';
-import {campaignScale, classPassive, encounterLevel, encounterPower, questXpLevel, ENDLESS_PATTERN, xpMultiplier, EVASION_GROWTH, ACCURACY_GROWTH, monsterBaseline, monsters, questOrder, quests, endlessKey, questTier} from '../data/quests';
+import {curveUnit, classPassive, encounterLevel, encounterPower, questXpLevel, ENDLESS_PATTERN, xpMultiplier, EVASION_GROWTH, ACCURACY_GROWTH, monsterBaseline, monsters, questOrder, quests, endlessKey, questTier} from '../data/quests';
 import {trophyGoldXp} from '../data/trophies';
 import {addLog, addMaterial, getActiveModifiers, getQuestProgress, isQuestUnlocked} from './state';
 import {bossAmbitionFor, records} from './ambitions';
@@ -14,7 +14,7 @@ import {AILMENT_CHANCE, BURN_SHARE, ailmentSeconds, BLEED_SECONDS, MIN_DOT_DPS, 
 import {armorReduce, exposedEvasion, getCachedStats, hitChance, invalidateStats, levelCap, mitigateByType, mitigateDamage, penetrate, rollCritLevels, rollHits, totalXpForLevel} from './stats';
 import {BOLT_CRIT_LEVELS, BOLT_EVERY, BRAMBLE_BLOCK_SHARE, BRAMBLE_SHARE, CAPACITOR_HITS, CAPACITOR_SHOCK_MULT, DEATH_HELD_BYPASS, DRAIN_CAP, DRAIN_STEP, FURNACE_SHARE, HIVE_DAMAGE, NEVER_THERE_DODGE, REBIRTH_BURST, REBIRTH_LIFE, STONE_SKIN, STRIKES_ONCE_MORE, TAILWIND_SECONDS, TAILWIND_SPEED, VENOM_STACKS, WILL_CAP, WILL_EVERY, WILL_STEP, NIGHT_FROST_CHILL, type SignatureKey} from '../data/signatures';
 import {activeRules, corrode, corrosionFactor, corrosionStackChance, erode, erosionStacks, KARMA_DPS, REFLECT_SHARE} from './rules';
-import {RAID_DAMAGE, RAID_HP, raidOfQuest, raids, raidStorm} from '../data/raids';
+import {raidOfQuest, raids, raidStorm} from '../data/raids';
 import {heroRaid, raidNow, tickRaidsAfter, tickRaidsBefore} from './raids';
 // The takenBy key for reflected damage (monster keys never start with a colon).
 export const REFLECT_SOURCE = ':reflect';
@@ -129,62 +129,32 @@ export interface MonsterStats {
     convertTo?: DamageType
 }
 
-// Damage ladder: within a quest, the biggest uncommon hit should be about 1/HIT_STEP of the boss's
-// biggest hit, and the biggest common hit about 1/HIT_STEP of that, so the
-// fights leading up to the boss already hit about as hard as it suggests. Commons and uncommons
-// that fall short deal more damage, ramping in from the first encounter (unchanged) to the full
-// raise at the last uncommon. Nothing is ever lowered, and bosses, ambition bosses and endless
-// quests are left as they are.
-export const HIT_STEP = 1.5;
-const damageScaleCache = new Map<string, number[]>();
-function topHit(quest: QuestDef, index: number, key: string): number {
-    const s = getMonsterStats(quest, index, key, [], false);
-    // Spells count at their pre-SPELL_DAMAGE size, so the ladder stays where it was.
-    return Math.max(0, ...(monsterKit(key) ?? []).map(k => s.damage * s.baseShare * kitHit(k) * (k.damage ?? 1) * (k.hits ?? 1) / (k.spell ? SPELL_DAMAGE : 1)));
-}
-export function encounterDamageScale(quest: QuestDef, index: number): number {
-    if (quest.endless) return 1;
-    let scales = damageScaleCache.get(quest.key);
-    if (!scales) {
-        const enc = quest.encounters;
-        const tops = enc.map((e, i) => Math.max(...e.monsters.map(m => topHit(quest, i, m))));
-        const lastU = enc.map(e => e.tier).lastIndexOf('U');
-        const boss = enc.map(e => e.tier).lastIndexOf('R');
-        const ramp = (i: number) => lastU > 0 ? Math.min(1, i / lastU) : 1;
-        // The raise that brings this tier's biggest (ramped) hit up to `target`, found by bisection.
-        const solve = (tier: string, upTo: number, target: number): number => {
-            const idx = enc.map((e, i) => e.tier === tier && i < upTo ? i : -1).filter(i => i >= 0);
-            const best = (f: number) => Math.max(0, ...idx.map(i => tops[i] * (1 + (f - 1) * ramp(i))));
-            if (!idx.length || best(1) >= target) return 1;
-            let lo = 1, hi = 1;
-            while (best(hi) < target && hi < 64) hi *= 2;
-            for (let k = 0; k < 40; k++) { const mid = (lo + hi) / 2; if (best(mid) < target) lo = mid; else hi = mid; }
-            return hi;
-        };
-        const fU = boss >= 0 ? solve('U', enc.length, tops[boss] / HIT_STEP) : 1;
-        const maxU = Math.max(0, ...enc.map((e, i) => e.tier === 'U' ? tops[i] * (1 + (fU - 1) * ramp(i)) : 0));
-        // Commons after the last uncommon count too, so none of them outhits the uncommons.
-        const fC = lastU >= 0 ? solve('C', boss >= 0 ? boss : enc.length, maxU / HIT_STEP) : 1;
-        scales = enc.map((e, i) => e.tier === 'U' ? 1 + (fU - 1) * ramp(i) : e.tier === 'C' ? 1 + (fC - 1) * ramp(i) : 1);
-        damageScaleCache.set(quest.key, scales);
+// A monster's average damage per attack, as a multiple of its stats' damage: its kit cycled over
+// KIT_TURNS attacks, with attacks landing their chain against a hero hit by first hits CURVE_HIT of
+// the time (hit n+1 at CURVE_HIT / (n + 1)) and spells landing once. Damage per hit is set from it so
+// a monster deals its share of the curve's DPS whatever its attack speed and kit.
+export const CURVE_HIT = 0.8;
+export const CHAIN_HITS = (() => { let p = 1, sum = 0; for (let n = 1; n < 20; n++) { p *= CURVE_HIT / n; sum += p; } return sum; })();
+const KIT_TURNS = 1200;
+const kitFactorCache = new Map<string, number>();
+export function kitDamageFactor(key: string): number {
+    let f = kitFactorCache.get(key);
+    if (f === undefined) {
+        const kit = monsterKit(key);
+        if (!kit?.length) f = CHAIN_HITS;
+        else {
+            let ready: number[] | undefined, bt = 0, total = 0;
+            for (let t = 0; t < KIT_TURNS; t++) {
+                const r = nextAbility(kit, ready, bt);
+                ready = r.ready; bt = r.basicTurn;
+                const k = kit[r.index];
+                total += kitHit(k) * (k.damage ?? 1) * (k.hits ?? 1) * (k.spell ? 1 : CHAIN_HITS);
+            }
+            f = total / KIT_TURNS || CHAIN_HITS;
+        }
+        kitFactorCache.set(key, f);
     }
-    return scales[index] ?? 1;
-}
-
-// Life raise: commons and uncommons have COMMON_HP_SCALE times their life, so the fights before the
-// boss take longer, and each quest's legendary (ambition) boss has LEGENDARY_HP_SCALE times its own,
-// to stand further above the rare boss. Bramble Road eases in from 1x at its first encounter to the
-// full raise at its last common. Rare encounters, rite bosses, summons and endless are unchanged.
-export const COMMON_HP_SCALE = 2;
-export const LEGENDARY_HP_SCALE = 2;
-export function encounterHpScale(quest: QuestDef, index: number, monsterKey: string): number {
-    if (quest.endless) return 1;
-    if (quest.boss?.monster === monsterKey) return LEGENDARY_HP_SCALE;
-    const tier = quest.encounters[index]?.tier;
-    if (tier !== 'C' && tier !== 'U') return 1;
-    if (quest.key !== 'brambleRoad') return COMMON_HP_SCALE;
-    const lastC = quest.encounters.map(e => e.tier).lastIndexOf('C');
-    return 1 + (COMMON_HP_SCALE - 1) * Math.min(1, index / Math.max(1, lastC));
+    return f;
 }
 
 // The average monster hit (before the hero's defenses) across every quest encounter within a level
@@ -230,9 +200,9 @@ export function typicalAttack(level: number): {hit: number, accuracy: number} {
     return out;
 }
 
-// Bramble Road eases in: its first encounter's monsters have half the accuracy, damage and attack
-// speed, rising evenly to full by its final encounter. (Heroes have no base evasion, so a fresh hero's evasion
-// is little more than their DEX.)
+// Bramble Road eases in: its first encounter's monsters have half the accuracy, rising evenly to full
+// by its final encounter. (Heroes have no base evasion, so a fresh hero's evasion is little more than
+// their DEX.) Its damage eases in through its own curve.
 export const OPENING_SCALE = 0.5;
 export function openingScale(quest: QuestDef, index: number, monsterKey: string): number {
     if (quest.key !== 'brambleRoad' || quest.boss?.monster === monsterKey) return 1;
@@ -240,19 +210,15 @@ export function openingScale(quest: QuestDef, index: number, monsterKey: string)
     return OPENING_SCALE + (1 - OPENING_SCALE) * Math.min(1, index / Math.max(1, last));
 }
 
-export function getMonsterStats(quest: QuestDef, encounterIndex: number, monsterKey: string, modifierKeys: string[] = [], ladder = true): MonsterStats {
+export function getMonsterStats(quest: QuestDef, encounterIndex: number, monsterKey: string, modifierKeys: string[] = []): MonsterStats {
     if (quest.raid) return raidMonsterStats(quest.raid, monsterKey);
     const power = encounterPower(quest, encounterIndex);
     const def = monsters[monsterKey];
     const mods = getModifierDefs(quest, modifierKeys);
     const mod = (stat: MonsterModStat, base: number) => applyMods(base, mods.map(m => m.monster[stat]));
-    // Ambition bosses are tuned on their own, against the quest's own final monster.
-    const scale = quest.boss?.monster === monsterKey || mods.some(m => m.rite?.boss === monsterKey) ? 1 : quest.monsterScale ?? 1;
-    // Rare encounters (and the boss fights held there) are never raised.
-    // The ladder is solved on unscaled damage; the opening ease-in applies on top of it.
-    const ladderScale = ladder ? encounterDamageScale(quest, encounterIndex) * openingScale(quest, encounterIndex, monsterKey) : 1;
-    const campaign = campaignScale(quest);
-    const damage = monsterBaseline.damage * power * def.damage * scale * ladderScale * campaign.damage;
+    const unit = curveUnit(quest, encounterIndex);
+    // Damage per hit: the monster's share of the curve's DPS, split over its own attack speed and kit.
+    const damage = unit.dps * def.damage / (def.attacksPerSecond * kitDamageFactor(monsterKey));
     // Added elemental damage is a share of the base hit, on top of it.
     const shares: DamageMap = {...(def.damageTypes ?? {physical: 1})};
     let added = 0;
@@ -270,10 +236,10 @@ export function getMonsterStats(quest: QuestDef, encounterIndex: number, monster
     }
     return {
         name: def.name,
-        hp: Math.round(mod('hp', monsterBaseline.hp * power * def.hp * scale * encounterHpScale(quest, encounterIndex, monsterKey) * campaign.hp)),
+        hp: Math.max(1, Math.round(mod('hp', unit.life * def.hp))),
         damage: mod('damage', damage) * total,
         damageTypes: shares,
-        attacksPerSecond: mod('attacksPerSecond', def.attacksPerSecond * openingScale(quest, encounterIndex, monsterKey)),
+        attacksPerSecond: mod('attacksPerSecond', def.attacksPerSecond),
         armor: mod('armor', monsterBaseline.armor * power * def.armor),
         accuracy: mod('accuracy', monsterBaseline.accuracy * Math.pow(power, ACCURACY_GROWTH) * (def.accuracy ?? 1) * openingScale(quest, encounterIndex, monsterKey)),
         // Evasion grows slower than power so hero accuracy keeps up and multihits stay in reach.
@@ -284,8 +250,8 @@ export function getMonsterStats(quest: QuestDef, encounterIndex: number, monster
     };
 }
 
-// A raid's monsters fight at its home quest's final encounter. The boss has RAID_HP times its
-// lifeShare times the baseline boss's life there and RAID_DAMAGE times its damage per second (data/raids.ts).
+// A raid's monsters fight at its home quest's final encounter. The boss has its raid's own life and
+// DPS (data/raids.ts), dealt as plain hits at its attack speed.
 export const RAID_ADD_LIFE = 0.05;
 const raidStatCache = new Map<string, MonsterStats>();
 function raidMonsterStats(raidKey: string, monsterKey: string): MonsterStats {
@@ -297,8 +263,7 @@ function raidMonsterStats(raidKey: string, monsterKey: string): MonsterStats {
         const last = home.encounters.length - 1;
         stats = getMonsterStats(home, last, monsterKey);
         if (monsterKey === def.boss) {
-            const ref = getMonsterStats(home, last, def.baseline);
-            stats = {...stats, hp: Math.round(ref.hp * RAID_HP * def.lifeShare), damage: ref.damage * ref.attacksPerSecond * RAID_DAMAGE / stats.attacksPerSecond};
+            stats = {...stats, hp: def.life, damage: def.dps / stats.attacksPerSecond};
         } else {
             // A raid boss's adds come in with at least RAID_ADD_LIFE of the boss's life (Chris, v373),
             // after the summon's own life multiplier, so they matter next to it.
@@ -1048,7 +1013,7 @@ function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rn
         encounterEntry()!.seconds += dt;
     }
     // Chill and Shock compare a hit with an average monster's HP at this encounter's level.
-    const threshold = monsterBaseline.hp * encounterPower(quest, activity.encounterIndex) * (quest.monsterScale ?? 1);
+    const threshold = monsterBaseline.hp * encounterPower(quest, activity.encounterIndex);
     // Exploit: burns last twice as long, and chill and shock build to 75%. Increased limits raise both.
     const limits = 1 + tg('increasedAilmentLimits');
     const ailmentBonus: AilmentBonus = {chance: {burn: stats.gear.igniteChance ?? 0, chill: (stats.gear.chillChance ?? 0) + (has('nightFrost') ? NIGHT_FROST_CHILL : 0), shock: stats.gear.shockChance ?? 0}, effect: stats.gear.ailmentEffect ?? 0,
