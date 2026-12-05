@@ -10,6 +10,7 @@
     "sim": "tsx scripts/simulate.ts",
     "farm": "tsx scripts/farm.ts",
     "build:single": "npm run build && node scripts/build-artifact.mjs",
+    "build:artifact": "tsc --noEmit && vite build --mode artifact && node scripts/build-artifact.mjs --split",
     "build:pages": "tsc --noEmit && vite build --mode pages"
   },
   "devDependencies": {

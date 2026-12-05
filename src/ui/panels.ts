@@ -90,6 +90,8 @@ export interface UiState {
     showEquipped?: boolean
     // The merchant offer whose details popover is open (its stock index).
     shopDetail?: number | null
+    // The equipped item whose details popover is open (its slot), on the hero panel.
+    equipDetail?: {hero: string, slot: SlotKey} | null
     // Bench: hide crafted items and base materials above the selected hero's level.
     hideTooHigh?: boolean
     // Dev option: no item icons in the crafted items and equip lists, with larger text instead.
@@ -538,6 +540,10 @@ function adventurerPanel(ctx: Ctx, adventurer: Adventurer): HTMLElement {
                 // Take off without opening the picker.
                 const craftedItem = ref?.kind === 'crafted' ? state.craftedItems.find(c => c.id === ref.id) : undefined;
                 return h('div', {class: 'row memberrow equiprow slotrow'}, pick,
+                    // Details without hovering (phones): the merchant's item card, or a material's card.
+                    // Beside the action buttons, apart from Take off.
+                    item ? h('button', {class: 'btn small info', 'aria-label': `Details of ${item.name}`, title: 'Show this item\'s details',
+                        onclick: (ev: MouseEvent) => { ev.stopPropagation(); if (ref!.kind === 'material') ui.materialDetail = ref!.key; else ui.equipDetail = {hero: adventurer.id, slot}; ctx.refresh(); }}, 'i') : null,
                     item ? h('div', {class: 'equipbtns'},
                         craftedItem ? recipeButton(ctx, craftedItem) : null,
                         h('button', {class: 'btn small', title: `Take off ${item.name}`, 'aria-label': `Take off ${item.name}`, onclick: () => {
@@ -547,6 +553,25 @@ function adventurerPanel(ctx: Ctx, adventurer: Adventurer): HTMLElement {
             }),
         ),
     );
+
+    // Details for one equipped crafted item, in the merchant's card: full stats, level and what it's made of.
+    const detailRef = ui.equipDetail?.hero === adventurer.id ? adventurer.equipment[ui.equipDetail.slot] : undefined;
+    const detailItem = detailRef?.kind === 'crafted' ? state.craftedItems.find(c => c.id === detailRef.id) : undefined;
+    if (ui.equipDetail?.hero === adventurer.id && !detailItem) ui.equipDetail = null;
+    const closeEquipDetail = () => { ui.equipDetail = null; ctx.refresh(); };
+    const equipDetail = detailItem && detailRef ? (() => {
+        const lv = itemLevelRequirement(state, detailRef);
+        return h('div', {class: 'shoppop-back', onclick: (ev: MouseEvent) => { if (ev.target === ev.currentTarget) closeEquipDetail(); }},
+            h('div', {class: 'shoppop', role: 'dialog', 'aria-label': detailItem.name},
+                h('div', {class: 'row'},
+                    h('span', {class: 'rowart'}, craftedArt(detailItem)),
+                    h('div', {class: 'grow'}, h('strong', null, itemNameEl(detailItem)), h('span', {class: 'muted small'}, ` · ${itemTypes[detailItem.itemType].name}`), signatureTag(detailRef), levelTag(lv, adventurer.level)),
+                    h('button', {class: 'dropclose soldclose', 'aria-label': 'Close', title: 'Close', onclick: closeEquipDetail}, '×'),
+                ),
+                h('div', {class: 'mods'}, itemStatsText(resolveItemRef(state, detailRef)?.stats ?? getCraftedItemStats(detailItem))),
+                ...uniqueLines(ctx, detailItem, () => h('div', {class: 'mods'}, 'Made from ', ...madeFromList(ctx, detailItem.base, detailItem.decorations))),
+            ));
+    })() : null;
 
     const passive = heroPassives(adventurer, 'passive small', state);
     const ambitions = adventurer.ambitions ?? [];
@@ -570,6 +595,7 @@ function adventurerPanel(ctx: Ctx, adventurer: Adventurer): HTMLElement {
         h('div', {class: 'herohead'}, heroPortrait(adventurer, 'large'), passive),
         assignment,
         equipList,
+        equipDetail,
         ambitionSection,
         contractsOpen(state) ? contractSection(ctx, adventurer) : null,
         statGrid,

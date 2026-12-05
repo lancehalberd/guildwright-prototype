@@ -1685,6 +1685,7 @@ body.reduce-motion .shopcard.arrive { animation-name: shop-fade; box-shadow: non
 .slotrow .equipname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .equipbtns { display: grid; gap: 3px; flex: none; }
 .equipbtns .btn { padding-top: 1px; padding-bottom: 1px; }
+.equiprow > .info { align-self: center; flex: none; min-width: 28px; margin-right: 6px; }
 .slotrow .equipmods { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; line-height: 1.25; }
 
 /* Painted item type pictures at the left of item rows: the gear picker, crafted items, merchant cards and details. */
