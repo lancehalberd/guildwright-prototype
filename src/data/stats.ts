@@ -23,7 +23,7 @@ const list: StatDef[] = [
     {key: 'increasedMaxHealth', label: 'increased max HP', group: 'life', format: 'percent', description: 'Multiplies max HP.'},
     {key: 'lifeRegen', label: 'life regen/s', group: 'life', format: 'number', scale: 'defenseRating', description: 'HP regained each second, in fights and while resting. Shortens rests.'},
     {key: 'lifeRegenPercent', label: 'of max HP regen/s', group: 'life', format: 'percent', description: 'Share of max HP regained each second, added to life regen.'},
-    {key: 'lifeLeech', label: 'life leech', group: 'life', format: 'percent', description: 'Share of the damage you deal that comes back as HP.'},
+    {key: 'lifeLeech', label: 'life leech', group: 'life', format: 'percent', description: 'Share of the damage you deal that comes back as HP. Within each second, leech past 10% of max HP + max ward heals at half, the next 10% at a quarter, and so on.'},
     {key: 'lifeOnHit', label: 'life on hit', group: 'life', format: 'number', description: 'HP regained each time one of your hits lands.'},
 
     {key: 'armor', label: 'armor', group: 'defense', format: 'number', scale: 'defenseRating', description: 'Reduces physical hits. Each half of a hit covered by armor halves it.'},

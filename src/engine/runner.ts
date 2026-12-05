@@ -1,6 +1,6 @@
 import {challengeModifier, TRIAL_STEP, trialKey, VOID_KEY} from '../data/modifiers';
 import {trophyTotal} from '../data/trophies';
-import {bloodPactBonus, cursePremium, CLEAVE_SHARE, CLEAVE_LONE_GUARD, COUNTER_DAMAGE, EXPLOIT_PER_AILMENT, FURY_PER_MISSING, HEX_PER_SECOND, passiveLevel, RAMPAGE_PER_10, RIPOSTE_CRIT, SIPHON_RESTORE, SPELLWARD_HEAL, type PassiveKey} from '../data/passives';
+import {bloodPactBonus, cursePremium, CLEAVE_SHARE, CLEAVE_LONE_GUARD, COUNTER_DAMAGE, EXPLOIT_PER_AILMENT, FURY_PER_MISSING, HEX_PER_SECOND, passiveLevel, rampageGain, RAMPAGE_DRAIN, RIPOSTE_CRIT, SIPHON_RESTORE, SPELLWARD_HEAL, type PassiveKey} from '../data/passives';
 import {isPremium, PREMIUM_CHANCE, premiumKey, requireMaterial} from '../data/materials';
 import {kitHit, monsterKit, nextAbility, SPELL_DAMAGE, type KitEntry} from './abilities';
 import {noteDefeated} from './codex';
@@ -883,7 +883,6 @@ export function shielded(m: MonsterState, fighting: MonsterState[]): boolean {
 
 // Riposte's crit chance per attack dodged within its window.
 export const RIPOSTE_WINDOW = 2;
-export const RAMPAGE_WINDOW = 4;
 
 function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rng) {
     const activity = adventurer.activity;
@@ -946,11 +945,14 @@ function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rn
     const tg = (key: StatKey) => stats.gear[key] ?? 0;
     const recovery = 1 + tg('increasedRecovery');
     activity.clock = (activity.clock ?? 0) + dt;
+    // Rampage: rage drains toward zero.
+    if (activity.rage) activity.rage *= Math.exp(-dt / RAMPAGE_DRAIN);
     // Spellward: healing past full HP becomes ward, up to twice max ward.
     const spellCap = spellL ? 2 * stats.maxWard : 0;
     // Leech soft cap: life leeched in combat over the last second, against the hero's pool (max HP +
     // max ward). The first RECOVERY_BAND of the pool per second heals in full, the next band at half,
-    // the next at a quarter, and so on, so leech heals no more than twice the band per second.
+    // the next at a quarter, and so on: band n takes 2^n bands of raw leech, so healing grows with the
+    // log of leech (band x log2(1 + raw / band) a second).
     // Other recovery (regen, life on hit, ward gains) isn't capped.
     const recoveryBand = RECOVERY_BAND * (stats.maxHealth + stats.maxWard);
     activity.recovered ??= [];
@@ -1280,7 +1282,7 @@ function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rn
             const newMax = getCachedStats(state, adventurer).maxWard * corrosionFactor(run.corrosion);
             adventurer.ward = Math.min(adventurer.ward ?? 0, spellL ? 2 * newMax : newMax);
         }
-        if (rampageL && taken > 0) (activity.recentHits ??= []).push({at: activity.clock ?? 0, amount: taken});
+        if (rampageL && taken > 0) activity.rage = rampageGain(activity.rage ?? 0, taken, sc('rampage'));
         // Thornheart: the attacker takes part of the blow back.
         if (has('livingBramble') && from && !reflected) {
             const attacker = activity.monsters.find(m => m.slot === slot && m.key === from);
@@ -1365,27 +1367,31 @@ function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rn
     if (riposteL && activity.recentDodges?.length) {
         activity.recentDodges = activity.recentDodges.filter(at => (activity.clock ?? 0) - at <= RIPOSTE_WINDOW);
     }
-    // Rampage: damage taken in the last 4 seconds raises damage and attack speed.
-    if (rampageL) {
-        activity.recentHits = (activity.recentHits ?? []).filter(h => (activity.clock ?? 0) - h.at <= RAMPAGE_WINDOW);
-    }
     // Tempest Quill: recent dodges raise attack speed. Throneheart: the run's fighting time raises damage and speed.
     if (activity.tailwind?.length) activity.tailwind = activity.tailwind.filter(at => (activity.clock ?? 0) - at <= TAILWIND_SECONDS);
     const tailwind = 1 + TAILWIND_SPEED * (activity.tailwind?.length ?? 0);
     const heroWill = has('risingWill') ? 1 + Math.min(WILL_CAP, WILL_STEP * Math.floor((run?.stats?.fightSeconds ?? activity.clock ?? 0) / WILL_EVERY)) : 1;
-    const rampage = () => rampageL ? 1 + RAMPAGE_PER_10 * sc('rampage') * (activity.recentHits ?? []).reduce((sum, h) => sum + h.amount, 0) / 10 : 1;
-    // Blood pact: leech heals over its second. While it flows it counts as regeneration.
+    // Rampage: rage built from damage taken raises damage and attack speed.
+    const rampage = () => rampageL ? 1 + (activity.rage ?? 0) : 1;
+    // Blood pact: leech and life on hit heal over their second. While they flow they count as
+    // regeneration, leech only after its soft cap (as a steady rate against one band a second), so
+    // the bonus grows with the log of damage instead of its square root.
+    let leechRate = 0, onHitRate = 0;
     if (activity.leechPool?.length) {
-        let flowing = 0;
-        for (const part of activity.leechPool) flowing += part.perSecond * Math.min(dt, part.left);
-        const healed = healHero(flowing, true);
-        if (rs) rs.healed.leech += healed;
+        let flowingLeech = 0, flowingOnHit = 0;
+        for (const part of activity.leechPool) {
+            const flow = part.perSecond * Math.min(dt, part.left);
+            if (part.onHit) { flowingOnHit += flow; onHitRate += part.perSecond; } else { flowingLeech += flow; leechRate += part.perSecond; }
+        }
+        const healedLeech = healHero(flowingLeech, true);
+        const healedOnHit = healHero(flowingOnHit);
+        if (rs) { rs.healed.leech += healedLeech; rs.healed.onHit += healedOnHit; }
         for (const part of activity.leechPool) part.left -= dt;
         activity.leechPool = activity.leechPool.filter(part => part.left > 0);
     }
     const bloodBonus = () => {
         if (!bloodL || lifeless) return 1;
-        const perSecond = stats.lifeRegen + (activity.leechPool ?? []).reduce((sum, part) => sum + part.perSecond, 0);
+        const perSecond = stats.lifeRegen + softCapRecovery(leechRate * recovery, 0, recoveryBand) / recovery + onHitRate;
         return 1 + bloodPactBonus(sc('bloodPact'), perSecond);
     };
     // One attack. A free one (Counterstrike) works like any other attack, swinging the next weapon,
@@ -1523,11 +1529,13 @@ function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rn
             }
             // Leech counts only damage the monster had left to lose.
             const effective = Math.min(dealt, Math.max(0, target.hp));
-            const onHit = healHero(stats.lifeOnHit);
-            let leech = 0;
+            let onHit = 0, leech = 0;
             if (bloodL) {
+                // Blood pact: all of it heals over the next second instead.
                 if (!lifeless && stats.lifeLeech * effective > 0) (activity.leechPool ??= []).push({perSecond: stats.lifeLeech * effective, left: 1});
+                if (!lifeless && stats.lifeOnHit > 0) (activity.leechPool ??= []).push({perSecond: stats.lifeOnHit, left: 1, onHit: true});
             } else {
+                onHit = healHero(stats.lifeOnHit);
                 leech = healHero(stats.lifeLeech * effective, true);
             }
             if (rs) {

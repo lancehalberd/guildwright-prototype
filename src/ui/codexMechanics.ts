@@ -60,7 +60,8 @@ export const articles: Article[] = [
         `[[stat:ailmentEffect]], [[stat:increasedAilmentChance]] and [[stat:increasedAilmentLimits]] strengthen yours; [[stat:reducedAilmentEffectTaken]] and [[stat:avoidAilmentChance]] protect against theirs.`,
     ]},
     {key: 'life', title: 'Life, regen and rest', body: [
-        `[[stat:maxHealth|Max HP]] grows with level and Str. [[stat:lifeRegen|Regen]] heals every second, [[stat:lifeLeech|leech]] heals a share of damage dealt over time, and [[stat:lifeOnHit|life on hit]] heals per hit landed.`,
+        `[[stat:maxHealth|Max HP]] grows with level and Str. [[stat:lifeRegen|Regen]] heals every second, [[stat:lifeLeech|leech]] heals a share of damage dealt, and [[stat:lifeOnHit|life on hit]] heals per hit landed.`,
+        `Leech falls off when it comes fast. Each second, leech up to 10% of max HP + max ward heals in full, the next 10% at half, the next at a quarter, and so on: each further 10% takes twice as much leech as the one before. Regen, life on hit and ward gains don't fall off.`,
         `Between encounters heroes rest back to full; more regen makes rests shorter. A defeated hero recovers at the guild, or pays gold to recover at once, and auto recover can spend gold on it for them.`,
     ]},
     {key: 'ward', title: 'Ward', body: [

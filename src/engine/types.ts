@@ -451,14 +451,14 @@ export type Activity =
         summonedCount?: number,
         // Seconds left in the pause after the last monster falls, before moving on.
         ending?: number,
-        // Seconds since the encounter started (Rampage's window).
+        // Seconds since the encounter started.
         clock?: number,
         // Counterstrike: free attacks earned by blocks, made at the next chance.
         counters?: number,
-        // Rampage: damage the hero took recently, with when.
-        recentHits?: {at: number, amount: number}[],
+        // Rampage: rage from damage taken (bonus damage and attack speed as a fraction), draining over time.
+        rage?: number,
         // Blood pact: leech still to be recovered, each part over its remaining seconds.
-        leechPool?: {perSecond: number, left: number}[],
+        leechPool?: {perSecond: number, left: number, onHit?: boolean}[],
         // Signature effects (data/signatures.ts): Tempest Quill's recent dodges, Hiveheart's free
         // attacks to make, Overseer's Seal's stored damage, Herald's Thunderbolt's attack count,
         // Stormvein Heart's charge and the lightning hits building it.

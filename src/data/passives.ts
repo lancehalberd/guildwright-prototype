@@ -39,7 +39,18 @@ export const COUNTER_DAMAGE = 0.5;
 export const COUNTER_MAX_BLOCK = 0.05;
 export const EXPLOIT_PER_AILMENT = 0.2;
 export const BLOOD_PACT_MORE = 0.1;
-export const RAMPAGE_PER_10 = 0.01;
+// Rampage rage: each RAMPAGE_DAMAGE damage taken adds +1% (times the passive's scale), divided by
+// (1 + rage)^2, and rage drains by 1/RAMPAGE_DRAIN of itself per second.
+// Steady state: about +15% at 25 damage taken per second, +47% at 125, +139% at 1,000, +367% at 10,000.
+export const RAMPAGE_DAMAGE = 5;
+export const RAMPAGE_DRAIN = 4;
+// Rage after taking `damage`, integrated exactly so one big hit gains the same as many small ones:
+// d(rage)/d(damage) = c / (1 + rage)^2, so (1 + rage)^3 grows by 3c per damage.
+export function rampageGain(rage: number, damage: number, scale: number): number {
+    const c = 0.01 / RAMPAGE_DAMAGE * scale;
+    if (c <= 0 || damage <= 0) return rage;
+    return Math.cbrt((1 + rage) ** 3 + 3 * c * damage) - 1;
+}
 export const DEADEYE_CRIT_MULTI = 0.2;
 export const HEX_PER_SECOND = 0.04;
 
@@ -76,16 +87,16 @@ export const passives: Record<PassiveKey, PassiveDef> = {
     exploit: {key: 'exploit', name: 'Exploit',
         text: s => `Hits deal +${pc(EXPLOIT_PER_AILMENT * s)} damage for each different ailment on the target, up to +${pc(3 * EXPLOIT_PER_AILMENT * s)}. Your burns last twice as long, and your chill and shock can build to 75% instead of 50%.`},
     bloodPact: {key: 'bloodPact', name: 'Blood pact',
-        text: s => `You have 5% life leech. Each attack costs 2% of current HP. Life leech heals over 1 second instead of at once. You deal +${pc(BLOOD_PACT_MORE * s)} more damage at 1 HP regenerated per second, leech included, and the bonus doubles each time your regeneration quadruples (+${pc(2 * BLOOD_PACT_MORE * s)} at 4/s, +${pc(10 * BLOOD_PACT_MORE * s)} at 100/s, +${pc(20 * BLOOD_PACT_MORE * s)} at 400/s).`},
+        text: s => `You have 5% life leech. Each attack costs 2% of current HP. Instant healing (life leech and life on hit) heals over 1 second instead. You deal +${pc(BLOOD_PACT_MORE * s)} more damage at 1 HP regenerated per second, healing over time included, and the bonus doubles each time your regeneration quadruples (+${pc(2 * BLOOD_PACT_MORE * s)} at 4/s, +${pc(10 * BLOOD_PACT_MORE * s)} at 100/s, +${pc(20 * BLOOD_PACT_MORE * s)} at 400/s).`},
     rampage: {key: 'rampage', name: 'Rampage',
-        text: s => `+${pc(RAMPAGE_PER_10 * s)} damage and attack speed for every 10 damage taken in the last 4 seconds.`},
+        text: s => `Taking damage builds rage: +${pc(0.01 * s)} damage and attack speed per ${RAMPAGE_DAMAGE} damage taken, slowing as rage grows. Rage fades over about ${RAMPAGE_DRAIN} seconds.`},
     deadeye: {key: 'deadeye', name: 'Deadeye',
         text: s => `All the hits of an attack land as one combined hit, with +${pc(DEADEYE_CRIT_MULTI * s)} crit multiplier. Each hit still rolls its own crit, and if any hit rolls an ailment, the combined hit inflicts it.`},
     hex: {key: 'hex', name: 'Hex',
         text: s => `Monsters deal ${pc(HEX_PER_SECOND * s)} less damage and take ${pc(HEX_PER_SECOND * s)} more for each second of ailments left on them, adding burn, chill and shock. They deal at most 80% less.`},
 };
 
-// Blood pact: more damage by the square root of HP regenerated per second (leech included), so the
+// Blood pact: more damage by the square root of HP regenerated per second (leech after its soft cap, and life on hit, included), so the
 // bonus doubles each time regeneration quadruples. `scale` is the passive's effect scale.
 export function bloodPactBonus(scale: number, regenPerSecond: number): number {
     return BLOOD_PACT_MORE * scale * Math.sqrt(Math.max(0, regenPerSecond));
