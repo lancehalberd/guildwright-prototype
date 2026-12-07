@@ -64,6 +64,11 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     let mouse: {x: number, y: number} | null = null;
     let mouseDown = false;
     let stick: {id: number, ox: number, oy: number, x: number, y: number} | null = null;
+    // The touch stick: full speed this many css pixels from its centre, nothing inside the dead zone
+    // (a share of that). Past full speed the centre follows the finger, so reversing always takes
+    // the same short distance.
+    const STICK_RADIUS = 28;
+    const STICK_DEAD = 0.15;
 
     const heroImg = loadImage(heroSpriteUrl(hero));
     const monsterImgs = new Map<string, HTMLImageElement | null>();
@@ -201,7 +206,11 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     };
     const onPointerMove = (event: PointerEvent) => {
         if (event.pointerType === 'touch') {
-            if (stick && stick.id === event.pointerId) { stick.x = event.clientX; stick.y = event.clientY; }
+            if (stick && stick.id === event.pointerId) {
+                stick.x = event.clientX; stick.y = event.clientY;
+                const dx = stick.x - stick.ox, dy = stick.y - stick.oy, d = Math.hypot(dx, dy);
+                if (d > STICK_RADIUS) { stick.ox = stick.x - dx / d * STICK_RADIUS; stick.oy = stick.y - dy / d * STICK_RADIUS; }
+            }
             return;
         }
         mouse = toArena(event.clientX, event.clientY);
@@ -222,10 +231,10 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             const target = arena.result === 'fighting' ? nearestMonster(arena) : undefined;
             let moveX = 0, moveY = 0;
             if (stick) {
-                // Full speed at 50 css pixels from where the finger landed.
-                moveX = (stick.x - stick.ox) / 50;
-                moveY = (stick.y - stick.oy) / 50;
-                if (Math.hypot(moveX, moveY) < 0.12) moveX = moveY = 0;
+                // Speed rises from the dead zone's edge to full at STICK_RADIUS.
+                const dx = stick.x - stick.ox, dy = stick.y - stick.oy, d = Math.hypot(dx, dy) / STICK_RADIUS;
+                const speed = Math.max(0, Math.min(1, (d - STICK_DEAD) / (1 - STICK_DEAD)));
+                if (speed > 0) { moveX = dx / (d * STICK_RADIUS) * speed; moveY = dy / (d * STICK_RADIUS) * speed; }
             }
             return {moveX, moveY, aimX: target?.x ?? null, aimY: target?.y ?? null, fire: !!target};
         }
@@ -501,9 +510,9 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         if (stick) {
             const o = toArena(stick.ox, stick.oy), p = toArena(stick.x, stick.y);
             ctx.strokeStyle = 'rgba(255,255,255,0.3)'; ctx.lineWidth = 2;
-            ctx.beginPath(); ctx.arc(o.x, o.y, 50 / scale, 0, Math.PI * 2); ctx.stroke();
+            ctx.beginPath(); ctx.arc(o.x, o.y, STICK_RADIUS / scale, 0, Math.PI * 2); ctx.stroke();
             ctx.fillStyle = 'rgba(255,255,255,0.3)';
-            ctx.beginPath(); ctx.arc(p.x, p.y, 16 / scale, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(p.x, p.y, 12 / scale, 0, Math.PI * 2); ctx.fill();
         }
     }
 
