@@ -4,8 +4,10 @@
 // uncommon rooms) bank the pack and restore the hero; a clear banks everything; a defeat loses the
 // unbanked pack.
 //
-// Rewards per room are the auto-battle's per encounter (engine/runner.ts winEncounter): one roll of
-// the room tier's pool with the premium chance, plus gold and XP. A real run writes them to the
+// Rewards: gold and XP per room are the auto-battle's per encounter (engine/runner.ts winEncounter).
+// Materials are more generous by hand: each monster of a pack of n drops a bag with chance 1/n,
+// one roll of the room tier's pool with the premium chance, and a room that dropped nothing still
+// drops one when cleared. (The auto-battle stays at one roll per encounter.) A real run writes them to the
 // save when banked and wounds the hero on a defeat; a practice run writes nothing.
 import {PREMIUM_CHANCE, premiumKey, requireMaterial} from '../data/materials';
 import {cursePremium} from '../data/passives';
@@ -56,6 +58,8 @@ export interface RiftRun {
     // Sent home (written to the save on a real run).
     banked: Haul
     bags: Bag[]
+    // Material bags dropped in this room so far.
+    roomDrops: number
     door: {x: number, y: number, shrine: boolean} | null
     // After the early common rooms, a way back to the guild that banks the pack.
     exit: {x: number, y: number} | null
@@ -95,7 +99,7 @@ export function createRun(state: GameState, hero: Adventurer, questKey: string, 
     return {
         state, hero, questKey, room, danger, real, seed, weapon, gear,
         arena: createArena(state, hero, questKey, room, {seed, danger, weapon, gear}),
-        pack: emptyHaul(), banked: emptyHaul(), bags: [], door: null, exit: null, result: 'running', clock: 0, notes: [],
+        pack: emptyHaul(), banked: emptyHaul(), bags: [], roomDrops: 0, door: null, exit: null, result: 'running', clock: 0, notes: [],
     };
 }
 
@@ -110,7 +114,31 @@ function rollPool(pool: PoolEntry[], rng: () => number): {entry: PoolEntry, amou
     return {entry, amount: entry.min};
 }
 
-// One room's rewards, as the auto-battle gives for that encounter.
+// One roll of the room tier's pool, with the premium chance.
+function rollLoot(run: RiftRun): Loot[] {
+    const quest = quests[run.questKey];
+    const tier = quest.encounters[run.room].tier;
+    const rng = run.arena.rng;
+    const loot: Loot[] = [];
+    const {entry, amount} = rollPool(quest.pools[tier], rng);
+    let premium = 0;
+    if (!requireMaterial(entry.material).keyItem) for (let i = 0; i < amount; i++) if (rng() < PREMIUM_CHANCE * (1 + cursePremium(run.hero))) premium++;
+    if (amount - premium > 0) loot.push({material: entry.material, amount: amount - premium, tier, premium: false, base: entry.material});
+    if (premium > 0) loot.push({material: premiumKey(entry.material), amount: premium, tier, premium: true, base: entry.material});
+    return loot;
+}
+
+// A monster fell: a pack of n drops about one bag between them. Summons and shards don't drop.
+function killDrop(run: RiftRun, kill: {x: number, y: number, parent?: number}) {
+    if (kill.parent !== undefined) return;
+    if (run.arena.rng() >= 1 / run.arena.pack) return;
+    const tier = quests[run.questKey].encounters[run.room].tier;
+    run.bags.push({x: kill.x, y: kill.y, tier, loot: rollLoot(run), gold: 0, xp: 0});
+    run.roomDrops++;
+}
+
+// The room's gold and XP as the auto-battle gives for that encounter, plus a guaranteed material
+// if no monster dropped one.
 function roomRewards(run: RiftRun): Bag {
     const {state, hero, arena} = run;
     const quest = quests[run.questKey];
@@ -121,14 +149,9 @@ function roomRewards(run: RiftRun): Bag {
     const trophy = trophyGoldXp(state);
     const xp = Math.floor(4 * power * count * (1 + trophy.xp) * xpMultiplier(hero.level, questXpLevel(quest), 0));
     const gold = Math.round((1.5 * power * count + rng() * 2) * (1 + trophy.gold));
-    const loot: Loot[] = [];
-    const {entry, amount} = rollPool(quest.pools[encounter.tier], rng);
-    let premium = 0;
-    if (!requireMaterial(entry.material).keyItem) for (let i = 0; i < amount; i++) if (rng() < PREMIUM_CHANCE * (1 + cursePremium(hero))) premium++;
-    if (amount - premium > 0) loot.push({material: entry.material, amount: amount - premium, tier: encounter.tier, premium: false, base: entry.material});
-    if (premium > 0) loot.push({material: premiumKey(entry.material), amount: premium, tier: encounter.tier, premium: true, base: entry.material});
+    const loot = run.roomDrops ? [] : rollLoot(run);
     const at = arena.lastKill ?? {x: arena.w / 2, y: arena.h / 2};
-    return {x: at.x, y: at.y, tier: encounter.tier, loot, gold, xp};
+    return {x: at.x, y: at.y + (run.roomDrops ? 18 : 0), tier: encounter.tier, loot, gold, xp};
 }
 
 function addHaul(to: Haul, from: Haul) {
@@ -177,6 +200,7 @@ function nextRoom(run: RiftRun) {
     run.room++;
     run.arena = createArena(state, hero, run.questKey, run.room, {seed: run.seed + run.room * 7919, danger: run.danger, hp, ward: stats.maxWard * (run.gear ?? 1), weapon: run.weapon, gear: run.gear});
     run.bags = [];
+    run.roomDrops = 0;
     run.door = null;
     run.exit = null;
     run.notes.push(`Room ${run.room + 1}`);
@@ -188,6 +212,8 @@ export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
     const wasFighting = arena.result === 'fighting';
     stepArena(arena, input, dt);
     if (wasFighting) run.clock += dt;
+    for (const kill of arena.kills) killDrop(run, kill);
+    arena.kills = [];
     if (arena.result === 'lost') {
         run.result = 'lost';
         if (run.real) {
@@ -197,6 +223,16 @@ export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
         run.pack = emptyHaul();
         return;
     }
+    // Bags can be picked up mid-fight.
+    const {hero} = arena;
+    for (const b of run.bags) {
+        if (Math.hypot(b.x - hero.x, b.y - hero.y) < BAG_RADIUS + HERO_RADIUS + 6) {
+            addHaul(run.pack, b);
+            run.notes.push(b.loot.map(l => `+${l.amount} ${requireMaterial(l.material).name}`).concat(b.gold ? [`+${b.gold} gold`] : []).join(', '));
+            b.loot = []; b.gold = 0; b.xp = 0;
+        }
+    }
+    run.bags = run.bags.filter(b => b.loot.length || b.gold || b.xp);
     if (arena.result !== 'won') return;
     if (!run.door) {
         run.bags.push(roomRewards(run));
@@ -204,15 +240,6 @@ export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
         run.door = {x: arena.w - 24, y: arena.h / 2, shrine: CHECKPOINTS.includes(run.room) || run.room === quest.encounters.length - 1};
         if (RETURN_ROOMS.includes(run.room) && run.room < quest.encounters.length - 1) run.exit = {x: 24, y: arena.h / 2};
     }
-    const {hero} = arena;
-    for (const b of run.bags) {
-        if (Math.hypot(b.x - hero.x, b.y - hero.y) < BAG_RADIUS + HERO_RADIUS + 6) {
-            addHaul(run.pack, b);
-            run.notes.push(b.loot.map(l => `+${l.amount} ${requireMaterial(l.material).name}`).concat(`+${b.gold} gold`).join(', '));
-            b.loot = []; b.gold = 0; b.xp = 0;
-        }
-    }
-    run.bags = run.bags.filter(b => b.loot.length || b.gold || b.xp);
     if (run.exit && Math.hypot(run.exit.x - hero.x, run.exit.y - hero.y) < DOOR_RADIUS + HERO_RADIUS) {
         // Home with what you carry.
         if (run.real) getQuestProgress(run.state, run.questKey).bestEncounter = Math.max(getQuestProgress(run.state, run.questKey).bestEncounter, run.room);

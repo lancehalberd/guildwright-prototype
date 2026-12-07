@@ -275,6 +275,8 @@ export interface Arena {
     danger: number
     // Where the last monster fell, for the room's loot.
     lastKill?: {x: number, y: number}
+    // Monsters that fell this step, for loot (summons and shards carry their caller's id).
+    kills: {key: string, x: number, y: number, parent?: number}[]
     clock: number
     questKey: string
     encounterIndex: number
@@ -429,7 +431,7 @@ export function createArena(state: GameState, hero: Adventurer, questKey = 'bram
     return {
         rng, seed, w, h, pack, danger, clock: 0, questKey, encounterIndex, heroId: hero.id, stats, strikes,
         hero: {x: 110, y: h / 2, hp: Math.min(stats.maxHealth, options.hp ?? stats.maxHealth), ward: Math.min(stats.maxWard, options.ward ?? stats.maxWard), cooldown: 0, aim: 0, exposed: 0, ailments: {}, strike: 0, hurt: 9, vx: 0, vy: 0},
-        monsters, shots: [], bullets: [], hazards: [], flashes: [], emitters: [], events: [], result: 'fighting', monsterStats, locks: {},
+        monsters, shots: [], bullets: [], hazards: [], flashes: [], emitters: [], events: [], result: 'fighting', monsterStats, locks: {}, kills: [],
         ailmentThreshold: monsterBaseline.hp * encounterPower(quest, encounterIndex),
         ailmentBonus: {chance: {burn: g('igniteChance'), chill: g('chillChance'), shock: g('shockChance')}, effect: g('ailmentEffect')},
         nextId: id,
@@ -512,8 +514,12 @@ function hurtMonster(arena: Arena, m: MonsterBody, amount: number): number {
     const next = at?.[m.thresholds];
     if (shatter && next !== undefined) dmg = Math.min(dmg, Math.max(0, m.hp - next * m.maxHp));
     const dealt = Math.min(dmg, Math.max(0, m.hp));
+    const alive = m.hp > 0;
     m.hp -= dmg;
-    if (m.hp <= 0) arena.lastKill = {x: m.x, y: m.y};
+    if (alive && m.hp <= 0) {
+        arena.lastKill = {x: m.x, y: m.y};
+        arena.kills.push({key: m.key, x: m.x, y: m.y, parent: m.parent});
+    }
     while (m.hp > 0 && at && m.thresholds < at.length && m.hp <= at[m.thresholds] * m.maxHp + 1e-6) {
         m.thresholds++;
         if (shatter) spawnNear(arena, m, shatter.shard, shatter.count, 1, `${def.name} shatters`);
