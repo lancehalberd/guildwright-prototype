@@ -15,8 +15,7 @@ import {BLEED_SECONDS, BLIND_CAP, blindFactor, BURN_SECONDS, CHILL_CAP, GALE_CAP
 import {encounterLineup, getMonsterStats, kitDamageFactor, type MonsterStats} from '../engine/runner';
 import {exposedEvasion, getCachedStats, hitChance, hitRating, mitigateByType, mitigateDamage, penetrate, resolveItemRef, rollCritLevels, type AdventurerStats} from '../engine/stats';
 import type {AbilityAilment, Adventurer, Ailments, DamageMap, DamageType, Element, GameState, ItemTypeKey} from '../engine/types';
-import {nextAbility} from '../engine/abilities';
-import {monsterPlan, ZONE_PATTERNS, type Attack, type MonsterPlan} from './patterns';
+import {HOLD_DISTANCE, monsterPlan, ZONE_PATTERNS, type Attack, type MonsterPlan} from './patterns';
 
 export const TICK = 1 / 60;
 // The largest room (the boss arena). Each room's size comes from its encounter tier: commons fight
@@ -137,8 +136,11 @@ export interface MonsterBody {
     maxHp: number
     radius: number
     phase: MonsterPhase
-    // Seconds until its next turn.
-    turn: number
+    // Seconds until its next regular attack, and which one is next.
+    regular: number
+    regularIndex: number
+    // Seconds until each ability is ready.
+    cooldowns: number[]
     // Seconds left in the current phase.
     timer: number
     // The attack it is winding up, casting or lunging with.
@@ -152,13 +154,8 @@ export interface MonsterBody {
     struck: boolean
     // Seconds since it last took a hit, for the hit flash.
     hurt: number
-    // Its kit's cooldowns and basic rotation.
-    ready?: number[]
-    basicTurn: number
     // Circling direction for keeping distance.
     strafe: 1 | -1
-    // Seconds until its secondary attack.
-    harass: number
     ailments: Ailments
     // Buffs, each with seconds left.
     guard?: {amount: number, t: number}
@@ -295,6 +292,8 @@ export interface Arena {
     result: 'fighting' | 'won' | 'lost'
     // Monster stats by key, already divided for the pack, with their pattern plans.
     monsterStats: Record<string, MonsterInfo>
+    // Clock time until which each monster kind's ability (key:index) is locked for its pack.
+    locks: Record<string, number>
     // Chill and shock on monsters compare a hit with this (an average monster's life here).
     ailmentThreshold: number
     ailmentBonus: AilmentBonus
@@ -333,7 +332,13 @@ export function heroStrikes(state: GameState, hero: Adventurer, stats: Adventure
     return [{kind: kinds[0] ?? 'unarmed', damage: stats.damage, attacksPerSecond: stats.attacksPerSecond}];
 }
 
-const SPAWN_SPEED = {melee: 100, ranged: 80};
+// Opening timers: the regular attack soon, each ability somewhere in its first cooldown (at least
+// two seconds in), so a room doesn't open with every charge at once.
+function attackTimers(plan: MonsterPlan, rng: Rng): Pick<MonsterBody, 'regular' | 'regularIndex' | 'cooldowns'> {
+    return {regular: 0.6 + rng() * plan.regularEvery, regularIndex: 0, cooldowns: plan.abilities.map(a => 2 + rng() * a.cooldown)};
+}
+// Monsters of one kind share a short lockout on each ability, so a pack staggers its charges.
+export const PACK_LOCK = [0.5, 1];
 
 // A monster's arena stats for this room: life and damage split over the pack.
 function monsterInfo(questKey: string, encounterIndex: number, key: string, pack: number, danger: number): MonsterInfo {
@@ -351,6 +356,38 @@ export interface ArenaOptions {
     // Life and ward carried in from the last room (a run); missing = full.
     hp?: number
     ward?: number
+    // Test loadout (practice only): fight with this weapon instead, and/or with gear this many
+    // times as strong (damage, life, armor, evasion, accuracy and ward scaled together).
+    weapon?: TestWeapon
+    gear?: number
+}
+
+export type TestWeapon = WeaponKind | 'dualSword' | 'dualDagger' | 'dualAxe' | 'dualWand';
+export const TEST_WEAPONS: TestWeapon[] = ['sword', 'axe', 'dagger', 'wand', 'greatsword', 'bow', 'staff', 'unarmed', 'dualSword', 'dualDagger', 'dualAxe', 'dualWand'];
+
+// Swaps the hero's strikes for another weapon at the same gear power: damage scales by the weapon
+// types' damage multipliers and speed by their attack speeds; dual wielding swings at 1.5x pace.
+function testStrikes(strikes: HeroStrike[], weapon: TestWeapon): HeroStrike[] {
+    const base = strikes[0];
+    const mult = (k: WeaponKind) => k === 'unarmed' ? 1 : itemTypes[k].damageMultiplier ?? 1;
+    const aps = (k: WeaponKind) => k === 'unarmed' ? 1 : itemTypes[k].attacksPerSecond ?? 1;
+    const speedBonus = base.attacksPerSecond / aps(base.kind);
+    const make = (kind: WeaponKind, pace = 1): HeroStrike => ({
+        kind,
+        damage: Object.fromEntries(Object.entries(base.damage).map(([t, v]) => [t, v * mult(kind) / mult(base.kind)])) as HeroStrike['damage'],
+        attacksPerSecond: aps(kind) * speedBonus * pace,
+    });
+    if (weapon.startsWith('dual')) {
+        const kind = weapon.slice(4).toLowerCase() as WeaponKind;
+        return [make(kind, 1.5), make(kind, 1.5)];
+    }
+    return [make(weapon as WeaponKind)];
+}
+
+function scaleStats(stats: AdventurerStats, gear: number): AdventurerStats {
+    if (gear === 1) return stats;
+    return {...stats, damage: Object.fromEntries(Object.entries(stats.damage).map(([t, v]) => [t, v * gear])) as AdventurerStats['damage'],
+        maxHealth: stats.maxHealth * gear, armor: stats.armor * gear, evasion: stats.evasion * gear, accuracy: stats.accuracy * gear, maxWard: stats.maxWard * gear};
 }
 
 export function createArena(state: GameState, hero: Adventurer, questKey = 'brambleRoad', encounterIndex = 0, options: ArenaOptions = {}): Arena {
@@ -358,7 +395,12 @@ export function createArena(state: GameState, hero: Adventurer, questKey = 'bram
     const seed = options.seed ?? Date.now() % 1e9;
     const danger = options.danger ?? 1;
     const rng = seeded(seed);
-    const stats = getCachedStats(state, hero);
+    const gear = options.gear ?? 1;
+    const baseStats = getCachedStats(state, hero);
+    const stats = scaleStats(baseStats, gear);
+    let strikes = heroStrikes(state, hero, baseStats);
+    if (gear !== 1) strikes = strikes.map(s => ({...s, damage: Object.fromEntries(Object.entries(s.damage).map(([t, v]) => [t, v * gear])) as HeroStrike['damage']}));
+    if (options.weapon) strikes = testStrikes(strikes, options.weapon);
     const tier = quest.encounters[encounterIndex].tier;
     const pack = PACK[tier];
     const {w, h} = ROOM_SIZE[tier];
@@ -377,17 +419,17 @@ export function createArena(state: GameState, hero: Adventurer, questKey = 'bram
                 x: w - 90 - rng() * 100,
                 y: h * (k + 0.5) / n + (rng() - 0.5) * 30,
                 hp: monsterStats[key].hp, maxHp: monsterStats[key].hp,
-                radius: big ? 26 : 15, phase: 'move', turn: 0.8 + rng() * 1.2, timer: 0, dx: 0, dy: 0, tx: 0, ty: 0,
-                struck: false, hurt: 9, basicTurn: 0, strafe: rng() < 0.5 ? 1 : -1, ailments: {}, ward: 0,
-                harass: 1.2 + rng() * 1.5, age: 0, thresholds: 0,
+                radius: big ? 26 : 15, phase: 'move', timer: 0, dx: 0, dy: 0, tx: 0, ty: 0,
+                struck: false, hurt: 9, strafe: rng() < 0.5 ? 1 : -1, ailments: {}, ward: 0, age: 0, thresholds: 0,
+                ...attackTimers(monsterStats[key].plan, rng),
             });
         }
     });
     const g = (k: keyof AdventurerStats['gear']) => stats.gear[k] ?? 0;
     return {
-        rng, seed, w, h, pack, danger, clock: 0, questKey, encounterIndex, heroId: hero.id, stats, strikes: heroStrikes(state, hero, stats),
+        rng, seed, w, h, pack, danger, clock: 0, questKey, encounterIndex, heroId: hero.id, stats, strikes,
         hero: {x: 110, y: h / 2, hp: Math.min(stats.maxHealth, options.hp ?? stats.maxHealth), ward: Math.min(stats.maxWard, options.ward ?? stats.maxWard), cooldown: 0, aim: 0, exposed: 0, ailments: {}, strike: 0, hurt: 9, vx: 0, vy: 0},
-        monsters, shots: [], bullets: [], hazards: [], flashes: [], emitters: [], events: [], result: 'fighting', monsterStats,
+        monsters, shots: [], bullets: [], hazards: [], flashes: [], emitters: [], events: [], result: 'fighting', monsterStats, locks: {},
         ailmentThreshold: monsterBaseline.hp * encounterPower(quest, encounterIndex),
         ailmentBonus: {chance: {burn: g('igniteChance'), chill: g('chillChance'), shock: g('shockChance')}, effect: g('ailmentEffect')},
         nextId: id,
@@ -490,8 +532,9 @@ function spawnNear(arena: Arena, m: MonsterBody, key: string, count: number, hpS
         arena.monsters.push({
             id: arena.nextId++, key, parent: m.id,
             x: Math.max(20, Math.min(arena.w - 20, m.x + Math.cos(a) * (m.radius + 30))), y: Math.max(20, Math.min(arena.h - 20, m.y + Math.sin(a) * (m.radius + 30))),
-            hp, maxHp: hp, radius: 15, phase: 'move', turn: 1 + arena.rng(), timer: 0, dx: 0, dy: 0, tx: 0, ty: 0,
-            struck: false, hurt: 9, basicTurn: 0, strafe: arena.rng() < 0.5 ? 1 : -1, ailments: {}, ward: 0, harass: 1.5 + arena.rng(), age: 0, thresholds: 0,
+            hp, maxHp: hp, radius: 15, phase: 'move', timer: 0, dx: 0, dy: 0, tx: 0, ty: 0,
+            struck: false, hurt: 9, strafe: arena.rng() < 0.5 ? 1 : -1, ailments: {}, ward: 0, age: 0, thresholds: 0,
+            ...attackTimers(info.plan, arena.rng),
         });
     }
     arena.events.push({kind: 'ailment', x: m.x, y: m.y - m.radius - 30, text, color: '#ffa8a8'});
@@ -809,7 +852,7 @@ function useBuff(arena: Arena, m: MonsterBody, attack: Attack) {
     const info = arena.monsterStats[m.key];
     const T = 1 / Math.max(0.1, info.attacksPerSecond);
     if (attack.heal) {
-        const gain = Math.min(m.maxHp - m.hp, attack.heal * m.maxHp * info.plan.turnSeconds / T);
+        const gain = Math.min(m.maxHp - m.hp, attack.heal * m.maxHp);
         m.hp += gain;
         if (gain > 0) arena.events.push({kind: 'heal', x: m.x, y: m.y - m.radius, amount: gain});
     }
@@ -875,35 +918,46 @@ function tickMonster(arena: Arena, m: MonsterBody, dt: number) {
     const d = Math.hypot(toX, toY) || 1;
     m.timer -= dt * pace;
     if (m.phase === 'move') {
-        // Movement: melee monsters close in, ranged ones hold a distance and circle.
-        const speed = (plan.ranged ? SPAWN_SPEED.ranged : SPAWN_SPEED.melee) * (plan.flying ? 1.25 : 1) * pace;
-        let vx = 0, vy = 0;
-        if (plan.ranged) {
-            const want = 250;
-            const radial = d > want + 50 ? 1 : d < want - 60 ? -1 : 0;
-            vx = toX / d * radial - toY / d * m.strafe * 0.8;
-            vy = toY / d * radial + toX / d * m.strafe * 0.8;
-            if (arena.rng() < dt * 0.3) m.strafe = m.strafe === 1 ? -1 : 1;
-        } else if (d > MELEE_HOLD) {
-            vx = toX / d - toY / d * m.strafe * 0.3;
-            vy = toY / d + toX / d * m.strafe * 0.3;
-        }
+        // Movement by style: how close it wants to be, how much it circles, how fast.
+        const mv = plan.movement;
+        const speed = mv.speed * pace;
+        const want = HOLD_DISTANCE[mv.style];
+        const radial = d > want + 40 ? 1 : d < want - 50 ? -1 : 0;
+        const circle = mv.style === 'brute' ? 0 : mv.style === 'chase' ? 0.35 : mv.style === 'skirmish' ? 1 : 0.8;
+        // Skirmishers switch direction often, kiters now and then.
+        if (arena.rng() < dt * (mv.style === 'skirmish' ? 0.9 : 0.3)) m.strafe = m.strafe === 1 ? -1 : 1;
+        let vx = toX / d * radial - toY / d * m.strafe * circle;
+        let vy = toY / d * radial + toX / d * m.strafe * circle;
         // Flyers weave.
         if (plan.flying) { vx += Math.cos(arena.clock * 3 + m.id) * 0.5; vy += Math.sin(arena.clock * 2.3 + m.id) * 0.5; }
+        // Keep off the walls so circling doesn't pin it in a corner.
+        if (m.x < 50) vx += 1; if (m.x > arena.w - 50) vx -= 1;
+        if (m.y < 50) vy += 1; if (m.y > arena.h - 50) vy -= 1;
         const len = Math.hypot(vx, vy);
         if (len > 0) { m.x += vx / Math.max(1, len) * speed * dt; m.y += vy / Math.max(1, len) * speed * dt; }
-        // The secondary attack runs on its own timer, from any distance.
-        if (plan.secondary) {
-            m.harass -= dt * pace;
-            if (m.harass <= 0) { m.harass += plan.secondaryEvery * (0.85 + 0.3 * arena.rng()); firePattern(arena, m, plan.secondary); }
+        // Abilities first, each on its own cooldown, staggered within the pack.
+        let used = false;
+        for (let i = 0; i < plan.abilities.length; i++) {
+            m.cooldowns[i] -= dt * pace;
+            if (used || m.cooldowns[i] > 0) continue;
+            const ab = plan.abilities[i];
+            const lock = `${m.key}:${i}`;
+            if ((arena.locks[lock] ?? 0) > arena.clock) continue;
+            // A charge waits until it's in reach.
+            if (ab.attack.pattern === 'lunge' && d > 320) continue;
+            m.cooldowns[i] = ab.cooldown * (0.9 + 0.2 * arena.rng());
+            arena.locks[lock] = arena.clock + PACK_LOCK[0] + (PACK_LOCK[1] - PACK_LOCK[0]) * arena.rng();
+            startAttack(arena, m, ab.attack);
+            used = true;
         }
-        m.turn -= dt * pace;
-        if (m.turn <= 0) {
-            const r = nextAbility(plan.kit, m.ready, m.basicTurn);
-            m.ready = r.ready; m.basicTurn = r.basicTurn;
-            m.turn += plan.turnSeconds;
-            startAttack(arena, m, plan.attacks[r.index]);
+        // The regular attack, on an even beat.
+        m.regular -= dt * pace;
+        if (!used && m.phase === 'move' && m.regular <= 0 && plan.regular.length) {
+            m.regular += plan.regularEvery;
+            const attack = plan.regular[m.regularIndex++ % plan.regular.length];
+            startAttack(arena, m, attack);
         }
+        if (m.regular < -1) m.regular = 0;
     } else if (m.phase === 'cast') {
         if (m.timer <= 0) { m.phase = 'move'; volleys(arena, m, m.attack!); }
     } else if (m.phase === 'windup') {

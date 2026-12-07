@@ -15,7 +15,7 @@ import {gainXp, startRest} from '../engine/runner';
 import {addMaterial, getQuestProgress} from '../engine/state';
 import {getCachedStats} from '../engine/stats';
 import type {Adventurer, GameState, PoolEntry, Tier} from '../engine/types';
-import {createArena, HERO_RADIUS, stepArena, TICK, type Arena, type ArenaInput} from './sim';
+import {createArena, HERO_RADIUS, stepArena, TICK, type Arena, type ArenaInput, type TestWeapon} from './sim';
 
 export interface Loot {
     material: string
@@ -57,7 +57,12 @@ export interface RiftRun {
     banked: Haul
     bags: Bag[]
     door: {x: number, y: number, shrine: boolean} | null
-    result: 'running' | 'cleared' | 'lost'
+    // After the early common rooms, a way back to the guild that banks the pack.
+    exit: {x: number, y: number} | null
+    result: 'running' | 'cleared' | 'returned' | 'lost'
+    // Practice loadout (never on a real run).
+    weapon?: TestWeapon
+    gear?: number
     // Seconds of play over all rooms.
     clock: number
     // Messages for the view (picked up, banked, next room).
@@ -66,6 +71,8 @@ export interface RiftRun {
 
 // Rooms whose door is a checkpoint shrine (0-based): after rooms 5 and 9.
 export const CHECKPOINTS = [4, 8];
+// Rooms after which you can head home with what you carry (0-based): the first four commons.
+export const RETURN_ROOMS = [0, 1, 2, 3];
 export const DOOR_RADIUS = 26;
 export const BAG_RADIUS = 14;
 // Share of max life restored walking through an ordinary door.
@@ -78,14 +85,17 @@ export function canRunForReal(hero: Adventurer): boolean {
     return hero.activity.kind === 'idle';
 }
 
-export function createRun(state: GameState, hero: Adventurer, questKey: string, options: {danger?: number, real?: boolean, room?: number, seed?: number} = {}): RiftRun {
+export function createRun(state: GameState, hero: Adventurer, questKey: string, options: {danger?: number, real?: boolean, room?: number, seed?: number, weapon?: TestWeapon, gear?: number} = {}): RiftRun {
     const seed = options.seed ?? Date.now() % 1e9;
     const room = options.room ?? 0;
-    const danger = options.danger ?? 1;
+    const real = !!options.real && canRunForReal(hero);
+    // A real run is the hero as they are.
+    const danger = real ? 1 : options.danger ?? 1;
+    const weapon = real ? undefined : options.weapon, gear = real ? 1 : options.gear ?? 1;
     return {
-        state, hero, questKey, room, danger, real: !!options.real && canRunForReal(hero), seed,
-        arena: createArena(state, hero, questKey, room, {seed, danger}),
-        pack: emptyHaul(), banked: emptyHaul(), bags: [], door: null, result: 'running', clock: 0, notes: [],
+        state, hero, questKey, room, danger, real, seed, weapon, gear,
+        arena: createArena(state, hero, questKey, room, {seed, danger, weapon, gear}),
+        pack: emptyHaul(), banked: emptyHaul(), bags: [], door: null, exit: null, result: 'running', clock: 0, notes: [],
     };
 }
 
@@ -160,13 +170,15 @@ function nextRoom(run: RiftRun) {
         run.result = 'cleared';
         return;
     }
-    const stats = getCachedStats(state, hero);
     // Life carries over, plus a little from the walk; a shrine restores it.
-    const hp = shrine ? stats.maxHealth : arena.hero.hp + ROOM_HEAL * stats.maxHealth;
+    const maxHealth = arena.stats.maxHealth;
+    const hp = shrine ? maxHealth : arena.hero.hp + ROOM_HEAL * maxHealth;
+    const stats = getCachedStats(state, hero);
     run.room++;
-    run.arena = createArena(state, hero, run.questKey, run.room, {seed: run.seed + run.room * 7919, danger: run.danger, hp, ward: stats.maxWard});
+    run.arena = createArena(state, hero, run.questKey, run.room, {seed: run.seed + run.room * 7919, danger: run.danger, hp, ward: stats.maxWard * (run.gear ?? 1), weapon: run.weapon, gear: run.gear});
     run.bags = [];
     run.door = null;
+    run.exit = null;
     run.notes.push(`Room ${run.room + 1}`);
 }
 
@@ -190,6 +202,7 @@ export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
         run.bags.push(roomRewards(run));
         const quest = quests[run.questKey];
         run.door = {x: arena.w - 24, y: arena.h / 2, shrine: CHECKPOINTS.includes(run.room) || run.room === quest.encounters.length - 1};
+        if (RETURN_ROOMS.includes(run.room) && run.room < quest.encounters.length - 1) run.exit = {x: 24, y: arena.h / 2};
     }
     const {hero} = arena;
     for (const b of run.bags) {
@@ -200,6 +213,13 @@ export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
         }
     }
     run.bags = run.bags.filter(b => b.loot.length || b.gold || b.xp);
+    if (run.exit && Math.hypot(run.exit.x - hero.x, run.exit.y - hero.y) < DOOR_RADIUS + HERO_RADIUS) {
+        // Home with what you carry.
+        if (run.real) getQuestProgress(run.state, run.questKey).bestEncounter = Math.max(getQuestProgress(run.state, run.questKey).bestEncounter, run.room);
+        bank(run);
+        run.result = 'returned';
+        return;
+    }
     if (Math.hypot(run.door.x - hero.x, run.door.y - hero.y) < DOOR_RADIUS + HERO_RADIUS) nextRoom(run);
 }
 

@@ -20,7 +20,7 @@ for (const cls of ['warrior', 'ranger', 'priest']) {
         invalidateStats();
         const arena = createArena(state, hero, questKey, room, {seed: 1000 + r});
         if (r === 0) {
-            const ms = Object.entries(arena.monsterStats).map(([k, m]) => `${k} hp ${m.hp.toFixed(1)} acc ${m.accuracy.toFixed(1)} ${m.plan.ranged ? 'ranged' : 'melee'} [${m.plan.attacks.map(a => `${a.name} ${a.pattern} ${a.bulletDamage.toFixed(1)}`).join(', ')}]`).join('; ');
+            const ms = Object.entries(arena.monsterStats).map(([k, m]) => `${k} hp ${m.hp.toFixed(1)} acc ${m.accuracy.toFixed(1)} ${m.plan.movement.style} [${m.plan.regular.map(a => `${a.pattern} ${a.bulletDamage.toFixed(1)}`).join('/')} every ${m.plan.regularEvery.toFixed(2)}s; ${m.plan.abilities.map(a => `${a.attack.name} ${a.attack.pattern} ${a.attack.bulletDamage.toFixed(1)} cd ${a.cooldown.toFixed(1)}s`).join(', ')}]`).join('; ');
             sample = `hero hp ${arena.stats.maxHealth} weapons ${arena.strikes.map(s => s.kind).join('+')} aps ${arena.stats.attacksPerSecond.toFixed(2)} armor ${arena.stats.armor.toFixed(1)} eva ${arena.stats.evasion.toFixed(1)} | ${arena.monsters.length} monsters: ${ms}`;
         }
         let t = 0;

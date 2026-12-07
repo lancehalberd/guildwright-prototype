@@ -8,7 +8,7 @@
 // fire, Space toggles auto-fire, Escape closes. Touch: drag anywhere to move (the stick starts where
 // the finger lands); the hero aims at the nearest monster and fires on their own.
 import {monsters, quests} from '../data/quests';
-import {ARENA_H, ARENA_W, drainArenaEvents, HERO_RADIUS, nearestMonster, TICK, type Arena, type ArenaInput, type Shot} from '../action/sim';
+import {ARENA_H, ARENA_W, drainArenaEvents, HERO_RADIUS, nearestMonster, TEST_WEAPONS, TICK, type Arena, type ArenaInput, type Shot, type TestWeapon} from '../action/sim';
 import {BAG_RADIUS, canRunForReal, createRun, DOOR_RADIUS, drainRunNotes, stepRun, type Haul, type RiftRun} from '../action/run';
 import {requireMaterial} from '../data/materials';
 import type {Ailments} from '../engine/types';
@@ -51,6 +51,9 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     let room = 0;
     let danger = 1;
     let real = false;
+    let paused = false;
+    let weapon: TestWeapon | undefined;
+    let gear = 1;
     let run: RiftRun = createRun(state, hero, quest.key, {room, danger});
     let arena: Arena = run.arena;
     let banner: {text: string, life: number} | null = null;
@@ -82,6 +85,19 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     const dangerSelect = h('select', {title: 'Multiplies monster damage, for trying rooms above your level'},
         ...[0.25, 0.5, 1, 1.5, 2, 3].map(d => h('option', {value: String(d), selected: d === 1 ? true : undefined}, `Danger ${d * 100}%`))) as HTMLSelectElement;
     dangerSelect.addEventListener('change', () => { danger = Number(dangerSelect.value); restart(); });
+    const weaponName = (w: TestWeapon) => w.startsWith('dual') ? `Dual ${w.slice(4).toLowerCase()}s` : w === 'unarmed' ? 'Unarmed' : w[0].toUpperCase() + w.slice(1);
+    const weaponSelect = h('select', {title: 'Practice with another weapon at the same gear power'},
+        h('option', {value: ''}, 'Own weapon'), ...TEST_WEAPONS.map(w => h('option', {value: w}, weaponName(w)))) as HTMLSelectElement;
+    weaponSelect.addEventListener('change', () => { weapon = (weaponSelect.value || undefined) as TestWeapon | undefined; restart(); });
+    const gearSelect = h('select', {title: 'Practice with gear this many times as strong: damage, life, armor, evasion, accuracy and ward together'},
+        ...[1, 1.5, 2, 3, 5].map(g => h('option', {value: String(g)}, g === 1 ? 'Own gear' : `Gear ×${g}`))) as HTMLSelectElement;
+    gearSelect.addEventListener('change', () => { gear = Number(gearSelect.value); restart(); });
+    const pauseBtn = h('button', {title: 'P also pauses', onclick: () => togglePause()}, 'Pause');
+    function togglePause() {
+        if (run.result !== 'running') return;
+        paused = !paused;
+        pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+    }
     const realBox = h('input', {type: 'checkbox'}) as HTMLInputElement;
     realBox.addEventListener('change', () => { real = realBox.checked; restart(); });
     const realLabel = h('label', {title: 'Banks loot, gold and XP into your save, and a defeat sends the hero home wounded. Only for a hero idle at the guild, at Danger 100%.'}, realBox, ' Real run');
@@ -96,8 +112,11 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             questSelect,
             roomSelect,
             dangerSelect,
+            weaponSelect,
+            gearSelect,
             realLabel,
             fireBtn,
+            pauseBtn,
             h('button', {onclick: () => restart()}, 'Restart'),
             h('button', {onclick: () => close()}, 'Close'),
         ),
@@ -109,8 +128,8 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         fireBtn.textContent = touchMode ? 'Auto-aim on' : autoFire ? 'Auto-fire: on' : 'Auto-fire: off';
         fireBtn.hidden = touchMode;
         help.textContent = touchMode
-            ? 'Drag anywhere to move. Your hero aims at the nearest monster and fires on their own. Practice only: nothing is saved.'
-            : 'WASD or arrows move · mouse aims · hold the left button to fire · Space toggles auto-fire · Esc closes. Practice only: nothing is saved.';
+            ? 'Drag anywhere to move. Your hero aims at the nearest monster and fires on their own. Pause with the button.'
+            : 'WASD or arrows move · mouse aims · hold the left button to fire · Space toggles auto-fire · P pauses · Esc closes.';
     }
     syncBar();
 
@@ -119,9 +138,14 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         realBox.disabled = !canReal;
         if (!canReal) realBox.checked = real = false;
         // A real run is at full danger.
-        if (real && danger !== 1) { danger = 1; dangerSelect.value = '1'; }
-        dangerSelect.disabled = real;
-        run = createRun(state, hero, quest.key, {room, danger, real});
+        if (real) {
+            danger = 1; dangerSelect.value = '1';
+            weapon = undefined; weaponSelect.value = '';
+            gear = 1; gearSelect.value = '1';
+        }
+        dangerSelect.disabled = weaponSelect.disabled = gearSelect.disabled = real;
+        paused = false; pauseBtn.textContent = 'Pause';
+        run = createRun(state, hero, quest.key, {room, danger, real, weapon, gear});
         arena = run.arena;
         floaters = [];
         banner = {text: `${quest.name} · room ${room + 1}${run.real ? ' · real run' : ''}`, life: 2};
@@ -158,6 +182,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         if (event.type === 'keydown') {
             if (k === 'escape') { close(); return; }
             if (k === ' ') { event.preventDefault(); if (!event.repeat) { autoFire = !autoFire; syncBar(); } return; }
+            if (k === 'p') { if (!event.repeat) togglePause(); return; }
             if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) { event.preventDefault(); keys.add(k); }
         } else keys.delete(k);
     };
@@ -347,6 +372,15 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             const last = run.room >= quest.encounters.length - 1;
             ctx.fillText(last ? 'Finish' : d.shrine ? 'Shrine' : 'Next room', d.x - DOOR_RADIUS - 6, d.y + 4);
         }
+        if (run.exit) {
+            const e = run.exit;
+            ctx.fillStyle = `rgba(140,233,154,${0.5 + 0.3 * Math.sin(performance.now() / 200)})`;
+            ctx.beginPath(); ctx.arc(e.x, e.y, DOOR_RADIUS, 0, Math.PI * 2); ctx.fill();
+            ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.arc(e.x, e.y, DOOR_RADIUS, 0, Math.PI * 2); ctx.stroke();
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 12px system-ui,sans-serif'; ctx.textAlign = 'left';
+            ctx.fillText('Return home', e.x + DOOR_RADIUS + 6, e.y + 4);
+        }
         // Loot bags, colored by tier, gold-rimmed with a premium inside.
         for (const b of run.bags) {
             const color = {C: '#ced4da', U: '#69db7c', R: '#4dabf7', M: '#e599f7'}[b.tier] ?? '#ced4da';
@@ -451,6 +485,13 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             ctx.fillStyle = '#ffe8a3'; ctx.fillText(banner.text, W / 2, 40);
             ctx.globalAlpha = 1;
         }
+        if (paused) {
+            ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(0, 0, W, H);
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 32px system-ui,sans-serif'; ctx.textAlign = 'center';
+            ctx.fillText('Paused', W / 2, H / 2);
+            ctx.font = '14px system-ui,sans-serif';
+            ctx.fillText(touchMode ? 'Tap Resume to carry on' : 'Press P to carry on', W / 2, H / 2 + 26);
+        }
         // The touch stick.
         if (stick) {
             const o = toArena(stick.ox, stick.oy), p = toArena(stick.x, stick.y);
@@ -468,13 +509,14 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     function showEnd() {
         const t = arena.tally;
         const won = run.result === 'cleared';
+        const home = run.result === 'returned';
         const mins = Math.floor(run.clock / 60), secs = Math.round(run.clock % 60);
         endBox.replaceChildren(h('div', null,
-            h('h2', null, won ? `${quest.name} cleared` : `Defeated in room ${run.room + 1}`),
+            h('h2', null, won ? `${quest.name} cleared` : home ? `Home after room ${run.room + 1}` : `Defeated in room ${run.room + 1}`),
             h('p', null, `${mins}:${String(secs).padStart(2, '0')} of fighting · rooms ${room + 1} to ${run.room + 1}`),
             h('p', null, `Banked${run.real ? ' to your save' : ' (practice, not saved)'}: ${haulText(run.banked)}`),
-            !won && (run.pack.loot.length || run.pack.gold) ? h('p', null, `Lost with the pack: ${haulText(run.pack)}`) : null,
-            !won && run.real ? h('p', null, `${hero.name} is wounded and resting at the guild.`) : null,
+            run.result === 'lost' && (run.pack.loot.length || run.pack.gold) ? h('p', null, `Lost with the pack: ${haulText(run.pack)}`) : null,
+            run.result === 'lost' && run.real ? h('p', null, `${hero.name} is wounded and resting at the guild.`) : null,
             h('p', null, `Last room: shots ${t.shots} · hits ${t.hits} · crit hits ${t.crits} · bullets that hit you ${t.bulletsTaken} of ${t.bulletsFired} · dodged ${t.dodged} · blocked ${t.blocked}`),
             h('div', {class: 'abar'},
                 h('button', {onclick: () => restart()}, 'Again'),
@@ -490,7 +532,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         if (!open) return;
         const dt = Math.min(0.1, (now - last) / 1000);
         last = now;
-        if (!document.hidden) {
+        if (!document.hidden && !paused) {
             acc += dt;
             const wasRunning = run.result === 'running';
             const roomBefore = run.room;

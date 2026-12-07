@@ -7,7 +7,7 @@
 // split over its kit), and each pattern assumes an average player takes `expect` of its bullets per
 // volley. So a ring of 16 slow bullets and a single aimed shot hurt about the same over a fight if
 // dodged about as well as an average player would; dodge better and you take less.
-import {BASICS, type BasicKey} from '../data/basics';
+import type {BasicKey} from '../data/basics';
 import {monsters} from '../data/quests';
 import {kitHit, monsterKit, nextAbility, type KitEntry} from '../engine/abilities';
 import type {AbilityEffect, DamageMap, DamageType} from '../engine/types';
@@ -53,23 +53,33 @@ export const PATTERN_EXPECT: Record<PatternKind, number> = {
     scatter: 0.6, double: 0.5, stream: 0.8, shockwave: 0.5, boulder: 0.6, snipe: 0.35,
 };
 
-// Secondary attacks: a ranged pattern on its own short timer, so monsters whose kit is all melee
-// still threaten from across the room. Hand-picked for the early zones; the rest get one from
-// their first basic. Ranged monsters already shoot and get none unless listed.
-export const SECONDARY: Record<string, PatternKind> = {
-    rat: 'scatter', goblin: 'double', wolf: 'stream', bandit: 'snipe', goblinBrute: 'shockwave',
-    alphaWolf: 'stream', banditCaptain: 'snipe', troll: 'boulder',
-    kobold: 'scatter', caveSpider: 'stream', skeleton: 'double', caveBat: 'scatter',
+// Regular attacks. Every monster fires a steady attack on a short, even interval (its basics):
+// a shot, a spread, a nova. Basics that would be a melee lunge become a ranged pattern instead, so
+// lunges and charges only come from abilities, on their cooldowns. Hand-picked for the early
+// zones; other monsters map their basics, with lunge basics given a ranged pattern by key.
+export const REGULAR: Record<string, PatternKind[]> = {
+    rat: ['scatter'], goblin: ['double'], wolf: ['stream'], bandit: ['fan', 'snipe'], goblinBrute: ['ground', 'shockwave'],
+    alphaWolf: ['stream', 'scatter'], banditCaptain: ['fan', 'snipe'], troll: ['boulder', 'ground', 'shockwave'],
+    kobold: ['scatter'], caveSpider: ['stream'], skeleton: ['double', 'aimed'], caveBat: ['scatter'],
 };
-const SECONDARY_FALLBACK: Partial<Record<PatternKind, PatternKind[]>> = {
-    lunge: ['scatter', 'double', 'stream', 'snipe'],
-    ground: ['shockwave', 'boulder'],
-    sweep: ['stream', 'scatter'],
+const LUNGE_STANDINS: PatternKind[] = ['scatter', 'double', 'stream', 'fan', 'shockwave', 'snipe'];
+// Abilities whose pattern differs from their effect's, so not every melee monster charges.
+export const ABILITY_PATTERN: Record<string, PatternKind> = {
+    'goblin:Rusty Shiv': 'aimed',
 };
-// Share of a monster's damage its secondary attack carries, and seconds between its uses (times
-// the pack scaling turns get).
-export const SECONDARY_SHARE = 0.35;
-export const SECONDARY_EVERY = 1.9;
+
+// Movement: how close a monster wants to be and how it gets there.
+//  chase: closes in and circles a little; skirmish: darts around at middle range, switching
+//  direction often; kite: keeps its distance and strafes; brute: plods straight in.
+export type MoveStyle = 'chase' | 'skirmish' | 'kite' | 'brute';
+export interface Movement {style: MoveStyle, speed: number}
+export const MOVEMENT: Record<string, Movement> = {
+    rat: {style: 'skirmish', speed: 135}, goblin: {style: 'skirmish', speed: 105}, wolf: {style: 'chase', speed: 140},
+    bandit: {style: 'kite', speed: 95}, goblinBrute: {style: 'brute', speed: 70}, alphaWolf: {style: 'chase', speed: 130},
+    banditCaptain: {style: 'kite', speed: 85}, troll: {style: 'brute', speed: 60},
+    kobold: {style: 'kite', speed: 95}, caveSpider: {style: 'skirmish', speed: 140}, skeleton: {style: 'kite', speed: 80}, caveBat: {style: 'skirmish', speed: 150},
+};
+export const HOLD_DISTANCE: Record<MoveStyle, number> = {chase: 110, skirmish: 180, kite: 260, brute: 80};
 
 // Patterns that put the monster in its target's face; a monster whose basics are all of these
 // closes in, the rest keep their distance.
@@ -106,26 +116,33 @@ export interface Attack {
     color: string
 }
 
-export interface MonsterPlan {
-    attacks: Attack[]
-    kit: KitEntry[]
-    // Keeps its distance instead of closing in.
-    ranged: boolean
-    flying: boolean
-    // Seconds between turns.
-    turnSeconds: number
-    // Its ranged secondary attack, fired every `secondaryEvery` seconds while it moves.
-    secondary?: Attack
-    secondaryEvery: number
+export interface Ability {
+    attack: Attack
+    // Seconds between uses.
+    cooldown: number
 }
 
-// Seconds between a monster's turns: its attack speed, eased toward one volley a second so slow
-// monsters still keep the room busy and fast ones don't drown it. Smaller packs (a lone rare)
-// take turns more often in proportion, so a boss fills the room alone and each of its bullets
-// hurts less, instead of a few one-shot volleys.
+export interface MonsterPlan {
+    // Cycled, one every `regularEvery` seconds.
+    regular: Attack[]
+    regularEvery: number
+    // Each on its own cooldown, in kit priority order.
+    abilities: Ability[]
+    movement: Movement
+    flying: boolean
+}
+
+// Seconds between a monster's regular attacks: its attack speed, eased toward about one a second.
+// Smaller packs (a lone rare) attack more often, so a boss fills the room alone and each of its
+// bullets hurts less, instead of a few one-shot volleys.
 export const FULL_PACK = 3;
-export function turnSeconds(attacksPerSecond: number, pack = FULL_PACK): number {
-    return Math.max(0.7, Math.min(2.2, 1.1 / Math.max(0.1, attacksPerSecond))) * pack / FULL_PACK;
+const packPace = (pack: number) => Math.sqrt(pack / FULL_PACK);
+export function regularSeconds(attacksPerSecond: number, pack = FULL_PACK): number {
+    return Math.max(0.8, Math.min(1.6, 1.1 / Math.max(0.1, attacksPerSecond))) * packPace(pack);
+}
+// An ability's cooldown in seconds: its cooldown in turns at the auto-battle's pace, kept to 3-12 s.
+export function abilitySeconds(every: number, attacksPerSecond: number, pack = FULL_PACK): number {
+    return Math.max(4.5, Math.min(12, every / Math.max(0.1, attacksPerSecond))) * (0.6 + 0.4 * pack / FULL_PACK);
 }
 
 function mainType(m: DamageMap): DamageType | undefined {
@@ -135,62 +152,84 @@ function mainType(m: DamageMap): DamageType | undefined {
 // The weight of one use of a kit entry: what the auto-battle's damage factor counts.
 const weight = (k: KitEntry) => kitHit(k) * (k.damage ?? 1) * (k.hits ?? 1);
 
+function keyHash(key: string): number {
+    let hash = 0;
+    for (const c of key) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
+    return hash;
+}
+
+function movementFor(key: string, regular: PatternKind[]): Movement {
+    if (MOVEMENT[key]) return MOVEMENT[key];
+    const def = monsters[key];
+    const melee = regular.some(p => MELEE.has(p));
+    const evasive = (def.evasion ?? 1) >= 1.3, heavy = def.armor >= 2;
+    const style: MoveStyle = heavy && melee ? 'brute' : !melee && !evasive ? 'kite' : evasive ? 'skirmish' : 'chase';
+    return {style, speed: Math.round(90 * Math.pow(def.evasion ?? 1, 0.3) * (heavy ? 0.75 : 1) * (def.flying ? 1.2 : 1))};
+}
+
 // A monster's plan, with damage set from `dps` (its share of the curve, already divided for the pack).
+// The kit's damage splits between the regular attack (the basics' share) and each ability (its own
+// share), as the auto-battle's turn order deals them; each use then carries its share of the DPS
+// over the time until it comes round again.
 export function monsterPlan(key: string, dps: number, attacksPerSecond: number, pack = FULL_PACK): MonsterPlan {
     const def = monsters[key];
     const kit = monsterKit(key) ?? [];
-    const T = turnSeconds(attacksPerSecond, pack);
-    // Average weight per turn over a long run of the kit's own turn order.
+    // Each entry's share of the damage over a long run of the kit's own turn order.
     let ready: number[] | undefined, bt = 0, total = 0;
-    const N = 600;
-    for (let t = 0; t < N; t++) {
+    const share = kit.map(() => 0);
+    for (let t = 0; t < 600; t++) {
         const r = nextAbility(kit, ready, bt);
         ready = r.ready; bt = r.basicTurn;
-        total += weight(kit[r.index]);
+        const w = weight(kit[r.index]);
+        share[r.index] += w;
+        total += w;
     }
-    const avg = total / N || 1;
-    const refs = def.basics?.length ? def.basics : ['smash' as BasicKey];
-    const firstBasic = kit.findIndex(k => k.basic);
-    const attacks: Attack[] = kit.map((k, i) => {
-        let pattern: PatternKind;
-        let heavy = (k.damage ?? 1) >= 1.25;
-        if (k.basic) {
-            const ref = refs[i - firstBasic] ?? 'smash';
-            const bk = typeof ref === 'string' ? ref : ref[0];
-            pattern = BASIC_PATTERN[bk];
-            heavy ||= (BASICS[bk].damage ?? 1) >= 1.15;
-        } else pattern = k.effect ? EFFECT_PATTERN[k.effect] : k.heal || k.rally || k.buff ? 'buff' : k.spell ? 'aimed' : 'lunge';
-        // A buff that also deals damage (rare) fires an aimed shot with it.
-        if (pattern === 'buff' && kitHit(k) > 0) pattern = 'aimed';
+    const basicShare = kit.reduce((sum, k, i) => sum + (k.basic ? share[i] : 0), 0) / (total || 1) || (total ? 0 : 1);
+    const ownTypes = (): DamageMap => {
+        const own = def.damageTypes ?? {physical: 1};
+        const sum = Object.values(own).reduce((x, y) => x + (y ?? 0), 0) || 1;
+        return Object.fromEntries(Object.entries(own).map(([t, v]) => [t, v! / sum]));
+    };
+    const attackOf = (k: KitEntry, pattern: PatternKind, heavy: boolean, perUse: number): Attack => {
         const sum = kitHit(k);
         const types: DamageMap = {};
         if (sum > 0) for (const [t, v] of Object.entries(k.shares) as [DamageType, number][]) types[t] = v / sum;
-        const turnDamage = dps * T * weight(k) / avg;
         const volleys = Math.max(1, Math.min(4, k.hits ?? 1));
-        const bulletDamage = turnDamage / (PATTERN_EXPECT[pattern] * volleys);
         const main = mainType(types) ?? mainType(def.damageTypes ?? {physical: 1}) ?? 'physical';
         const color = sum > 0 ? TYPE_COLOR[main] : AILMENT_COLOR[k.applies?.ailment ?? ''] ?? '#e9ecef';
-        return {name: k.name, key, pattern, spell: k.spell, types, turnDamage, bulletDamage, volleys, accuracy: k.accuracy ?? 1,
-            applies: k.applies, drain: k.drain, heal: k.heal, rally: k.rally, buff: k.buff, heavy, color};
+        return {name: k.name, key, pattern, spell: k.spell, types, turnDamage: perUse, bulletDamage: perUse / (PATTERN_EXPECT[pattern] * volleys), volleys,
+            accuracy: k.accuracy ?? 1, applies: k.applies, drain: k.drain, heal: k.heal, rally: k.rally, buff: k.buff, heavy, color};
+    };
+    // Regular attacks: the hand-picked list, or the basics with lunges swapped for a ranged pattern.
+    const basics = kit.filter(k => k.basic);
+    const refs = def.basics?.length ? def.basics : ['smash' as BasicKey];
+    const mapped = basics.map((_, i) => {
+        const ref = refs[i] ?? 'smash';
+        const bk = typeof ref === 'string' ? ref : ref[0];
+        const p = BASIC_PATTERN[bk];
+        return p === 'lunge' ? LUNGE_STANDINS[(keyHash(key) + i) % LUNGE_STANDINS.length] : p;
     });
-    const basicPatterns = attacks.filter((_, i) => kit[i].basic).map(a => a.pattern);
-    const ranged = basicPatterns.length > 0 && basicPatterns.every(p => !MELEE.has(p));
-    // The secondary attack, if any, takes its share out of the kit's damage.
-    let hash = 0;
-    for (const c of key) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
-    const options = SECONDARY_FALLBACK[basicPatterns[0]];
-    const second = SECONDARY[key] ?? (!ranged && options ? options[hash % options.length] : undefined);
-    const every = SECONDARY_EVERY * pack / FULL_PACK;
-    let secondary: Attack | undefined;
-    if (second) {
-        for (const a of attacks) { a.turnDamage *= 1 - SECONDARY_SHARE; a.bulletDamage *= 1 - SECONDARY_SHARE; }
-        const types: DamageMap = {};
-        const own = def.damageTypes ?? {physical: 1};
-        const sum = Object.values(own).reduce((x, y) => x + (y ?? 0), 0) || 1;
-        for (const [t, v] of Object.entries(own) as [DamageType, number][]) types[t] = v / sum;
-        const turnDamage = dps * SECONDARY_SHARE * every;
-        secondary = {name: 'Secondary', key, pattern: second, spell: false, types, turnDamage, bulletDamage: turnDamage / PATTERN_EXPECT[second], volleys: 1,
-            accuracy: 1, heavy: second === 'boulder', color: TYPE_COLOR[mainType(types) ?? 'physical']};
-    }
-    return {attacks, kit, ranged, flying: !!def.flying, turnSeconds: T, secondary, secondaryEvery: every};
+    const patterns = REGULAR[key] ?? mapped;
+    const every = regularSeconds(attacksPerSecond, pack);
+    const regularDamage = dps * basicShare * every;
+    const regular = patterns.map((p, i) => {
+        const k = basics[i % Math.max(1, basics.length)] ?? kit[kit.length - 1];
+        const a = attackOf(k, p, p === 'boulder' || (k.damage ?? 1) >= 1.15, regularDamage);
+        // Regular attacks carry the monster's own damage types, not one basic's.
+        if (!Object.keys(a.types).length) { a.types = ownTypes(); a.bulletDamage = regularDamage / PATTERN_EXPECT[p]; }
+        return a;
+    });
+    // Abilities, each on a cooldown in seconds.
+    const abilities: Ability[] = [];
+    kit.forEach((k, i) => {
+        if (k.basic) return;
+        let pattern: PatternKind = ABILITY_PATTERN[`${key}:${k.name}`] ?? (k.effect ? EFFECT_PATTERN[k.effect] : k.heal || k.rally || k.buff ? 'buff' : k.spell ? 'aimed' : 'lunge');
+        if (pattern === 'buff' && kitHit(k) > 0) pattern = 'aimed';
+        const cooldown = abilitySeconds(k.every, attacksPerSecond, pack);
+        const a = attackOf(k, pattern, (k.damage ?? 1) >= 1.25, dps * (share[i] / (total || 1)) * cooldown);
+        // Heals keep the auto-battle's healing per second at the arena's cooldown.
+        if (a.heal) a.heal *= cooldown / (k.every / Math.max(0.1, attacksPerSecond));
+        abilities.push({attack: a, cooldown});
+    });
+    return {regular, regularEvery: every, abilities, movement: movementFor(key, patterns), flying: !!def.flying};
 }
