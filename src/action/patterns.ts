@@ -15,7 +15,7 @@ import type {AbilityEffect, DamageMap, DamageType} from '../engine/types';
 export type PatternKind = 'lunge' | 'aimed' | 'burst' | 'cone' | 'fan' | 'sweep' | 'ring' | 'gapRing' | 'spiral'
     | 'line' | 'cross' | 'ground' | 'rain' | 'puddle' | 'homing' | 'dive' | 'buff'
     // Secondary attacks only (see SECONDARY).
-    | 'scatter' | 'double' | 'stream' | 'shockwave' | 'boulder' | 'snipe';
+    | 'scatter' | 'double' | 'stream' | 'shockwave' | 'boulder' | 'snipe' | 'shot';
 
 // Abilities, by the effect they show.
 export const EFFECT_PATTERN: Record<AbilityEffect, PatternKind> = {
@@ -50,7 +50,7 @@ export const BASIC_PATTERN: Record<BasicKey, PatternKind> = {
 export const PATTERN_EXPECT: Record<PatternKind, number> = {
     lunge: 0.7, aimed: 0.35, burst: 0.6, cone: 1, fan: 0.6, sweep: 0.7, ring: 0.5, gapRing: 0.6, spiral: 1,
     line: 0.4, cross: 0.35, ground: 0.55, rain: 0.5, puddle: 0.7, homing: 0.7, dive: 0.55, buff: 1,
-    scatter: 0.6, double: 0.5, stream: 0.8, shockwave: 0.5, boulder: 0.6, snipe: 0.35,
+    scatter: 0.6, double: 0.5, stream: 0.8, shockwave: 0.5, boulder: 0.6, snipe: 0.35, shot: 0.3,
 };
 
 // Regular attacks. Every monster fires a steady attack on a short, even interval (its basics):
@@ -58,7 +58,7 @@ export const PATTERN_EXPECT: Record<PatternKind, number> = {
 // lunges and charges only come from abilities, on their cooldowns. Hand-picked for the early
 // zones; other monsters map their basics, with lunge basics given a ranged pattern by key.
 export const REGULAR: Record<string, PatternKind[]> = {
-    rat: ['scatter'], goblin: ['double'], wolf: ['stream'], bandit: ['fan', 'snipe'], goblinBrute: ['ground', 'shockwave'],
+    rat: ['shot'], goblin: ['double'], wolf: ['stream'], bandit: ['fan', 'snipe'], goblinBrute: ['ground', 'shockwave'],
     alphaWolf: ['stream', 'scatter'], banditCaptain: ['fan', 'snipe'], troll: ['boulder', 'ground', 'shockwave'],
     kobold: ['scatter'], caveSpider: ['stream'], skeleton: ['double', 'aimed'], caveBat: ['scatter'],
 };

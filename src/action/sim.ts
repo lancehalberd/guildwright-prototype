@@ -818,9 +818,13 @@ function firePattern(arena: Arena, m: MonsterBody, attack: Attack) {
             for (let i = 0; i < 5; i++) shoot(arena, m, attack, la + (rng() - 0.5) * 1, 220 + rng() * 90, 4, 2.6);
             break;
         }
+        case 'shot':
+            // One plain shot at the hero.
+            shoot(arena, m, attack, a, 260, 5, 2.6);
+            break;
         case 'double': {
-            // Two parallel shots at where the hero is heading: one side or the other is wrong.
-            const la = leadAngle(arena, m, 300, 1);
+            // Two parallel shots at the hero: step clear of the pair.
+            const la = a;
             const nx = -Math.sin(la) * 12, ny = Math.cos(la) * 12;
             for (const k of [-1, 1]) shoot(arena, {x: m.x + nx * k, y: m.y + ny * k, id: m.id}, attack, la, 300, 5, 2.6);
             break;
@@ -1162,8 +1166,8 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
     if (hero.hp <= 0) { hero.hp = 0; arena.result = 'lost'; }
     else if (!arena.monsters.length) {
         arena.result = 'won';
-        // The room falls quiet.
-        arena.bullets = []; arena.hazards = []; arena.emitters = [];
+        // The room falls quiet, and the hero's own shots fade.
+        arena.bullets = []; arena.hazards = []; arena.emitters = []; arena.shots = [];
         arena.hero.ailments = {};
     }
 }

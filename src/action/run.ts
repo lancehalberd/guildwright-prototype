@@ -75,8 +75,9 @@ export interface RiftRun {
 
 // Rooms whose door is a checkpoint shrine (0-based): after rooms 5 and 9.
 export const CHECKPOINTS = [4, 8];
-// Rooms after which you can head home with what you carry (0-based): the first four commons.
-export const RETURN_ROOMS = [0, 1, 2, 3];
+// Rooms after which you can head home with what you carry (0-based): the first four commons, and
+// every shrine room.
+export const RETURN_ROOMS = [0, 1, 2, 3, ...CHECKPOINTS];
 export const DOOR_RADIUS = 26;
 export const BAG_RADIUS = 14;
 // Share of max life restored walking through an ordinary door.

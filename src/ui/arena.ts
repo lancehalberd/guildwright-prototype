@@ -58,7 +58,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     let arena: Arena = run.arena;
     let banner: {text: string, life: number} | null = null;
     let floaters: Floater[] = [];
-    let autoFire = false;
+    let autoFire = true;
     let touchMode = matchMedia('(pointer: coarse)').matches;
     const keys = new Set<string>();
     let mouse: {x: number, y: number} | null = null;
@@ -187,8 +187,9 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         } else keys.delete(k);
     };
     const onPointerDown = (event: PointerEvent) => {
-        // Buttons and the room picker work as usual.
-        if ((event.target as HTMLElement).closest?.('button, select, .aend')) return;
+        // Buttons and the pickers work as usual. A native menu can swallow key-ups, so movement and
+        // firing let go here rather than sticking.
+        if ((event.target as HTMLElement).closest?.('button, select, input, label, .aend')) { keys.clear(); mouseDown = false; return; }
         if (event.pointerType === 'touch') {
             if (!touchMode) { touchMode = true; syncBar(); }
             if (!stick) stick = {id: event.pointerId, ox: event.clientX, oy: event.clientY, x: event.clientX, y: event.clientY};
@@ -210,6 +211,10 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         if (event.button === 0) mouseDown = false;
     };
     const blockMenu = (event: Event) => event.preventDefault();
+    // Held keys are dropped whenever focus leaves (another window, a picker's menu), and a picker
+    // gives focus back after a choice so keys reach the room again.
+    const releaseKeys = () => { keys.clear(); mouseDown = false; };
+    const afterPick = (event: Event) => { releaseKeys(); (event.target as HTMLElement).blur?.(); };
 
     function input(): ArenaInput {
         if (touchMode) {
@@ -566,6 +571,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         window.removeEventListener('pointerup', onPointerUp, true);
         window.removeEventListener('pointercancel', onPointerUp, true);
         window.removeEventListener('resize', fit);
+        window.removeEventListener('blur', releaseKeys);
         root.removeEventListener('contextmenu', blockMenu);
         root.remove();
         onClose?.();
@@ -578,7 +584,9 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     window.addEventListener('pointerup', onPointerUp, true);
     window.addEventListener('pointercancel', onPointerUp, true);
     window.addEventListener('resize', fit);
+    window.addEventListener('blur', releaseKeys);
     root.addEventListener('contextmenu', blockMenu);
+    root.addEventListener('change', afterPick);
     document.body.append(root);
     fit();
     frame = requestAnimationFrame(loop);
