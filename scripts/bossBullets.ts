@@ -15,7 +15,7 @@ let maxResting = 0, maxBullets = 0, boulders = 0, sawStop = false;
 const seen = new Set<object>(), seenB = new Set<object>(); const pats: Record<string, number> = {};
 for (let t = 0; t < 30 * 60; t++) {
     stepArena(arena, {moveX: Math.sin(t / 90), moveY: Math.cos(t / 70), aimX: null, aimY: null, fire: false});
-    arena.hero.hp = 1e9;
+    arena.hero.hp = 1e9; if (t === 600 || t === 1200) for (const m of arena.monsters) m.hp = m.hp * 0.6;
     const resting = arena.bullets.filter(b => b.linger !== undefined && !b.decel).length;
     if (resting) sawStop = true;
     maxResting = Math.max(maxResting, resting);
@@ -23,4 +23,4 @@ for (let t = 0; t < 30 * 60; t++) {
     for (const b of arena.bullets) if (!seen.has(b)) { seen.add(b); pats[b.attack.pattern] = (pats[b.attack.pattern] ?? 0) + 1; }
     for (const b of arena.bullets) if (b.spiral && !seenB.has(b)) { seenB.add(b); boulders++; }
 }
-console.log({monsters: arena.monsters.map(m => m.key), pats, boulders, maxBullets, maxResting, sawStop, taken: arena.tally.bulletsTaken, fired: arena.tally.bulletsFired});
+console.log({rage: arena.monsters.map(m => m.rage), pats, boulders, maxBullets, maxResting, sawStop, taken: arena.tally.bulletsTaken, fired: arena.tally.bulletsFired});

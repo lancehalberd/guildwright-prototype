@@ -30,7 +30,7 @@ import {installTextures} from './ui/textures';
 import {guildHallSizes} from './ui/guildSizes';
 import {decoUrl, GROUND, mapGroundUrl, MOUNTAINS, BUSHES, ROCKS, SEA_X, siteArtUrl, SMALL, TREES} from './ui/mapArt';
 import {openCodex} from './ui/codex';
-import {arenaOpen, openArena, setShowHitboxes, showHitboxes} from './ui/arena';
+import {arenaOpen, arenaRunOpen, openArena, setArenaShown, setShowHitboxes, showHitboxes} from './ui/arena';
 import {revealCodex, syncCodex} from './engine/codex';
 import {activityText, clearFlag, heroCleared, clock, contractsOpen, selectHero, openGuildSection, renderBenchCompare, renderBenchPanel, renderGearPanel, renderPanel, renderPickerPanel, renderRecapPanel, renderRunPanel, renderRunStrip, renderStarterPick, type Ctx, type UiState} from './ui/panels';
 
@@ -282,8 +282,9 @@ function updateHudActions() {
             el.classList.toggle('open', split && ui.view === 'battle' && !panelsOpen());
             const battle = ui.view === 'battle' && !split;
             const hero = state.adventurers.find(a => a.id === ui.hero) ?? state.adventurers[0];
-            const onQuest = !!(hero?.run && hero.assignment);
-            const label = battle ? 'Back to the map (M)' : onQuest ? `Watch ${hero!.name}'s fight (B)` : `${hero?.name ?? 'The selected hero'} isn't on a quest`;
+            const rift = arenaRunOpen();
+            const onQuest = rift || !!(hero?.run && hero.assignment);
+            const label = battle ? 'Back to the map (M)' : rift ? 'Back to the run (B)' : onQuest ? `Watch ${hero!.name}'s fight (B)` : `${hero?.name ?? 'The selected hero'} isn't on a quest`;
             const glyph = battle ? 'map' : 'battle';
             if (el.dataset.glyph !== glyph) { el.dataset.glyph = glyph; el.replaceChildren(svg(glyphs[glyph])); }
             el.disabled = !battle && !onQuest;
@@ -766,8 +767,9 @@ setRunLauncher((hero, questKey) => {
     const run = startQuestRun(state, hero, questKey);
     if (typeof run === 'string') { showToast(run); return; }
     ui.panel = null;
-    renderAll();
+    ui.view = 'battle';
     openArena(state, hero, () => { saveGame(state); renderAll(); }, run, world);
+    renderAll();
 });
 function crossToWorld(target: number, options?: NewWorldOptions) {
     saveGame(state);
@@ -1609,7 +1611,7 @@ function victoryStoryReady(key: string): boolean {
 
 // The battle view shows when chosen and the selected hero has a run to show.
 function battleActive(): boolean {
-    if (ui.view !== 'battle') return false;
+    if (ui.view !== 'battle' || arenaRunOpen()) return false;
     const hero = state.adventurers.find(a => a.id === ui.hero) ?? state.adventurers[0];
     // Back on the map once a hero has no run, or is idle at home without a run for their quest
     // (recalled, an endless run done, or unable to pay a new quest's entry fee).
@@ -1852,6 +1854,8 @@ function restoreView() {
 
 function renderAll() {
     document.body.classList.toggle('no-item-icons', !!ui.hideItemIcons);
+    // A Rift Walk run stands in for the battle view: the map in its place pauses it.
+    if (arenaRunOpen()) setArenaShown(ui.view === 'battle');
     renderHud();
     updateMap();
     renderPanelNow();
@@ -2902,7 +2906,7 @@ function hudShortcut(action: string): boolean {
     const button = (key: string) => hudActionEls.find(a => a.key === key)?.el;
     switch (action) {
         case 'battle': {
-            if (!hero?.run || !hero.assignment) return false;
+            if (!arenaRunOpen() && (!hero?.run || !hero.assignment)) return false;
             if (isNarrow()) closePanels();
             ui.view = 'battle';
             renderAll();

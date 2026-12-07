@@ -81,6 +81,19 @@ export const MOVEMENT: Record<string, Movement> = {
     banditCaptain: {style: 'kite', speed: 85}, troll: {style: 'brute', speed: 60},
     kobold: {style: 'kite', speed: 95}, caveSpider: {style: 'skirmish', speed: 140}, skeleton: {style: 'kite', speed: 80}, caveBat: {style: 'skirmish', speed: 150},
 };
+// Bosses grow fiercer as they're worn down: at two thirds and one third of their life they roar
+// (a short telegraphed cast, then a nova with one gap to slip through), act faster, and work a
+// signature pattern into every third regular attack: the first from the first roar, both after the
+// second. Bosses not listed use the default pair.
+export const BOSS_SIGNATURE: Record<string, [PatternKind, PatternKind]> = {
+    troll: ['ring', 'rain'],
+    briarKing: ['spiral', 'gapRing'],
+    broodmother: ['gapRing', 'spiral'], stormveinColossus: ['cross', 'rain'],
+    ashenWyrm: ['spiral', 'rain'], wyrmqueen: ['cross', 'spiral'],
+    bogHag: ['puddle', 'spiral'], mireMother: ['gapRing', 'puddle'],
+    thunderbird: ['cross', 'rain'], tempestRoc: ['spiral', 'cross'],
+};
+export const DEFAULT_SIGNATURE: [PatternKind, PatternKind] = ['gapRing', 'spiral'];
 export const HOLD_DISTANCE: Record<MoveStyle, number> = {chase: 110, skirmish: 180, kite: 260, brute: 80};
 
 // Patterns that put the monster in its target's face; a monster whose basics are all of these

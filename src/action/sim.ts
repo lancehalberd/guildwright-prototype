@@ -16,7 +16,7 @@ import {encounterLineup, getMonsterStats, kitDamageFactor, type MonsterStats} fr
 import {corrode, corrosionStackChance, KARMA_DPS, REFLECT_SHARE} from '../engine/rules';
 import {exposedEvasion, getCachedStats, hitChance, hitRating, mitigateByType, mitigateDamage, penetrate, resolveItemRef, rollCritLevels, type AdventurerStats} from '../engine/stats';
 import type {AbilityAilment, Adventurer, Ailments, DamageMap, DamageType, Element, GameState, ItemTypeKey, QuestRule} from '../engine/types';
-import {HOLD_DISTANCE, monsterPlan, ZONE_PATTERNS, type Attack, type MonsterPlan} from './patterns';
+import {BOSS_SIGNATURE, DEFAULT_SIGNATURE, HOLD_DISTANCE, monsterPlan, PATTERN_EXPECT, ZONE_PATTERNS, type Attack, type MonsterPlan, type PatternKind} from './patterns';
 
 export const TICK = 1 / 60;
 // The largest room (the boss arena). Each room's size comes from its encounter tier: commons fight
@@ -37,7 +37,7 @@ export const PACK = {C: 3, U: 2, R: 1};
 // Monster life is the curve's times this.
 export const LIFE_SCALE = 4;
 export const HERO_RADIUS = 9;
-export const HERO_SPEED = 420;
+export const HERO_SPEED = 252;
 // +1% movement speed per this much Dex.
 export const DEX_PER_SPEED = 10;
 // Block only works on bullets arriving within this angle of the aim direction.
@@ -171,6 +171,9 @@ export interface MonsterBody {
     thresholds: number
     // A shard or summon: the monster that called it.
     parent?: number
+    // A boss (the boss room's monster): roars passed (see BOSS_SIGNATURE).
+    boss?: boolean
+    rage?: number
 }
 
 export interface Shot {
@@ -253,7 +256,7 @@ const SPIRAL_EVERY = 0.16, SPIRAL_TURN = 1.1, SPIRAL_DAMAGE = 0.3;
 const BOULDER_SPEED = 95;
 // Bosses whose novas slow to a stop and rest on the ground as area denial: seconds to stop, seconds resting.
 const AREA_DENIAL = new Set(['troll']);
-const DENIAL_STOP = 1.2, DENIAL_LINGER = 2;
+const DENIAL_STOP = 0.96, DENIAL_LINGER = 2;
 function denial(b: Bullet, stop: number) {
     b.decel = Math.hypot(b.vx, b.vy) / stop;
     b.linger = DENIAL_LINGER;
@@ -568,6 +571,7 @@ export function createArena(state: GameState, hero: Adventurer, questKey = 'bram
                 radius: big ? 26 : 15, phase: 'move', timer: 0, dx: 0, dy: 0, tx: 0, ty: 0,
                 struck: false, hurt: 9, strafe: rng() < 0.5 ? 1 : -1, ailments: {}, ward: 0, age: 0, thresholds: 0,
                 ...attackTimers(monsterStats[key].plan, rng),
+                ...(big ? {boss: true, rage: 0} : {}),
             });
         }
     });
@@ -1106,6 +1110,21 @@ function volleys(arena: Arena, m: MonsterBody, attack: Attack) {
     for (let v = 1; v < attack.volleys; v++) emit(arena, m, attack, 1, 0.18 * v, (ar, mm) => firePattern(ar, mm, attack));
 }
 
+// A boss's signature and roar attacks, made from its first regular attack (same damage per use).
+const bossAttacks = new WeakMap<object, {sig: [Attack, Attack], roar: Attack}>();
+function bossKit(plan: MonsterPlan, key: string) {
+    let kit = bossAttacks.get(plan);
+    if (!kit) {
+        const base = plan.regular[0] ?? plan.abilities[0]?.attack;
+        const as = (p: PatternKind, name: string): Attack => ({...base, name, pattern: p, spell: false, heavy: false, volleys: 1, bulletDamage: base.turnDamage / PATTERN_EXPECT[p]});
+        const [a, b] = BOSS_SIGNATURE[key] ?? DEFAULT_SIGNATURE;
+        kit = {sig: [as(a, base.name), as(b, base.name)], roar: as('gapRing', 'Roar')};
+        bossAttacks.set(plan, kit);
+    }
+    return kit;
+}
+const BOSS_HASTE = 0.12;
+
 function tickMonster(arena: Arena, m: MonsterBody, dt: number) {
     const {hero} = arena;
     const info = arena.monsterStats[m.key];
@@ -1121,7 +1140,17 @@ function tickMonster(arena: Arena, m: MonsterBody, dt: number) {
         arena.events.push({kind: 'ailment', x: m.x, y: m.y - m.radius - 30, text: 'Rising will', color: '#ffa94d'});
     }
     const willPace = will ? 1 + will.growth * Math.floor(m.age / will.every) : 1;
-    const pace = slowFactor(m.ailments) * (1 + (m.haste?.amount ?? 0)) * willPace;
+    // A boss roars as it passes two thirds and one third of its life: a telegraphed cast, then a
+    // gapped nova; from then on it is quicker.
+    if (m.boss && m.parent === undefined && m.phase === 'move' && plan.regular.length) {
+        const want = m.hp <= m.maxHp / 3 ? 2 : m.hp <= m.maxHp * 2 / 3 ? 1 : 0;
+        if (want > (m.rage ?? 0)) {
+            m.rage = want;
+            m.phase = 'cast'; m.timer = 0.9; m.attack = bossKit(plan, m.key).roar;
+            arena.events.push({kind: 'ailment', x: m.x, y: m.y - m.radius - 30, text: want === 2 ? 'Furious!' : 'Enraged!', color: '#ff6b6b'});
+        }
+    }
+    const pace = slowFactor(m.ailments) * (1 + (m.haste?.amount ?? 0)) * willPace * (1 + BOSS_HASTE * (m.rage ?? 0));
     for (const k of ['guard', 'evade', 'haste'] as const) {
         const b = m[k];
         if (b && (b.t -= dt) <= 0) delete m[k];
@@ -1172,7 +1201,9 @@ function tickMonster(arena: Arena, m: MonsterBody, dt: number) {
         m.regular -= dt * pace;
         if (!used && m.phase === 'move' && m.regular <= 0 && plan.regular.length) {
             m.regular += plan.regularEvery;
-            const attack = plan.regular[m.regularIndex++ % plan.regular.length];
+            // An angered boss works its signature into every third beat.
+            const rage = m.rage ?? 0, beat = m.regularIndex++;
+            const attack = rage && beat % 3 === 2 ? bossKit(plan, m.key).sig[rage === 1 ? 0 : Math.floor(beat / 3) % 2] : plan.regular[beat % plan.regular.length];
             startAttack(arena, m, attack);
         }
         if (m.regular < -1) m.regular = 0;

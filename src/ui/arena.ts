@@ -10,9 +10,9 @@
 // nearest monster and fires on their own.
 import {monsters, quests} from '../data/quests';
 import {drainArenaEvents, GAP, gapCenter, gapRect, ROOM_SIZE, WALL, HERO_RADIUS, nearestMonster, TEST_WEAPONS, TICK, type Arena, type ArenaInput, type Bullet, type Shot, type TestWeapon} from '../action/sim';
-import {BAG_RADIUS, canRunForReal, createRun, DOOR_RADIUS, drainRunNotes, EXTRA_NAME, stepRun, type Haul, type RiftRun} from '../action/run';
+import {BAG_RADIUS, canRunForReal, createRun, drainRunNotes, EXTRA_NAME, lootAll, stepRun, type Haul, type RiftRun} from '../action/run';
 import {ruleInfo} from '../engine/rules';
-import {challengeKeys} from '../engine/runner';
+import {challengeKeys, getAutoRecoverBudget, getRecoverCost, recoverInstantly} from '../engine/runner';
 import {getActiveModifiers} from '../engine/state';
 import {requireMaterial} from '../data/materials';
 import type {Ailments} from '../engine/types';
@@ -22,13 +22,19 @@ import {monsterArtUrl} from './monsterArt';
 import {heroSpriteUrl} from './portraits';
 
 const STYLE = `
-.rwarena{position:absolute;inset:0;z-index:6;overflow:hidden;background:#0d0f0c;display:block;color:#eee;font:14px system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+.rwarena{position:absolute;inset:0;z-index:6;overflow:hidden;background:#0d0f0c;display:flex;flex-direction:column;color:#eee;font:14px system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+.rwarena .astage{position:relative;flex:1 1 auto;min-height:0}
 .rwarena canvas{position:absolute;inset:0;display:block;background:#2f3a26;cursor:crosshair;touch-action:none}
 .rwarena .abar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center;padding:6px 8px;max-width:100%}
-.rwarena>.abar{position:absolute;z-index:2;left:0;right:0;bottom:0;background:linear-gradient(transparent,#0008 40%);padding-top:14px;pointer-events:none}
-.rwarena>.abar>*{pointer-events:auto}
 .rwarena .abar select,.rwarena .abar button{font:inherit;padding:4px 10px;border-radius:6px;border:1px solid #6b5a3a;background:#2a2418;color:#eee}
-.rwarena .ahelp{display:none}
+.rwarena>.runstrip{color:var(--ink);flex:0 0 auto;touch-action:auto;user-select:text;-webkit-user-select:text}
+.rwarena>.runstrip .rs-tools{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.rwarena>.runstrip select{font:inherit;font-size:13px}
+.rwarena>.runstrip .rs-rules{color:#9c36b5}
+.rwarena>.runstrip .enc{cursor:default}
+.rwarena .aend .ar-auto{display:flex;gap:6px;align-items:center;justify-content:center;flex-wrap:wrap;margin-top:8px}
+.rwarena .aend .ar-auto button{font:inherit;font-size:12px;padding:2px 8px;border-radius:6px;border:1px solid #6b5a3a;background:#2a2418;color:#eee}
+.rwarena .aend .ar-auto button.on{background:#6b5a3a}
 .rwarena .aend{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
 .rwarena .aend>div{pointer-events:auto;background:#1c1912ee;border:1px solid #6b5a3a;border-radius:10px;padding:16px 20px;text-align:center;min-width:240px}
 .rwarena .aend h2{margin:0 0 8px;font-size:22px}
@@ -61,12 +67,16 @@ function setSoundOn(on: boolean) {
     soundOn = on;
     try { localStorage.setItem('rw-sound', on ? '1' : '0'); } catch { /* private mode */ }
 }
+// Sounds shared between uses, and how much quieter the borrowed one plays: a common bag drops with
+// its own pickup sound, 30% softer.
+const SFX_ALIAS: Record<string, [string, number]> = {'drop-C': ['pickup-C', 0.7]};
 function playSfx(name: string, tier: string) {
     if (!soundOn) return;
-    const url = Object.entries(sfxFiles).find(([path]) => path.endsWith(`/${name}-${tier}.mp3`))?.[1];
+    const [file, scale] = SFX_ALIAS[`${name}-${tier}`] ?? [`${name}-${tier}`, 1];
+    const url = Object.entries(sfxFiles).find(([path]) => path.endsWith(`/${file}.mp3`))?.[1];
     if (!url) return;
     const a = new Audio(url);
-    a.volume = SFX_VOLUME[tier] ?? 0.5;
+    a.volume = (SFX_VOLUME[tier] ?? 0.5) * scale;
     a.play().catch(() => { /* blocked until the player interacts */ });
 }
 const kit = (questKey: string, piece: string) => arenaArt(`kit-${questKey}-${piece}`);
@@ -123,12 +133,15 @@ function buildRoomLayer(arena: Arena, questKey: string, seed: number): HTMLCanva
         const k = Math.floor(rand() * 16), size = 22 + rand() * 14;
         g.drawImage(decals!, (k % 4) * cell, Math.floor(k / 4) * cell, cell, cell, x - size / 2, y - size / 2, size, size);
     }
-    // Walls: hedge top, then the south face along any bottom edge that meets floor.
-    g.fillStyle = pattern(top!, TILE * 0.55);
-    const solidAll = [...layout.walls, ...[layout.entry, ...layout.exits].map(gp => gapRect(gp, arena.w, arena.h))];
-    for (const q of solidAll) g.fillRect(q.x, q.y, q.w, q.h);
+    // Walls back to front (by their south edge, as bags are): each one's hedge top, then its south
+    // face where its bottom edge meets floor, so a nearer wall always covers a farther one.
+    const topFill = pattern(top!, TILE * 0.55);
+    const solidAll = [...layout.walls, ...[layout.entry, ...layout.exits].map(gp => gapRect(gp, arena.w, arena.h))]
+        .sort((p, q) => (p.y + p.h) - (q.y + q.h));
     const fh = FRONT_H, fw = front!.naturalWidth * fh / front!.naturalHeight;
     for (const q of solidAll) {
+        g.fillStyle = topFill;
+        g.fillRect(q.x, q.y, q.w, q.h);
         if (q.y + q.h >= arena.h - 1) continue;
         g.save();
         g.beginPath(); g.rect(q.x, q.y + q.h - fh * 0.55, q.w, fh); g.clip();
@@ -236,6 +249,10 @@ function paintBullet(ctx: CanvasRenderingContext2D, b: Bullet, now: number) {
 
 let open: (() => void) | null = null;
 export function arenaOpen(): boolean { return !!open; }
+// A quest run (not the test room) is open: the game's map can be shown in its place, which pauses it.
+let runOpen = false, shown = true;
+export function arenaRunOpen(): boolean { return !!open && runOpen; }
+export function setArenaShown(on: boolean) { shown = on; }
 
 function loadImage(url: string | undefined): HTMLImageElement | null {
     if (!url) return null;
@@ -260,7 +277,9 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     // Held without the player asking: they clicked outside the room (a panel), a dialog is up, or a
     // panel covers the whole room (phones). A click or tap on the room lets go.
     let away = false;
-    let held: '' | 'dialog' | 'covered' | 'away' = '';
+    let held: '' | 'dialog' | 'covered' | 'away' | 'hidden' = '';
+    runOpen = !!fixed; shown = true;
+    let wasShown = true;
     let weapon: TestWeapon | undefined;
     let gear = 1;
     // Practice runs use the modifiers set on the quest panel, so rites and area rules can be tried.
@@ -335,32 +354,119 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     const fireBtn = h('button', {title: 'Space also toggles it', onclick: () => { autoFire = !autoFire; syncBar(); }}, '');
     const endBox = h('div', {class: 'aend'});
     endBox.hidden = true;
-    const help = h('div', {class: 'ahelp'});
-    const root = h('div', {class: 'rwarena'},
-        h('div', {class: 'abar'},
-            h('strong', null, fixed ? `${quest.name} · ${hero.name}` : `Rift Walk test room · ${hero.name}`),
-            ...(fixed ? [] : [questSelect, roomSelect, dangerSelect, weaponSelect, gearSelect, realLabel]),
-            fireBtn,
-            schemeBtn,
-            soundBtn,
-            pauseBtn,
-            fixed ? null : h('button', {onclick: () => restart()}, 'Restart'),
-            fixed ? h('button', {title: 'Leave now: everything earned so far is kept', onclick: () => abandon()}, 'Abandon run') : h('button', {onclick: () => close()}, 'Close'),
+    // The bottom panel, after the battle view's run strip: the quest's encounters as the progress
+    // track, what this run has earned, the room's rules, the controls, and the run's details.
+    const btn = (label: string, title: string, onclick: () => void) => h('button', {class: 'btn small', title, onclick}, label) as HTMLButtonElement;
+    const pauseBtnSmall = pauseBtn;
+    pauseBtnSmall.className = 'btn small';
+    for (const b of [soundBtn, schemeBtn, fireBtn]) b.className = 'btn small';
+    const track = h('div', {class: 'track'});
+    const gainsEl = h('span', {class: 'rs-gains small muted'});
+    const rulesEl = h('span', {class: 'rs-rules small'});
+    const detailsEl = h('div', {class: 'rs-details'});
+    let detailsOpen = false;
+    const detailsBtn = btn('Run details', 'Loot, modifiers, auto recover and the recap for this run', () => { detailsOpen = !detailsOpen; syncStrip(true); });
+    const strip = h('section', {class: 'runstrip', 'aria-label': 'Rift Walk run'},
+        h('div', {class: 'rs-title'},
+            h('strong', {class: 'runtitle'}, `${hero.name} · ${fixed ? quest.name : 'Rift Walk test room'}`),
+            h('span', {class: 'muted small'}, fixed ? (hero.run ? `Run ${hero.run.number}` : '') : 'Practice'),
         ),
-        canvas,
-        help,
-        endBox,
+        track,
+        gainsEl,
+        rulesEl,
+        h('div', {class: 'rs-tools'},
+            ...(fixed ? [] : [questSelect, roomSelect, dangerSelect, weaponSelect, gearSelect, realLabel]),
+            fireBtn, schemeBtn, soundBtn, pauseBtn,
+            fixed ? null : btn('Restart', 'Start the room again', () => restart()),
+            fixed ? btn('Abandon run', 'Head home now: everything earned so far is kept', () => abandon()) : btn('Close', 'Close the test room', () => close()),
+            detailsBtn,
+        ),
+        detailsEl,
     );
+    const stage = h('div', {class: 'astage'}, canvas, endBox);
+    const root = h('div', {class: 'rwarena'}, stage, strip);
     function syncBar() {
         fireBtn.textContent = touchMode ? 'Auto-aim on' : autoFire ? 'Auto-fire: on' : 'Auto-fire: off';
+        fireBtn.title = touchMode ? '' : 'Space also toggles it. Without it, hold the left button to fire. WASD or arrows move; P pauses.';
         fireBtn.hidden = touchMode;
         schemeBtn.hidden = !touchMode;
         schemeBtn.textContent = touchScheme === 'follow' ? 'Touch: follow finger' : 'Touch: stick';
-        help.textContent = touchMode
-            ? (touchScheme === 'follow' ? 'Touch where you want to go and the hero walks there.' : 'Drag anywhere to move.') + ' Your hero aims at the nearest monster and fires on their own. Pause with the button.'
-            : 'WASD or arrows move · mouse aims · hold the left button to fire · Space toggles auto-fire · ' + (fixed ? 'P or Esc pauses.' : 'P pauses · Esc closes.');
     }
     syncBar();
+
+    // Tallies of every room this run, the current one added as it goes.
+    type Tally = Arena['tally'];
+    let runTally: Tally | null = null;
+    const addTally = (a: Tally, b: Tally): Tally => {
+        const out = {...a, takenBy: {...a.takenBy}};
+        for (const k of ['shots', 'hits', 'crits', 'dealt', 'taken', 'dodged', 'blocked', 'bulletsFired', 'bulletsTaken', 'ailments'] as const) out[k] += b[k];
+        for (const [k, v] of Object.entries(b.takenBy)) out.takenBy[k] = (out.takenBy[k] ?? 0) + v;
+        return out;
+    };
+    const tallyText = (t: Tally) => `shots ${t.shots} · hits ${t.hits} · crits ${t.crits} · bullets that hit you ${t.bulletsTaken} of ${t.bulletsFired} · dodged ${t.dodged} · blocked ${t.blocked}`;
+    // Auto recover, as the run strip offers it: a share of the run's gold that may go to cutting a rest short.
+    function autoRecoverRow(): HTMLElement {
+        const share = hero.autoRecover ?? 0;
+        return h('div', {class: 'ar-auto row small'},
+            h('span', {class: 'muted'}, 'Auto recover'),
+            h('div', {class: 'seg', role: 'group', 'aria-label': 'Auto recover budget'},
+                ...[0, 0.25, 0.5, 0.75, 1].map(v => h('button', {
+                    class: share === v ? 'on' : '',
+                    title: v ? `Spend up to ${v * 100}% of the last run's gold to skip resting` : 'Never pay to skip resting',
+                    onclick: () => { hero.autoRecover = v; syncStrip(true); if (!endBox.hidden) showEnd(); },
+                }, v ? `${v * 100}%` : 'Off')),
+            ),
+        );
+    }
+    function autoRecoverText(): string {
+        const share = hero.autoRecover ?? 0, r = hero.run;
+        if (!share) return 'Off: a defeat\'s rest runs its full time unless you pay.';
+        if (!r || r.gold <= (r.fee ?? 0)) return 'This run hasn\'t covered its entry fee yet, so nothing would be spent.';
+        return `After a defeat, recovers once the cost drops to ${getAutoRecoverBudget(hero)} gold (${share * 100}% of this run's gold).`;
+    }
+    let stripKey = '';
+    function syncStrip(force = false) {
+        const last = quest.encounters.length - 1;
+        const cleared = (i: number) => i < run.room || i === run.room && (run.extra !== null || arena.result === 'won');
+        const extras = [...(run.extra ? [run.extra] : []), ...run.extras];
+        const got = run.earned.loot.reduce((n, l) => n + l.amount, 0);
+        const mins = Math.floor(run.clock / 60), secs = Math.floor(run.clock % 60);
+        const rules = [...arena.rules].map(r => `${ruleInfo[r].name}${r === 'corrosion' ? ` ${arena.stacks.corrosion}` : r === 'karma' ? ` ${arena.stacks.karma.toFixed(1)}` : ''}`).join(' · ');
+        const key = [quest.key, run.room, run.extra, run.extras.join(), arena.result, run.result, got, run.earned.gold, run.earned.xp, mins, secs, rules, detailsOpen, hero.autoRecover].join('|');
+        if (key === stripKey && !force) return;
+        stripKey = key;
+        track.style.gridTemplateColumns = `repeat(${quest.encounters.length + extras.length}, 1fr)`;
+        track.replaceChildren(
+            ...quest.encounters.map((e, i) => h('span', {
+                class: ['enc', e.tier, cleared(i) ? 'cleared' : '', i === run.room && !run.extra ? 'current' : '', i === run.room && run.result === 'lost' && !run.extra ? 'failed' : ''].filter(Boolean).join(' '),
+                title: `Room ${i + 1} · ${e.monsters.map(k => monsters[k]?.name ?? k).join(', ')}`,
+            }, e.tier)),
+            ...extras.map((x, k) => h('span', {
+                class: ['enc', 'R', k === 0 && run.extra ? 'current' : '', k === 0 && run.extra && arena.result === 'won' ? 'cleared' : ''].filter(Boolean).join(' '),
+                title: EXTRA_NAME[x],
+            }, EXTRA_NAME[x][0])),
+        );
+        void last;
+        gainsEl.textContent = `+${run.earned.gold} gold · +${run.earned.xp} XP · ${got} item${got === 1 ? '' : 's'} · ${mins}:${String(secs).padStart(2, '0')}`;
+        rulesEl.textContent = rules;
+        rulesEl.hidden = !rules;
+        detailsBtn.textContent = detailsOpen ? 'Hide details' : 'Run details';
+        detailsBtn.classList.toggle('on', detailsOpen);
+        detailsEl.hidden = !detailsOpen;
+        if (!detailsOpen) return;
+        const loot = run.earned.loot.map(l => `${l.amount} ${requireMaterial(l.material).name}`).join(', ');
+        const mods = run.modifiers.map(k => quest.modifiers.find(m => m.key === k)?.name ?? k).join(', ');
+        const total = runTally ? addTally(runTally, arena.tally) : arena.tally;
+        detailsEl.replaceChildren(...[
+            h('div', {class: 'muted small'}, loot ? `Loot: ${loot}` : 'No loot yet this run.'),
+            h('div', {class: 'muted small'}, mods ? `Modifiers: ${mods}` : 'No modifiers this run'),
+            h('div', {class: 'muted small'}, `Weapons: ${arena.strikes.map(st => st.kind === 'unarmed' ? 'fists' : st.kind).join(' + ')}`),
+            run.real ? autoRecoverRow() : null,
+            run.real ? h('div', {class: 'muted small'}, autoRecoverText()) : null,
+            h('div', {class: 'muted small'}, `This room: ${tallyText(arena.tally)}`),
+            h('div', {class: 'muted small'}, `This run: ${tallyText(total)}`),
+        ].filter((el): el is HTMLElement => !!el));
+    }
 
     function restart() {
         const canReal = canRunForReal(hero);
@@ -379,6 +485,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         floaters = [];
         banner = {text: `${quest.name} · room ${room + 1}${run.real ? ' · real run' : ''}`, life: 2};
         endBox.hidden = true;
+        runTally = null;
         acc = 0;
         fit();
     }
@@ -389,8 +496,8 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     let scale = 1, viewW = 1, viewH = 1, dpr = 1;
     const cam = {x: 0, y: 0};
     function fit() {
-        viewW = Math.max(1, root.clientWidth);
-        viewH = Math.max(1, root.clientHeight);
+        viewW = Math.max(1, stage.clientWidth);
+        viewH = Math.max(1, stage.clientHeight);
         dpr = window.devicePixelRatio || 1;
         scale = Math.max(viewW / ROOM_SIZE.C.w, viewH / ROOM_SIZE.C.h, viewW / arena.w, viewH / arena.h);
         canvas.style.width = `${viewW}px`;
@@ -411,11 +518,13 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
 
     // Input.
     const onKey = (event: KeyboardEvent) => {
-        if (!open) return;
+        if (!open || !shown) return;
         // Typing in a panel's field, or a dialog's Enter and Escape, go to the page.
         const t = event.target as HTMLElement | null;
         if (dialogUp() || t?.closest?.('input, textarea, select, [contenteditable]') && !root.contains(t)) { keys.clear(); return; }
-        // The game's own shortcuts (Space for speed, arrows for heroes) wait while the room is open.
+        // M shows the map in a run's place (pausing it); the game's other shortcuts (Space for speed,
+        // arrows for heroes) wait while the room is open.
+        if (fixed && event.key.toLowerCase() === 'm') { releaseKeys(); return; }
         event.stopImmediatePropagation();
         const k = event.key.toLowerCase();
         if (event.type === 'keydown') {
@@ -427,6 +536,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         } else keys.delete(k);
     };
     const onPointerDown = (event: PointerEvent) => {
+        if (!shown) return;
         // Anywhere outside the room (a panel, the top bar): the room holds still until clicked again.
         // (A dialog holds it anyway, so closing one goes straight back to the room.)
         if (!root.contains(event.target as Node)) {
@@ -447,6 +557,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         if (event.target === canvas && event.button === 0) { mouseDown = true; mouse = {x: event.clientX, y: event.clientY}; }
     };
     const onPointerMove = (event: PointerEvent) => {
+        if (!shown) return;
         if (event.pointerType === 'touch') {
             if (stick && stick.id === event.pointerId) {
                 stick.x = event.clientX; stick.y = event.clientY;
@@ -646,27 +757,18 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             }
             ctx.globalAlpha = 1;
         }
-        // The way on, once the room is clear: a door, or a shrine that restores you.
+        // The way on, once the room is clear: a small green arrow in the open gap, nudging outward.
         if (run.door) {
-            const d = run.door;
-            const glow = 0.5 + 0.3 * Math.sin(performance.now() / 200);
-            ctx.fillStyle = d.shrine ? `rgba(255,212,59,${glow})` : `rgba(165,216,255,${glow})`;
-            ctx.beginPath(); ctx.arc(d.x, d.y, DOOR_RADIUS, 0, Math.PI * 2); ctx.fill();
-            ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
-            ctx.beginPath(); ctx.arc(d.x, d.y, DOOR_RADIUS, 0, Math.PI * 2); ctx.stroke();
-            ctx.fillStyle = '#fff'; ctx.font = 'bold 12px system-ui,sans-serif'; ctx.textAlign = 'right';
-            const last = run.room >= quest.encounters.length - 1;
-            const ahead = last && run.extras.length ? EXTRA_NAME[run.extras[0]] : '';
-            ctx.fillText(ahead ? `${d.shrine ? 'Shrine, then ' : ''}${ahead}` : last ? 'Finish' : d.shrine ? 'Shrine' : 'Next room', d.x - DOOR_RADIUS - 6, d.y + 4);
-        }
-        if (run.exit) {
-            const e = run.exit;
-            ctx.fillStyle = `rgba(140,233,154,${0.5 + 0.3 * Math.sin(performance.now() / 200)})`;
-            ctx.beginPath(); ctx.arc(e.x, e.y, DOOR_RADIUS, 0, Math.PI * 2); ctx.fill();
-            ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
-            ctx.beginPath(); ctx.arc(e.x, e.y, DOOR_RADIUS, 0, Math.PI * 2); ctx.stroke();
-            ctx.fillStyle = '#fff'; ctx.font = 'bold 12px system-ui,sans-serif'; ctx.textAlign = 'left';
-            ctx.fillText('Return home', e.x + DOOR_RADIUS + 6, e.y + 4);
+            const d = run.door, side = arena.layout.exits[0]?.side ?? 'right';
+            const dir = {right: 0, bottom: Math.PI / 2, left: Math.PI, top: -Math.PI / 2}[side];
+            const nudge = 3 * Math.sin(performance.now() / 220);
+            ctx.save();
+            ctx.translate(d.x + Math.cos(dir) * nudge, d.y + Math.sin(dir) * nudge); ctx.rotate(dir);
+            ctx.globalAlpha = 0.85;
+            ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(-4, -9); ctx.lineTo(-4, -4); ctx.lineTo(-10, -4); ctx.lineTo(-10, 4); ctx.lineTo(-4, 4); ctx.lineTo(-4, 9); ctx.closePath();
+            ctx.fillStyle = '#69db7c'; ctx.fill();
+            ctx.strokeStyle = 'rgba(10,40,15,0.8)'; ctx.lineWidth = 1.5; ctx.stroke();
+            ctx.restore();
         }
         // Loot bags, drawn top to bottom so nearer ones overlap farther ones; a gold ring marks a premium inside.
         const BAG_SIZE: Record<string, number> = {C: 30, U: 34, R: 38, M: 42};
@@ -794,6 +896,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         if (stats.maxWard > 0) { ctx.fillStyle = '#74c0fc'; ctx.fillRect(14, 30, 200 * Math.max(0, hb.ward / stats.maxWard), 10); }
         ctx.fillStyle = '#fff'; ctx.font = 'bold 11px system-ui,sans-serif'; ctx.textAlign = 'left';
         ctx.fillText(`${Math.ceil(hb.hp)} / ${Math.round(stats.maxHealth)}`, 18, 25);
+        if (stats.maxWard > 0) { ctx.font = 'bold 9px system-ui,sans-serif'; ctx.fillText(`${Math.ceil(hb.ward)} / ${Math.round(stats.maxWard)}`, 18, 38.5); ctx.font = 'bold 11px system-ui,sans-serif'; }
         let ax = 14;
         for (const [k, color] of AIL_DOTS) {
             if (!hb.ailments[k]) continue;
@@ -801,21 +904,6 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             ctx.fillStyle = color;
             ctx.fillText(text, ax, 56);
             ax += ctx.measureText(text).width + 10;
-        }
-        ctx.textAlign = 'right';
-        ctx.fillStyle = '#fff';
-        ctx.fillText(`${arena.clock.toFixed(1)} s`, HW - 14, 24);
-        ctx.fillText(arena.strikes.map(s => s.kind === 'unarmed' ? 'fists' : s.kind).join(' + '), HW - 14, 40);
-        ctx.fillText(run.extra ? EXTRA_NAME[run.extra] : `Room ${run.room + 1} / ${quest.encounters.length}`, HW - 14, 56);
-        const got = run.earned.loot.reduce((n, l) => n + l.amount, 0);
-        ctx.fillText(`This run: ${got} item${got === 1 ? "" : "s"}, ${run.earned.gold} gold, ${run.earned.xp} XP`, HW - 14, 72);
-        // Area rules in force, with the run's stacks.
-        let ry = 88;
-        for (const r of arena.rules) {
-            const stack = r === 'corrosion' ? ` ${arena.stacks.corrosion}` : r === 'karma' ? ` ${arena.stacks.karma.toFixed(1)}` : '';
-            ctx.fillStyle = '#e599f7';
-            ctx.fillText(`${ruleInfo[r].name}${stack}`, HW - 14, ry);
-            ry += 16;
         }
         ctx.fillStyle = '#fff';
         // Room banner.
@@ -858,27 +946,46 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     };
     // Leaving a real run early: what was earned stays, the hero walks home unhurt.
     function abandon() {
-        if (run.result === 'running') run.result = 'returned';
+        if (run.result === 'running') { lootAll(run); run.result = 'returned'; }
         close();
     }
+    // The end of a run: what it earned, the recap of every room, and (after a defeat) the rest: pay to
+    // recover now, or set how much of a run's gold auto recover may spend.
+    let recoverBtn: HTMLButtonElement | null = null;
+    function syncRecover() {
+        if (!recoverBtn) return;
+        const resting = hero.activity.kind === 'resting';
+        const cost = getRecoverCost(state, hero);
+        recoverBtn.hidden = !resting;
+        recoverBtn.textContent = `Recover now · ${cost} gold`;
+        recoverBtn.disabled = state.gold < cost;
+    }
     function showEnd() {
-        const t = arena.tally;
         const won = run.result === 'cleared';
         const home = run.result === 'returned';
         const mins = Math.floor(run.clock / 60), secs = Math.round(run.clock % 60);
+        const t = runTally ? addTally(runTally, arena.tally) : arena.tally;
+        const pct = (n: number, d: number) => d ? `${Math.round(100 * n / d)}%` : '-';
+        recoverBtn = run.real ? h('button', {onclick: () => { recoverInstantly(state, hero); syncRecover(); onClose && saveNow(); }}, '') as HTMLButtonElement : null;
         endBox.replaceChildren(h('div', null,
             h('h2', null, won ? `${quest.name} cleared` : home ? `Home after room ${run.room + 1}` : `Defeated in room ${run.room + 1}`),
             h('p', null, `${mins}:${String(secs).padStart(2, '0')} of fighting · rooms ${room + 1} to ${run.room + 1}`),
             h('p', null, `Earned${run.real ? '' : ' (practice, not saved)'}: ${haulText(run.earned)}`),
             run.result === 'lost' && run.real ? h('p', null, `${hero.name} is wounded and resting at the guild.`) : null,
-            h('p', null, `Last room: shots ${t.shots} · hits ${t.hits} · crit hits ${t.crits} · bullets that hit you ${t.bulletsTaken} of ${t.bulletsFired} · dodged ${t.dodged} · blocked ${t.blocked}`),
+            h('p', null, `Run recap: ${t.hits} hits of ${t.shots} shots (${pct(t.hits, t.shots)}) · ${t.crits} crits · hit by ${t.bulletsTaken} of ${t.bulletsFired} bullets (${pct(t.bulletsTaken, t.bulletsFired)}) · dodged ${t.dodged} · blocked ${t.blocked}`),
+            run.real ? autoRecoverRow() : null,
+            run.real ? h('p', {class: 'small'}, autoRecoverText()) : null,
             h('div', {class: 'abar'},
+                recoverBtn,
                 fixed ? null : h('button', {onclick: () => restart()}, 'Again'),
                 h('button', {onclick: () => close()}, 'Close'),
             ),
         ));
+        syncRecover();
         endBox.hidden = false;
     }
+    // A purchase is saved at once, as the guild's own buttons do.
+    const saveNow = () => onClose?.();
 
     // Fixed 60 Hz steps; the screen draws whenever it can.
     let acc = 0, last = performance.now(), frame = 0;
@@ -886,9 +993,13 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         if (!open) return;
         const dt = Math.min(0.1, (now - last) / 1000);
         last = now;
-        held = dialogUp() ? 'dialog' : covered() ? 'covered' : away ? 'away' : '';
+        // Back from the map: carry straight on (the click that brought the room back was outside it).
+        if (shown && !wasShown) { away = false; fit(); }
+        wasShown = shown;
+        held = !shown ? 'hidden' : dialogUp() ? 'dialog' : covered() ? 'covered' : away ? 'away' : '';
         if (held) { releaseKeys(); stick = null; }
-        // On a phone an open panel fills the screen: it shows over the (paused) room.
+        // The map in the room's place; on a phone an open panel fills the screen over the (paused) room.
+        root.style.display = held === 'hidden' ? 'none' : '';
         root.style.visibility = held === 'covered' ? 'hidden' : '';
         if (!document.hidden && !paused && !held) {
             acc += dt;
@@ -896,6 +1007,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             while (acc >= TICK) { stepRun(run, input()); acc -= TICK; }
             if (run.arena !== arena) {
                 // Into the next room.
+                runTally = runTally ? addTally(runTally, arena.tally) : {...arena.tally};
                 arena = run.arena;
                 floaters = [];
                 banner = {text: `Room ${run.room + 1}${quest.encounters[run.room].tier === 'C' ? '' : quest.encounters[run.room].tier === 'U' ? ' · uncommon' : ' · boss'}`, life: 2};
@@ -913,6 +1025,8 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             if (wasRunning && run.result !== 'running') showEnd();
         }
         draw();
+        syncStrip();
+        if (!endBox.hidden) syncRecover();
         frame = requestAnimationFrame(loop);
     }
 
@@ -936,6 +1050,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     function close() {
         if (!open) return;
         open = null;
+        runOpen = false; shown = true;
         cancelAnimationFrame(frame);
         window.removeEventListener('keydown', onKey, true);
         window.removeEventListener('keyup', onKey, true);

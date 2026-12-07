@@ -1,8 +1,7 @@
 // Rift Walk phase 3: a whole quest on foot. Rooms follow the quest's encounters in order; clearing
 // one drops its loot as a bag where the last monster fell and opens a door on the far wall. Life
-// carries from room to room. Checkpoint shrines (the doors out of rooms 5 and 9, the first and last
-// uncommon rooms) restore the hero and offer a way home. Rewards land as they're earned, so a defeat
-// costs only the wound.
+// carries from room to room, and bags left behind are looted on the way out. Abandoning the run
+// (from the panel) is the way home. Rewards land as they're earned, so a defeat costs only the wound.
 //
 // Rewards: every monster that falls pays the auto-battle's gold and XP per monster (engine/runner.ts
 // winEncounter: 1.5 and 4 x encounter power, trophies and the level falloff applied), packs
@@ -66,9 +65,7 @@ export interface RiftRun {
     roomDrops: number
     // Doors sit in the room's gaps. One only works once the hero has been clear of it, so a door
     // that opens under them doesn't take them through.
-    door: {x: number, y: number, shrine: boolean, armed: boolean} | null
-    // After the early common rooms and at shrines, a way back to the guild.
-    exit: {x: number, y: number, armed: boolean} | null
+    door: {x: number, y: number, armed: boolean} | null
     result: 'running' | 'cleared' | 'returned' | 'lost'
     // Practice loadout (never on a real run).
     weapon?: TestWeapon
@@ -94,11 +91,6 @@ export interface RiftRun {
     picked: Tier[]
 }
 
-// Rooms whose door is a checkpoint shrine (0-based): after rooms 5 and 9.
-export const CHECKPOINTS = [4, 8];
-// Rooms after which you can head home with what you carry (0-based): the first four commons, and
-// every shrine room.
-export const RETURN_ROOMS = [0, 1, 2, 3, ...CHECKPOINTS];
 export const DOOR_RADIUS = 26;
 export const BAG_RADIUS = 14;
 // Share of max life restored walking through an ordinary door.
@@ -170,8 +162,8 @@ export function createRun(state: GameState, hero: Adventurer, questKey: string, 
     return {
         state, hero, questKey, room, danger, real, seed, weapon, gear, modifiers, fightKeys, stacks, extras: [], extra: null,
         bonuses: getRewardBonuses(quests[questKey], fightKeys),
-        arena: createArena(state, hero, questKey, room, roomOptions(base, null)),
-        earned: emptyHaul(), bags: [], roomDrops: 0, door: null, exit: null, result: 'running', clock: 0, notes: [], dropped: [], picked: [],
+        arena: createArena(state, hero, questKey, room, roomOptions(base, null, real ? Math.max(1, hero.hp) : undefined)),
+        earned: emptyHaul(), bags: [], roomDrops: 0, door: null, result: 'running', clock: 0, notes: [], dropped: [], picked: [],
     };
 }
 
@@ -331,19 +323,19 @@ function enterRoom(run: RiftRun, extra: Extra | null, hp: number) {
     run.bags = [];
     run.roomDrops = 0;
     run.door = null;
-    run.exit = null;
 }
 
 function nextRoom(run: RiftRun) {
     const {arena, state} = run;
     const quest = quests[run.questKey];
-    const shrine = run.door?.shrine;
     const lifeless = arena.rules.has('noRecovery');
     if (run.real && !run.extra) getQuestProgress(state, run.questKey).bestEncounter = Math.max(getQuestProgress(state, run.questKey).bestEncounter, run.room);
     if (run.real && !run.extra && run.hero.run?.questKey === run.questKey) run.hero.run.cleared = Math.max(run.hero.run.cleared, run.room);
-    // Life carries over, plus a little from the walk; a shrine restores it. Lifeless: neither.
+    // Bags left on the floor come along.
+    lootAll(run);
+    // Life carries over, plus a little from the walk. Lifeless: nothing.
     const maxHealth = arena.stats.maxHealth;
-    const hp = lifeless ? arena.hero.hp : shrine ? maxHealth : arena.hero.hp + ROOM_HEAL * maxHealth;
+    const hp = lifeless ? arena.hero.hp : arena.hero.hp + ROOM_HEAL * maxHealth;
     if (run.room >= quest.encounters.length - 1) {
         if (run.extra) winExtra(run, run.extra);
         const extra = run.extras.shift();
@@ -365,6 +357,8 @@ export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
     if (wasFighting) run.clock += dt;
     for (const kill of arena.kills) killDrop(run, kill);
     arena.kills = [];
+    // A real run's life is the hero's life: the guild's bars follow it as it changes.
+    if (run.real) run.hero.hp = Math.max(0, run.arena.hero.hp);
     if (arena.result === 'lost') {
         run.result = 'lost';
         if (run.real) {
@@ -375,14 +369,7 @@ export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
     }
     // Bags can be picked up mid-fight.
     const {hero} = arena;
-    for (const b of run.bags) {
-        if (Math.hypot(b.x - hero.x, b.y - hero.y) < BAG_RADIUS + HERO_RADIUS + 6) {
-            earn(run, b);
-            run.picked.push(b.tier);
-            run.notes.push(b.loot.map(l => `+${l.amount} ${requireMaterial(l.material).name}`).concat(b.gold ? [`+${b.gold} gold`] : []).join(', '));
-            b.loot = []; b.gold = 0; b.xp = 0;
-        }
-    }
+    for (const b of run.bags) if (Math.hypot(b.x - hero.x, b.y - hero.y) < BAG_RADIUS + HERO_RADIUS + 6) pickUp(run, b);
     run.bags = run.bags.filter(b => b.loot.length || b.gold || b.xp);
     if (arena.result !== 'won') return;
     if (!run.door) {
@@ -395,24 +382,27 @@ export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
             run.extras = rollExtras(run);
             for (const e of run.extras) run.notes.push(`${EXTRA_NAME[e]} awaits`);
         }
-        // The exit gap opens with its door; the entry gap opens too where the way home is offered.
+        // The exit gap opens with its door.
         const way = arena.layout.exits[0];
         openGap(arena, way);
-        run.door = {...gapCenter(way, arena.w, arena.h), shrine: !run.extra && (CHECKPOINTS.includes(run.room) || last), armed: false};
-        if (RETURN_ROOMS.includes(run.room) && !last) {
-            openGap(arena, arena.layout.entry);
-            run.exit = {...gapCenter(arena.layout.entry, arena.w, arena.h), armed: false};
-        }
+        run.door = {...gapCenter(way, arena.w, arena.h), armed: false};
     }
-    const touching = (d: {x: number, y: number}) => Math.hypot(d.x - hero.x, d.y - hero.y) < DOOR_RADIUS + HERO_RADIUS;
-    for (const d of [run.door, run.exit]) if (d && !d.armed && Math.hypot(d.x - hero.x, d.y - hero.y) > DOOR_RADIUS + HERO_RADIUS + 8) d.armed = true;
-    if (run.exit?.armed && touching(run.exit)) {
-        // Home with what you carry.
-        if (run.real) getQuestProgress(run.state, run.questKey).bestEncounter = Math.max(getQuestProgress(run.state, run.questKey).bestEncounter, run.room);
-        run.result = 'returned';
-        return;
-    }
-    if (run.door.armed && touching(run.door)) nextRoom(run);
+    const d = run.door;
+    if (!d.armed && Math.hypot(d.x - hero.x, d.y - hero.y) > DOOR_RADIUS + HERO_RADIUS + 8) d.armed = true;
+    if (d.armed && Math.hypot(d.x - hero.x, d.y - hero.y) < DOOR_RADIUS + HERO_RADIUS) nextRoom(run);
+}
+
+function pickUp(run: RiftRun, b: RiftRun['bags'][number]) {
+    earn(run, b);
+    run.picked.push(b.tier);
+    run.notes.push(b.loot.map(l => `+${l.amount} ${requireMaterial(l.material).name}`).concat(b.gold ? [`+${b.gold} gold`] : []).join(', '));
+    b.loot = []; b.gold = 0; b.xp = 0;
+}
+
+// Everything still on the floor, as the hero leaves the room (the view plays one pickup sound).
+export function lootAll(run: RiftRun) {
+    for (const b of run.bags) pickUp(run, b);
+    run.bags = [];
 }
 
 export function drainRunNotes(run: RiftRun): string[] {
