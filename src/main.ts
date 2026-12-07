@@ -30,7 +30,7 @@ import {installTextures} from './ui/textures';
 import {guildHallSizes} from './ui/guildSizes';
 import {decoUrl, GROUND, mapGroundUrl, MOUNTAINS, BUSHES, ROCKS, SEA_X, siteArtUrl, SMALL, TREES} from './ui/mapArt';
 import {openCodex} from './ui/codex';
-import {openArena, setShowHitboxes, showHitboxes} from './ui/arena';
+import {arenaOpen, openArena, setShowHitboxes, showHitboxes} from './ui/arena';
 import {revealCodex, syncCodex} from './engine/codex';
 import {activityText, clearFlag, heroCleared, clock, contractsOpen, selectHero, openGuildSection, renderBenchCompare, renderBenchPanel, renderGearPanel, renderPanel, renderPickerPanel, renderRecapPanel, renderRunPanel, renderRunStrip, renderStarterPick, type Ctx, type UiState} from './ui/panels';
 
@@ -1991,8 +1991,8 @@ function guideStep(ignoreDialogs = false): GuideStep | null {
         || a.run.number > 1 || (a.activity.kind !== 'fighting' && a.activity.kind !== 'traveling')))) {
         g.firstRunDone = true;
     }
-    // Rift Walk worlds skip the auto-battle's guided steps.
-    if (state.riftWalk) return null;
+    // Rift Walk worlds skip the auto-battle's guided steps, and none show over the room.
+    if (state.riftWalk || arenaOpen()) return null;
     // A story or tutorial dialog comes first; the steps wait until it's dismissed.
     if (!ignoreDialogs && pendingDialog()) return null;
     const tutorials = !g.skipAll;

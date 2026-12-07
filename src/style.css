@@ -488,7 +488,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     display: flex;
     flex-direction: column;
     gap: 6px;
-    z-index: 6;
+    /* Above the Rift Walk room, which fills the map area. */
+    z-index: 30;
     width: 242px;
     overflow-y: auto;
     overscroll-behavior: contain;

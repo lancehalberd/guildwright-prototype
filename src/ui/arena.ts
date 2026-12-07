@@ -8,7 +8,7 @@
 // fire, Space toggles auto-fire, Escape closes. Touch: drag anywhere to move (the stick starts where
 // the finger lands); the hero aims at the nearest monster and fires on their own.
 import {monsters, quests} from '../data/quests';
-import {ARENA_H, ARENA_W, drainArenaEvents, HERO_RADIUS, nearestMonster, TEST_WEAPONS, TICK, type Arena, type ArenaInput, type Shot, type TestWeapon} from '../action/sim';
+import {drainArenaEvents, GAP, gapCenter, gapRect, ROOM_SIZE, WALL, HERO_RADIUS, nearestMonster, TEST_WEAPONS, TICK, type Arena, type ArenaInput, type Shot, type TestWeapon} from '../action/sim';
 import {BAG_RADIUS, canRunForReal, createRun, DOOR_RADIUS, drainRunNotes, EXTRA_NAME, stepRun, type Haul, type RiftRun} from '../action/run';
 import {ruleInfo} from '../engine/rules';
 import {challengeKeys} from '../engine/runner';
@@ -21,11 +21,13 @@ import {monsterArtUrl} from './monsterArt';
 import {heroSpriteUrl} from './portraits';
 
 const STYLE = `
-.rwarena{position:absolute;inset:0;z-index:6;overflow:hidden;background:#0d0f0c;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#eee;font:14px system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
-.rwarena canvas{display:block;background:#2f3a26;border-radius:6px;box-shadow:0 0 0 2px #4a3d28;cursor:crosshair;touch-action:none}
+.rwarena{position:absolute;inset:0;z-index:6;overflow:hidden;background:#0d0f0c;display:block;color:#eee;font:14px system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+.rwarena canvas{position:absolute;inset:0;display:block;background:#2f3a26;cursor:crosshair;touch-action:none}
 .rwarena .abar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center;padding:6px 8px;max-width:100%}
+.rwarena>.abar{position:absolute;z-index:2;left:0;right:0;bottom:0;background:linear-gradient(transparent,#0008 40%);padding-top:14px;pointer-events:none}
+.rwarena>.abar>*{pointer-events:auto}
 .rwarena .abar select,.rwarena .abar button{font:inherit;padding:4px 10px;border-radius:6px;border:1px solid #6b5a3a;background:#2a2418;color:#eee}
-.rwarena .ahelp{opacity:.7;font-size:12px;padding:4px 8px;text-align:center}
+.rwarena .ahelp{display:none}
 .rwarena .aend{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
 .rwarena .aend>div{pointer-events:auto;background:#1c1912ee;border:1px solid #6b5a3a;border-radius:10px;padding:16px 20px;text-align:center;min-width:240px}
 .rwarena .aend h2{margin:0 0 8px;font-size:22px}
@@ -44,7 +46,74 @@ function arenaArt(name: string): HTMLImageElement | null {
     }
     return arenaImgs.get(name)!;
 }
-const arenaFloor = (questKey: string, tier: string) => arenaArt(`arena-${questKey}-${tier === 'M' ? 'R' : tier}`);
+const kit = (questKey: string, piece: string) => arenaArt(`kit-${questKey}-${piece}`);
+const ready = (img: HTMLImageElement | null): img is HTMLImageElement => !!img && img.complete && img.naturalWidth > 0;
+
+// World units a floor or hedge tile covers, and the height of a wall's south face.
+const TILE = 320, FRONT_H = 36;
+// The room's still parts drawn once from the zone's kit: the grass floor, a dirt road from the way
+// in to each way on, seeded decals, and the walls (hedge tops, with their south faces where they
+// meet the floor). Gates are drawn per frame, as they open. Null until the kit has loaded (or for a
+// zone without one: the plain floor is drawn instead).
+function buildRoomLayer(arena: Arena, questKey: string, seed: number): HTMLCanvasElement | null {
+    const grass = kit(questKey, 'grass'), dirt = kit(questKey, 'dirt'), top = kit(questKey, 'hedgetop'), front = kit(questKey, 'front'), decals = kit(questKey, 'decals');
+    if (![grass, dirt, top, front, decals].every(ready)) return null;
+    const K = 2;
+    const c = document.createElement('canvas');
+    c.width = arena.w * K; c.height = arena.h * K;
+    const g = c.getContext('2d')!;
+    g.scale(K, K);
+    const pattern = (img: HTMLImageElement, tile = TILE) => {
+        const p = g.createPattern(img, 'repeat')!;
+        p.setTransform(new DOMMatrix().scale(tile / img.naturalWidth));
+        return p;
+    };
+    let r = seed >>> 0;
+    const rand = () => { r = (r * 1664525 + 1013904223) >>> 0; return r / 4294967296; };
+    // Packed earth underfoot, with ragged patches of grass kept off the middle row (the road).
+    const {layout} = arena;
+    g.fillStyle = pattern(dirt!);
+    g.fillRect(0, 0, arena.w, arena.h);
+    g.fillStyle = pattern(grass!);
+    const patches = Math.round(arena.w * arena.h / 60000) + 3;
+    for (let i = 0; i < patches; i++) {
+        const cx = rand() * arena.w, side = rand() < 0.5 ? -1 : 1;
+        const cy = arena.h / 2 + side * (GAP * 0.6 + rand() * (arena.h / 2 - GAP * 0.6));
+        const rad = 60 + rand() * 90, ph = rand() * 6;
+        g.beginPath();
+        for (let k = 0; k <= 24; k++) {
+            const a = k / 24 * Math.PI * 2, rr = rad * (0.75 + 0.18 * Math.sin(a * 3 + ph) + 0.1 * Math.sin(a * 7 + ph * 2));
+            const x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr * 0.7;
+            if (k) g.lineTo(x, y); else g.moveTo(x, y);
+        }
+        g.closePath(); g.fill();
+    }
+    // Soften the grass a touch so sprites and bullets stay the loudest things.
+    g.fillStyle = 'rgba(60,40,20,0.12)';
+    g.fillRect(0, 0, arena.w, arena.h);
+    // Decals: the sheet is 4 x 4; a few dozen scattered on open floor.
+    const cell = decals!.naturalWidth / 4;
+    const count = Math.round(arena.w * arena.h / 9000);
+    for (let i = 0; i < count; i++) {
+        const x = WALL + rand() * (arena.w - 2 * WALL), y = WALL + rand() * (arena.h - 2 * WALL);
+        if (layout.walls.some(q => x > q.x - 20 && x < q.x + q.w + 20 && y > q.y - 20 && y < q.y + q.h + 20)) continue;
+        const k = Math.floor(rand() * 16), size = 22 + rand() * 14;
+        g.drawImage(decals!, (k % 4) * cell, Math.floor(k / 4) * cell, cell, cell, x - size / 2, y - size / 2, size, size);
+    }
+    // Walls: hedge top, then the south face along any bottom edge that meets floor.
+    g.fillStyle = pattern(top!, TILE * 0.55);
+    const solidAll = [...layout.walls, ...[layout.entry, ...layout.exits].map(gp => gapRect(gp, arena.w, arena.h))];
+    for (const q of solidAll) g.fillRect(q.x, q.y, q.w, q.h);
+    const fh = FRONT_H, fw = front!.naturalWidth * fh / front!.naturalHeight;
+    for (const q of solidAll) {
+        if (q.y + q.h >= arena.h - 1) continue;
+        g.save();
+        g.beginPath(); g.rect(q.x, q.y + q.h - fh * 0.55, q.w, fh); g.clip();
+        for (let x = q.x - ((q.x % fw) + fw) % fw; x < q.x + q.w; x += fw) g.drawImage(front!, x, q.y + q.h - fh * 0.55, fw, fh);
+        g.restore();
+    }
+    return c;
+}
 
 interface Floater {x: number, y: number, text: string, color: string, size: number, life: number, max: number}
 
@@ -91,11 +160,13 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     }
     let run: RiftRun = fixed ?? createRun(state, hero, quest.key, {room, danger, ...fightSetup()});
     let arena: Arena = run.arena;
+    let roomLayer: HTMLCanvasElement | null = null, layerFor: Arena | null = null;
     let banner: {text: string, life: number} | null = null;
     let floaters: Floater[] = [];
     let autoFire = true;
     let touchMode = matchMedia('(pointer: coarse)').matches;
     const keys = new Set<string>();
+    // The pointer in page coordinates: the camera can move under a still mouse.
     let mouse: {x: number, y: number} | null = null;
     let mouseDown = false;
     let stick: {id: number, ox: number, oy: number, x: number, y: number} | null = null;
@@ -189,23 +260,30 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         fit();
     }
 
-    // Canvas size: as large as fits, keeping the arena's shape, sharp on high-density screens.
-    let scale = 1;
+    // The canvas fills the room's whole area. One world scale for every room, set so the smallest
+    // (common) room just covers the view: no border is ever shown, bigger rooms are bigger and
+    // scroll, and the camera follows the hero, stopping where the room's edge meets the view's.
+    let scale = 1, viewW = 1, viewH = 1, dpr = 1;
+    const cam = {x: 0, y: 0};
     function fit() {
-        const barH = 70;
-        const w = Math.min(root.clientWidth - 12, (root.clientHeight - barH) * ARENA_W / ARENA_H);
-        scale = Math.max(0.2, w / ARENA_W);
-        const dpr = window.devicePixelRatio || 1;
-        // One scale for every room (set by the largest), so smaller rooms look smaller.
-        canvas.style.width = `${arena.w * scale}px`;
-        canvas.style.height = `${arena.h * scale}px`;
-        canvas.width = Math.round(arena.w * scale * dpr);
-        canvas.height = Math.round(arena.h * scale * dpr);
-        ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
+        viewW = Math.max(1, root.clientWidth);
+        viewH = Math.max(1, root.clientHeight);
+        dpr = window.devicePixelRatio || 1;
+        scale = Math.max(viewW / ROOM_SIZE.C.w, viewH / ROOM_SIZE.C.h, viewW / arena.w, viewH / arena.h);
+        canvas.style.width = `${viewW}px`;
+        canvas.style.height = `${viewH}px`;
+        canvas.width = Math.round(viewW * dpr);
+        canvas.height = Math.round(viewH * dpr);
+        follow();
+    }
+    function follow() {
+        const vw = viewW / scale, vh = viewH / scale;
+        cam.x = Math.max(0, Math.min(arena.w - vw, arena.hero.x - vw / 2));
+        cam.y = Math.max(0, Math.min(arena.h - vh, arena.hero.y - vh / 2));
     }
     const toArena = (clientX: number, clientY: number) => {
         const r = canvas.getBoundingClientRect();
-        return {x: (clientX - r.left) / scale, y: (clientY - r.top) / scale};
+        return {x: (clientX - r.left) / scale + cam.x, y: (clientY - r.top) / scale + cam.y};
     };
 
     // Input.
@@ -243,7 +321,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             return;
         }
         if (touchMode) { touchMode = false; syncBar(); }
-        if (event.target === canvas && event.button === 0) { mouseDown = true; mouse = toArena(event.clientX, event.clientY); }
+        if (event.target === canvas && event.button === 0) { mouseDown = true; mouse = {x: event.clientX, y: event.clientY}; }
     };
     const onPointerMove = (event: PointerEvent) => {
         if (event.pointerType === 'touch') {
@@ -254,7 +332,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             }
             return;
         }
-        mouse = toArena(event.clientX, event.clientY);
+        mouse = {x: event.clientX, y: event.clientY};
     };
     const onPointerUp = (event: PointerEvent) => {
         if (event.pointerType === 'touch') { if (stick?.id === event.pointerId) stick = null; return; }
@@ -283,7 +361,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         return {
             moveX: (has('d', 'arrowright') ? 1 : 0) - (has('a', 'arrowleft') ? 1 : 0),
             moveY: (has('s', 'arrowdown') ? 1 : 0) - (has('w', 'arrowup') ? 1 : 0),
-            aimX: mouse?.x ?? null, aimY: mouse?.y ?? null,
+            ...(mouse ? (({x, y}) => ({aimX: x, aimY: y}))(toArena(mouse.x, mouse.y)) : {aimX: null, aimY: null}),
             fire: mouseDown || autoFire,
         };
     }
@@ -360,22 +438,37 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
 
     function draw() {
         const W = arena.w, H = arena.h;
-        ctx.clearRect(0, 0, W, H);
+        follow();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        // World layer: arena units, scrolled by the camera.
+        ctx.setTransform(scale * dpr, 0, 0, scale * dpr, -cam.x * scale * dpr, -cam.y * scale * dpr);
         // The zone's painted floor for this kind of room, dimmed a little so bullets stand out; else a
         // plain floor with a faint grid, so movement reads.
-        const tier = run.extra ? 'R' : quest.encounters[run.room].tier;
-        const floor = arenaFloor(run.questKey, tier);
-        if (floor && floor.complete && floor.naturalWidth) {
-            ctx.drawImage(floor, 0, 0, W, H);
-            ctx.fillStyle = 'rgba(0,0,0,0.18)';
-            ctx.fillRect(0, 0, W, H);
+        if (layerFor !== arena) { roomLayer = buildRoomLayer(arena, run.questKey, run.seed + run.room * 31); if (roomLayer) layerFor = arena; }
+        if (roomLayer) {
+            ctx.drawImage(roomLayer, 0, 0, W, H);
+            // Open gaps: the gate piece, its road running through.
+            const gate = kit(run.questKey, 'gate');
+            for (const gp of [arena.layout.entry, ...arena.layout.exits]) {
+                const q = gapRect(gp, W, H);
+                if (!ready(gate) || arena.solid.some(s => s.x === q.x && s.y === q.y && s.w === q.w && s.h === q.h)) continue;
+                const size = gp.width * 1.7, c = gapCenter(gp, W, H);
+                ctx.save();
+                ctx.beginPath(); ctx.rect(q.x - 30, q.y - 40, q.w + 60, q.h + 80); ctx.clip();
+                ctx.drawImage(gate, c.x - size / 2, c.y - size / 2, size, size);
+                ctx.restore();
+            }
         } else {
+            // No kit for this zone (or not loaded yet): plain floor, walls as dark blocks.
             ctx.fillStyle = '#34402a';
             ctx.fillRect(0, 0, W, H);
             ctx.strokeStyle = 'rgba(255,255,255,0.04)';
             ctx.lineWidth = 1;
             for (let x = 40; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
             for (let y = 40; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+            ctx.fillStyle = '#1f2a18';
+            for (const q of arena.solid) ctx.fillRect(q.x, q.y, q.w, q.h);
         }
         const {hero: hb} = arena;
         // Zones under everything: telegraphs fill up as they come due; puddles pulse.
@@ -520,55 +613,6 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             ctx.fillText(f.text, f.x, f.y - t * 30);
         }
         ctx.globalAlpha = 1;
-        // HP and ward, top left, with the hero's ailments under them.
-        const {stats} = arena;
-        ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(12, 12, 204, 30);
-        ctx.fillStyle = '#c92a2a'; ctx.fillRect(14, 14, 200 * Math.max(0, hb.hp / stats.maxHealth), 14);
-        if (stats.maxWard > 0) { ctx.fillStyle = '#74c0fc'; ctx.fillRect(14, 30, 200 * Math.max(0, hb.ward / stats.maxWard), 10); }
-        ctx.fillStyle = '#fff'; ctx.font = 'bold 11px system-ui,sans-serif'; ctx.textAlign = 'left';
-        ctx.fillText(`${Math.ceil(hb.hp)} / ${Math.round(stats.maxHealth)}`, 18, 25);
-        let ax = 14;
-        for (const [k, color] of AIL_DOTS) {
-            if (!hb.ailments[k]) continue;
-            const text = AIL_NAMES[k]!;
-            ctx.fillStyle = color;
-            ctx.fillText(text, ax, 56);
-            ax += ctx.measureText(text).width + 10;
-        }
-        ctx.textAlign = 'right';
-        ctx.fillStyle = '#fff';
-        ctx.fillText(`${arena.clock.toFixed(1)} s`, W - 14, 24);
-        ctx.fillText(arena.strikes.map(s => s.kind === 'unarmed' ? 'fists' : s.kind).join(' + '), W - 14, 40);
-        ctx.fillText(run.extra ? EXTRA_NAME[run.extra] : `Room ${run.room + 1} / ${quest.encounters.length}`, W - 14, 56);
-        const got = run.earned.loot.reduce((n, l) => n + l.amount, 0);
-        ctx.fillText(`This run: ${got} item${got === 1 ? "" : "s"}, ${run.earned.gold} gold, ${run.earned.xp} XP`, W - 14, 72);
-        // Area rules in force, with the run's stacks.
-        let ry = 88;
-        for (const r of arena.rules) {
-            const stack = r === 'corrosion' ? ` ${arena.stacks.corrosion}` : r === 'karma' ? ` ${arena.stacks.karma.toFixed(1)}` : '';
-            ctx.fillStyle = '#e599f7';
-            ctx.fillText(`${ruleInfo[r].name}${stack}`, W - 14, ry);
-            ry += 16;
-        }
-        ctx.fillStyle = '#fff';
-        // Room banner.
-        if (banner) {
-            ctx.globalAlpha = Math.min(1, banner.life);
-            ctx.textAlign = 'center'; ctx.font = 'bold 20px system-ui,sans-serif';
-            ctx.fillStyle = '#000'; ctx.fillText(banner.text, W / 2 + 1, 41);
-            ctx.fillStyle = '#ffe8a3'; ctx.fillText(banner.text, W / 2, 40);
-            ctx.globalAlpha = 1;
-        }
-        if (paused || held) {
-            ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(0, 0, W, H);
-            ctx.fillStyle = '#fff'; ctx.font = 'bold 32px system-ui,sans-serif'; ctx.textAlign = 'center';
-            ctx.fillText('Paused', W / 2, H / 2);
-            ctx.font = '14px system-ui,sans-serif';
-            const hint = paused ? (touchMode ? 'Tap Resume to carry on' : 'Press P to carry on')
-                : held === 'away' ? (touchMode ? 'Tap the room to carry on' : 'Click the room to carry on')
-                : held === 'covered' ? 'Back to the room to carry on' : '';
-            if (hint) ctx.fillText(hint, W / 2, H / 2 + 26);
-        }
         // Dev: hit boxes, as the sim tests them.
         if (hitboxes && state.riftWalk) {
             ctx.lineWidth = 1.5;
@@ -587,13 +631,83 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
                 ctx.beginPath(); ctx.moveTo(z.x + nx, z.y + ny); ctx.lineTo(z.x2 + nx, z.y2 + ny); ctx.lineTo(z.x2 - nx, z.y2 - ny); ctx.lineTo(z.x - nx, z.y - ny); ctx.closePath(); ctx.stroke();
             }
         }
+        // Screen layer: the HUD in its own units, sized to the view.
+        const hudK = Math.max(0.75, Math.min(1.3, viewW / 900));
+        ctx.setTransform(hudK * dpr, 0, 0, hudK * dpr, 0, 0);
+        const HW = viewW / hudK, HH = viewH / hudK;
+        // Monsters out of view: an arrow at the edge, pointing at them.
+        {
+            const vw = viewW / scale, vh = viewH / scale;
+            for (const m of arena.monsters) {
+                if (m.hp <= 0) continue;
+                const sx = (m.x - cam.x) / vw, sy = (m.y - cam.y) / vh;
+                if (sx >= 0 && sx <= 1 && sy >= 0 && sy <= 1) continue;
+                const cx = 0.5, cy = 0.5, dx = sx - cx, dy = sy - cy;
+                const t = Math.min(dx ? 0.47 / Math.abs(dx) : Infinity, dy ? 0.47 / Math.abs(dy) : Infinity);
+                const ex = (cx + dx * t) * HW, ey = (cy + dy * t) * HH, ang = Math.atan2(dy * HH, dx * HW);
+                ctx.save(); ctx.translate(ex, ey); ctx.rotate(ang);
+                ctx.fillStyle = 'rgba(255,107,107,0.85)';
+                ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(-6, -7); ctx.lineTo(-6, 7); ctx.closePath(); ctx.fill();
+                ctx.restore();
+            }
+        }
+        // HP and ward, top left, with the hero's ailments under them.
+        const {stats} = arena;
+        ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(12, 12, 204, 30);
+        ctx.fillStyle = '#c92a2a'; ctx.fillRect(14, 14, 200 * Math.max(0, hb.hp / stats.maxHealth), 14);
+        if (stats.maxWard > 0) { ctx.fillStyle = '#74c0fc'; ctx.fillRect(14, 30, 200 * Math.max(0, hb.ward / stats.maxWard), 10); }
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 11px system-ui,sans-serif'; ctx.textAlign = 'left';
+        ctx.fillText(`${Math.ceil(hb.hp)} / ${Math.round(stats.maxHealth)}`, 18, 25);
+        let ax = 14;
+        for (const [k, color] of AIL_DOTS) {
+            if (!hb.ailments[k]) continue;
+            const text = AIL_NAMES[k]!;
+            ctx.fillStyle = color;
+            ctx.fillText(text, ax, 56);
+            ax += ctx.measureText(text).width + 10;
+        }
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#fff';
+        ctx.fillText(`${arena.clock.toFixed(1)} s`, HW - 14, 24);
+        ctx.fillText(arena.strikes.map(s => s.kind === 'unarmed' ? 'fists' : s.kind).join(' + '), HW - 14, 40);
+        ctx.fillText(run.extra ? EXTRA_NAME[run.extra] : `Room ${run.room + 1} / ${quest.encounters.length}`, HW - 14, 56);
+        const got = run.earned.loot.reduce((n, l) => n + l.amount, 0);
+        ctx.fillText(`This run: ${got} item${got === 1 ? "" : "s"}, ${run.earned.gold} gold, ${run.earned.xp} XP`, HW - 14, 72);
+        // Area rules in force, with the run's stacks.
+        let ry = 88;
+        for (const r of arena.rules) {
+            const stack = r === 'corrosion' ? ` ${arena.stacks.corrosion}` : r === 'karma' ? ` ${arena.stacks.karma.toFixed(1)}` : '';
+            ctx.fillStyle = '#e599f7';
+            ctx.fillText(`${ruleInfo[r].name}${stack}`, HW - 14, ry);
+            ry += 16;
+        }
+        ctx.fillStyle = '#fff';
+        // Room banner.
+        if (banner) {
+            ctx.globalAlpha = Math.min(1, banner.life);
+            ctx.textAlign = 'center'; ctx.font = 'bold 20px system-ui,sans-serif';
+            ctx.fillStyle = '#000'; ctx.fillText(banner.text, HW / 2 + 1, 41);
+            ctx.fillStyle = '#ffe8a3'; ctx.fillText(banner.text, HW / 2, 40);
+            ctx.globalAlpha = 1;
+        }
+        if (paused || held) {
+            ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(0, 0, HW, HH);
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 32px system-ui,sans-serif'; ctx.textAlign = 'center';
+            ctx.fillText('Paused', HW / 2, HH / 2);
+            ctx.font = '14px system-ui,sans-serif';
+            const hint = paused ? (touchMode ? 'Tap Resume to carry on' : 'Press P to carry on')
+                : held === 'away' ? (touchMode ? 'Tap the room to carry on' : 'Click the room to carry on')
+                : held === 'covered' ? 'Back to the room to carry on' : '';
+            if (hint) ctx.fillText(hint, HW / 2, HH / 2 + 26);
+        }
         // The touch stick.
         if (stick) {
-            const o = toArena(stick.ox, stick.oy), p = toArena(stick.x, stick.y);
+            const r = canvas.getBoundingClientRect();
+            const o = {x: (stick.ox - r.left) / hudK, y: (stick.oy - r.top) / hudK}, p = {x: (stick.x - r.left) / hudK, y: (stick.y - r.top) / hudK};
             ctx.strokeStyle = 'rgba(255,255,255,0.3)'; ctx.lineWidth = 2;
-            ctx.beginPath(); ctx.arc(o.x, o.y, STICK_RADIUS / scale, 0, Math.PI * 2); ctx.stroke();
+            ctx.beginPath(); ctx.arc(o.x, o.y, STICK_RADIUS / hudK, 0, Math.PI * 2); ctx.stroke();
             ctx.fillStyle = 'rgba(255,255,255,0.3)';
-            ctx.beginPath(); ctx.arc(p.x, p.y, 12 / scale, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(p.x, p.y, 12 / hudK, 0, Math.PI * 2); ctx.fill();
         }
     }
 
@@ -633,17 +747,18 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         last = now;
         held = dialogUp() ? 'dialog' : covered() ? 'covered' : away ? 'away' : '';
         if (held) { releaseKeys(); stick = null; }
+        // On a phone an open panel fills the screen: it shows over the (paused) room.
+        root.style.visibility = held === 'covered' ? 'hidden' : '';
         if (!document.hidden && !paused && !held) {
             acc += dt;
             const wasRunning = run.result === 'running';
-            const roomBefore = run.room;
             while (acc >= TICK) { stepRun(run, input()); acc -= TICK; }
             if (run.arena !== arena) {
                 // Into the next room.
                 arena = run.arena;
                 floaters = [];
                 banner = {text: `Room ${run.room + 1}${quest.encounters[run.room].tier === 'C' ? '' : quest.encounters[run.room].tier === 'U' ? ' · uncommon' : ' · boss'}`, life: 2};
-                if (run.room !== roomBefore) fit();
+                fit();
             }
             for (const note of drainRunNotes(run)) if (!note.startsWith('Room')) floaters.push({x: arena.hero.x, y: arena.hero.y - 40, text: note, color: note.startsWith('Level') ? '#ffd43b' : '#d3f9d8', size: 13, life: 1.6, max: 1.6});
             if (banner && (banner.life -= dt) <= 0) banner = null;

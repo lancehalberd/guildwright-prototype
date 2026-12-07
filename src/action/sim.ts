@@ -23,7 +23,9 @@ export const TICK = 1 / 60;
 // in tighter rooms, so a pack's bullets fill them.
 export const ARENA_W = 960;
 export const ARENA_H = 600;
-export const ROOM_SIZE: Record<'C' | 'U' | 'R', {w: number, h: number}> = {C: {w: 720, h: 450}, U: {w: 840, h: 525}, R: {w: ARENA_W, h: ARENA_H}};
+// Room sizes include the border walls (WALL each side), so the floor inside is the size playtested
+// before walls: 720 x 450, 840 x 525 and 960 x 600.
+export const ROOM_SIZE: Record<'C' | 'U' | 'R', {w: number, h: number}> = {C: {w: 800, h: 530}, U: {w: 920, h: 605}, R: {w: ARENA_W + 80, h: ARENA_H + 80}};
 
 // Tuning dials.
 // Every monster bullet's damage is multiplied by this. 1 = an average dodger takes the curve's DPS.
@@ -311,6 +313,9 @@ export interface Arena {
     ritePhases?: {boss: string, phases: QuestRule[][], base: QuestRule[]}
     // The hero's stats before Corrosion.
     baseStats: AdventurerStats
+    layout: RoomLayout
+    // What blocks right now: the layout's walls and every gap's gate until it's opened.
+    solid: Rect[]
     // Chill and shock on monsters compare a hit with this (an average monster's life here).
     ailmentThreshold: number
     ailmentBonus: AilmentBonus
@@ -366,6 +371,94 @@ function monsterInfo(questKey: string, encounterIndex: number, key: string, pack
     return {...base, hp, plan: monsterPlan(key, dps, base.attacksPerSecond, pack)};
 }
 
+// ---- Room layouts ----
+// A room is a rectangle walled all round, with gaps for the way in and the ways on. Gaps are shut
+// (gates) while the room is fought; the exit opens on a clear, and the entry too where the run
+// offers a way home. Inside, a few wall blocks break up the floor. Walls stop the hero, monsters,
+// shots and bullets alike. Layouts are data so zones can hand-make theirs later; rooms can have
+// more than one exit, though the run uses one for now.
+export interface Rect {x: number, y: number, w: number, h: number}
+export interface Gap {side: 'left' | 'right' | 'top' | 'bottom', at: number, width: number}
+export interface RoomLayout {
+    walls: Rect[]
+    entry: Gap
+    exits: Gap[]
+}
+export const WALL = 40;
+export const GAP = 96;
+
+// The wall pieces of a gap's side, and the gate that shuts it.
+export function gapRect(g: Gap, w: number, h: number): Rect {
+    if (g.side === 'left') return {x: 0, y: g.at - g.width / 2, w: WALL, h: g.width};
+    if (g.side === 'right') return {x: w - WALL, y: g.at - g.width / 2, w: WALL, h: g.width};
+    if (g.side === 'top') return {x: g.at - g.width / 2, y: 0, w: g.width, h: WALL};
+    return {x: g.at - g.width / 2, y: h - WALL, w: g.width, h: WALL};
+}
+// The middle of a gap, where its door sits.
+export function gapCenter(g: Gap, w: number, h: number): {x: number, y: number} {
+    const r = gapRect(g, w, h);
+    return {x: r.x + r.w / 2, y: r.y + r.h / 2};
+}
+
+// The standard room: border walls with the entry gap mid-left and the exit mid-right, and up to
+// two hedge blocks off the middle row (bigger rooms get more), leaving the line through clear.
+export function defaultLayout(w: number, h: number, tier: 'C' | 'U' | 'R', rng: Rng): RoomLayout {
+    const entry: Gap = {side: 'left', at: h / 2, width: GAP};
+    const exit: Gap = {side: 'right', at: h / 2, width: GAP};
+    const walls: Rect[] = [];
+    // Border, broken at the gaps.
+    const sideWalls = (x: number, gaps: Gap[]) => {
+        let y = 0;
+        for (const g of gaps.sort((a, b) => a.at - b.at)) {
+            walls.push({x, y, w: WALL, h: g.at - g.width / 2 - y});
+            y = g.at + g.width / 2;
+        }
+        walls.push({x, y, w: WALL, h: h - y});
+    };
+    walls.push({x: 0, y: 0, w, h: WALL}, {x: 0, y: h - WALL, w, h: WALL});
+    sideWalls(0, [entry]);
+    sideWalls(w - WALL, [exit]);
+    // Blocks in the middle third, above or below the clear middle row.
+    const blocks = tier === 'C' ? 1 + (rng() < 0.5 ? 1 : 0) : tier === 'U' ? 2 : 2 + (rng() < 0.5 ? 1 : 0);
+    for (let i = 0; i < blocks; i++) {
+        const bw = 60 + Math.round(rng() * 4) * 20, bh = 40 + Math.round(rng() * 2) * 20;
+        const x = Math.round((w * 0.3 + rng() * (w * 0.4 - bw)) / 10) * 10;
+        const top = i % 2 === 0;
+        const y = top ? WALL + 50 + Math.round(rng() * (h / 2 - WALL - 50 - 70 - bh) / 10) * 10 : h / 2 + 70 + Math.round(rng() * (h / 2 - WALL - 50 - 70 - bh) / 10) * 10;
+        walls.push({x, y, w: bw, h: bh});
+    }
+    return {walls: walls.filter(r => r.w > 0 && r.h > 0), entry, exits: [exit]};
+}
+
+const inRect = (r: Rect, x: number, y: number) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+// Pushes a circle out of every solid it overlaps.
+function pushOut(arena: Arena, body: {x: number, y: number}, radius: number) {
+    for (const r of arena.solid) {
+        const nx = Math.max(r.x, Math.min(r.x + r.w, body.x)), ny = Math.max(r.y, Math.min(r.y + r.h, body.y));
+        let dx = body.x - nx, dy = body.y - ny;
+        const d = Math.hypot(dx, dy);
+        if (d >= radius) continue;
+        if (d === 0) {
+            // Centre inside: out by the nearest side.
+            const out = [body.x - r.x, r.x + r.w - body.x, body.y - r.y, r.y + r.h - body.y];
+            const k = out.indexOf(Math.min(...out));
+            if (k === 0) body.x = r.x - radius; else if (k === 1) body.x = r.x + r.w + radius;
+            else if (k === 2) body.y = r.y - radius; else body.y = r.y + r.h + radius;
+            continue;
+        }
+        dx /= d; dy /= d;
+        body.x = nx + dx * radius; body.y = ny + dy * radius;
+    }
+}
+export function blocked(arena: Arena, x: number, y: number): boolean {
+    return arena.solid.some(r => inRect(r, x, y));
+}
+// Opens a gap: its gate stops blocking.
+export function openGap(arena: Arena, g: Gap) {
+    const r = gapRect(g, arena.w, arena.h);
+    arena.solid = arena.solid.filter(s => !(s.x === r.x && s.y === r.y && s.w === r.w && s.h === r.h));
+}
+
 export interface ArenaOptions {
     seed?: number
     // Multiplies every monster bullet's damage on top of DANGER (the test room's dial).
@@ -387,6 +480,8 @@ export interface ArenaOptions {
     // instead of the encounter's, in a boss-sized room with no pack split.
     lineup?: string[]
     solo?: boolean
+    // The room's walls and gaps (missing: the standard room for its size).
+    layout?: RoomLayout
 }
 
 export interface RuleStacks {corrosion: number, karma: number}
@@ -441,6 +536,8 @@ export function createArena(state: GameState, hero: Adventurer, questKey = 'bram
     const {w, h} = ROOM_SIZE[tier];
     const modifiers = options.modifiers ?? [];
     const lineup = options.lineup ?? encounterLineup(quest, encounterIndex, modifiers);
+    const layout = options.layout ?? defaultLayout(w, h, tier as 'C' | 'U' | 'R', rng);
+    const solid = [...layout.walls, ...[layout.entry, ...layout.exits].map(g => gapRect(g, w, h))];
     const monsterStats: Arena['monsterStats'] = {};
     for (const key of new Set(lineup)) monsterStats[key] = monsterInfo(questKey, encounterIndex, key, pack, danger, modifiers);
     const monsters: MonsterBody[] = [];
@@ -452,8 +549,8 @@ export function createArena(state: GameState, hero: Adventurer, questKey = 'bram
             const n = lineup.length * pack, k = i * pack + p;
             monsters.push({
                 id: id++, key,
-                x: w - 90 - rng() * 100,
-                y: h * (k + 0.5) / n + (rng() - 0.5) * 30,
+                x: w - WALL - 70 - rng() * 100,
+                y: Math.max(WALL + 20, Math.min(h - WALL - 20, h * (k + 0.5) / n + (rng() - 0.5) * 30)),
                 hp: monsterStats[key].hp, maxHp: monsterStats[key].hp,
                 radius: big ? 26 : 15, phase: 'move', timer: 0, dx: 0, dy: 0, tx: 0, ty: 0,
                 struck: false, hurt: 9, strafe: rng() < 0.5 ? 1 : -1, ailments: {}, ward: 0, age: 0, thresholds: 0,
@@ -464,9 +561,9 @@ export function createArena(state: GameState, hero: Adventurer, questKey = 'bram
     const g = (k: keyof AdventurerStats['gear']) => stats.gear[k] ?? 0;
     return {
         rng, seed, w, h, pack, danger, modifiers, clock: 0, questKey, encounterIndex, heroId: hero.id, stats, strikes,
-        hero: {x: 110, y: h / 2, hp: Math.min(stats.maxHealth, options.hp ?? stats.maxHealth), ward: Math.min(stats.maxWard, options.ward ?? stats.maxWard), cooldown: 0, aim: 0, exposed: 0, ailments: {}, strike: 0, hurt: 9, vx: 0, vy: 0},
+        hero: {x: WALL + 60, y: h / 2, hp: Math.min(stats.maxHealth, options.hp ?? stats.maxHealth), ward: Math.min(stats.maxWard, options.ward ?? stats.maxWard), cooldown: 0, aim: 0, exposed: 0, ailments: {}, strike: 0, hurt: 9, vx: 0, vy: 0},
         monsters, shots: [], bullets: [], hazards: [], flashes: [], emitters: [], events: [], result: 'fighting', monsterStats, locks: {}, kills: [],
-        rules: new Set(options.rules ?? []), stacks, ritePhases: options.ritePhases, baseStats: unCorroded,
+        rules: new Set(options.rules ?? []), stacks, ritePhases: options.ritePhases, baseStats: unCorroded, layout, solid,
         ailmentThreshold: monsterBaseline.hp * encounterPower(quest, encounterIndex),
         ailmentBonus: {chance: {burn: g('igniteChance'), chill: g('chillChance'), shock: g('shockChance')}, effect: g('ailmentEffect')},
         nextId: id,
@@ -1082,6 +1179,7 @@ function tickMonster(arena: Arena, m: MonsterBody, dt: number) {
     }
     m.x = Math.max(m.radius, Math.min(arena.w - m.radius, m.x));
     m.y = Math.max(m.radius, Math.min(arena.h - m.radius, m.y));
+    pushOut(arena, m, m.radius * 0.8);
 }
 
 // Monsters push apart so packs don't stack into one sprite.
@@ -1177,6 +1275,7 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
     const ox = hero.x, oy = hero.y;
     hero.x = Math.max(HERO_RADIUS, Math.min(arena.w - HERO_RADIUS, hero.x + mx * speed * dt));
     hero.y = Math.max(HERO_RADIUS, Math.min(arena.h - HERO_RADIUS, hero.y + my * speed * dt));
+    pushOut(arena, hero, HERO_RADIUS + 4);
     hero.vx = (hero.x - ox) / dt; hero.vy = (hero.y - oy) / dt;
     if (input.aimX !== null && input.aimY !== null) hero.aim = Math.atan2(input.aimY - hero.y, input.aimX - hero.x);
     if (!fighting) {
@@ -1212,6 +1311,8 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
         }
         const step = Math.hypot(s.vx, s.vy) * dt;
         s.x += s.vx * dt; s.y += s.vy * dt; s.range -= step;
+        // Walls stop shots (a staff orb bursts there).
+        if (blocked(arena, s.x, s.y)) { s.x -= s.vx * dt; s.y -= s.vy * dt; s.range = Math.min(s.range, 0); }
         for (const m of arena.monsters) {
             if (m.hp <= 0 || s.hit.includes(m.id) || dist(m.x, m.y, s.x, s.y) >= m.radius + s.radius) continue;
             if (w.explode) { s.range = 0; break; }
@@ -1242,6 +1343,8 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
             b.vx = Math.cos(cur + turn) * sp; b.vy = Math.sin(cur + turn) * sp;
         }
         b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
+        // Walls stop bullets (a boulder breaks there).
+        if (b.life > 0 && blocked(arena, b.x, b.y)) { b.x -= b.vx * dt; b.y -= b.vy * dt; b.life = 0; }
         // A spiral: two arms turning as it flies, weaker than the bullet itself.
         if (b.spiral && b.life > 0 && (b.spiral.t -= dt) <= 0) {
             b.spiral.t += b.spiral.every;

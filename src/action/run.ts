@@ -23,7 +23,7 @@ import {monsters} from '../data/quests';
 import {addMaterial, getActiveModifiers, getQuestProgress} from '../engine/state';
 import {getCachedStats} from '../engine/stats';
 import type {Adventurer, GameState, PoolEntry, RewardBonuses, Tier} from '../engine/types';
-import {createArena, heroStrikes, HERO_RADIUS, stepArena, TICK, type Arena, type ArenaInput, type ArenaOptions, type RuleStacks, type TestWeapon} from './sim';
+import {createArena, gapCenter, heroStrikes, openGap, HERO_RADIUS, stepArena, TICK, type Arena, type ArenaInput, type ArenaOptions, type RuleStacks, type TestWeapon} from './sim';
 
 export interface Loot {
     material: string
@@ -64,9 +64,11 @@ export interface RiftRun {
     bags: Bag[]
     // Material bags dropped in this room so far.
     roomDrops: number
-    door: {x: number, y: number, shrine: boolean} | null
+    // Doors sit in the room's gaps. One only works once the hero has been clear of it, so a door
+    // that opens under them doesn't take them through.
+    door: {x: number, y: number, shrine: boolean, armed: boolean} | null
     // After the early common rooms and at shrines, a way back to the guild.
-    exit: {x: number, y: number} | null
+    exit: {x: number, y: number, armed: boolean} | null
     result: 'running' | 'cleared' | 'returned' | 'lost'
     // Practice loadout (never on a real run).
     weapon?: TestWeapon
@@ -386,16 +388,24 @@ export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
             run.extras = rollExtras(run);
             for (const e of run.extras) run.notes.push(`${EXTRA_NAME[e]} awaits`);
         }
-        run.door = {x: arena.w - 24, y: arena.h / 2, shrine: !run.extra && (CHECKPOINTS.includes(run.room) || last)};
-        if (RETURN_ROOMS.includes(run.room) && !last) run.exit = {x: 24, y: arena.h / 2};
+        // The exit gap opens with its door; the entry gap opens too where the way home is offered.
+        const way = arena.layout.exits[0];
+        openGap(arena, way);
+        run.door = {...gapCenter(way, arena.w, arena.h), shrine: !run.extra && (CHECKPOINTS.includes(run.room) || last), armed: false};
+        if (RETURN_ROOMS.includes(run.room) && !last) {
+            openGap(arena, arena.layout.entry);
+            run.exit = {...gapCenter(arena.layout.entry, arena.w, arena.h), armed: false};
+        }
     }
-    if (run.exit && Math.hypot(run.exit.x - hero.x, run.exit.y - hero.y) < DOOR_RADIUS + HERO_RADIUS) {
+    const touching = (d: {x: number, y: number}) => Math.hypot(d.x - hero.x, d.y - hero.y) < DOOR_RADIUS + HERO_RADIUS;
+    for (const d of [run.door, run.exit]) if (d && !d.armed && Math.hypot(d.x - hero.x, d.y - hero.y) > DOOR_RADIUS + HERO_RADIUS + 8) d.armed = true;
+    if (run.exit?.armed && touching(run.exit)) {
         // Home with what you carry.
         if (run.real) getQuestProgress(run.state, run.questKey).bestEncounter = Math.max(getQuestProgress(run.state, run.questKey).bestEncounter, run.room);
         run.result = 'returned';
         return;
     }
-    if (Math.hypot(run.door.x - hero.x, run.door.y - hero.y) < DOOR_RADIUS + HERO_RADIUS) nextRoom(run);
+    if (run.door.armed && touching(run.door)) nextRoom(run);
 }
 
 export function drainRunNotes(run: RiftRun): string[] {
