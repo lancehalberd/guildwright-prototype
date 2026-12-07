@@ -30,7 +30,7 @@ import {installTextures} from './ui/textures';
 import {guildHallSizes} from './ui/guildSizes';
 import {decoUrl, GROUND, mapGroundUrl, MOUNTAINS, BUSHES, ROCKS, SEA_X, siteArtUrl, SMALL, TREES} from './ui/mapArt';
 import {openCodex} from './ui/codex';
-import {openArena} from './ui/arena';
+import {openArena, setShowHitboxes, showHitboxes} from './ui/arena';
 import {revealCodex, syncCodex} from './engine/codex';
 import {activityText, clearFlag, heroCleared, clock, contractsOpen, selectHero, openGuildSection, renderBenchCompare, renderBenchPanel, renderGearPanel, renderPanel, renderPickerPanel, renderRecapPanel, renderRunPanel, renderRunStrip, renderStarterPick, type Ctx, type UiState} from './ui/panels';
 
@@ -460,8 +460,11 @@ function devMenu(): HTMLElement {
             if (!hero) { showToast('Hire a hero first'); return; }
             devOpen = false;
             renderAll();
-            openArena(state, hero);
+            openArena(state, hero, undefined, undefined, world);
         }}, 'Rift Walk test room'),
+        // Only offered while this world walks the rifts.
+        state.riftWalk ? h('button', {class: 'btn', title: 'Draw the hero\'s, monsters\', bullets\' and zones\' hit boxes in Rift Walk rooms', onclick: () => { setShowHitboxes(!showHitboxes()); renderAll(); }},
+            showHitboxes() ? 'Hide hit boxes' : 'Show hit boxes') : null,
         h('button', {class: 'btn', title: 'Every source of a stat from bases, decorations and worn materials', onclick: () => { ui.panel = {kind: 'statExplorer'}; devOpen = false; renderAll(); }}, 'Stat explorer'),
         h('button', {class: 'btn', onclick: () => { showFuture = !showFuture; buildMap(); renderAll(); }}, showFuture ? 'Hide future map areas' : 'Preview future map areas'),
         h('button', {class: 'btn', title: 'Drag places to move them, add or remove roads and change their curves, then copy the layout', onclick: () => { devOpen = false; openLayoutEditor(); renderAll(); }}, 'Edit map layout'),
@@ -764,7 +767,7 @@ setRunLauncher((hero, questKey) => {
     if (typeof run === 'string') { showToast(run); return; }
     ui.panel = null;
     renderAll();
-    openArena(state, hero, () => { saveGame(state); renderAll(); }, run);
+    openArena(state, hero, () => { saveGame(state); renderAll(); }, run, world);
 });
 function crossToWorld(target: number, options?: NewWorldOptions) {
     saveGame(state);
@@ -1988,6 +1991,8 @@ function guideStep(ignoreDialogs = false): GuideStep | null {
         || a.run.number > 1 || (a.activity.kind !== 'fighting' && a.activity.kind !== 'traveling')))) {
         g.firstRunDone = true;
     }
+    // Rift Walk worlds skip the auto-battle's guided steps.
+    if (state.riftWalk) return null;
     // A story or tutorial dialog comes first; the steps wait until it's dismissed.
     if (!ignoreDialogs && pendingDialog()) return null;
     const tutorials = !g.skipAll;
@@ -2379,7 +2384,7 @@ const dialogs: DialogDef[] = [
     // Bramble Road's also explains how a run works (it replaced the "Off to Fight" dialog).
     ...questOrder.filter(k => questStory[k]).flatMap((k): DialogDef[] => [
         {key: `start:${k}`, story: true, title: questStory[k].start.title, button: k === 'brambleRoad' ? 'Got it' : 'Onward',
-            text: () => questStory[k].start.text + (k === 'brambleRoad' ? `\n\n${heroName()} will fight monster after monster until they are defeated or recalled. The gold and materials they win come back with them.` : ''),
+            text: () => questStory[k].start.text + (k === 'brambleRoad' && !state.riftWalk ? `\n\n${heroName()} will fight monster after monster until they are defeated or recalled. The gold and materials they win come back with them.` : ''),
             when: () => storyReady() && (getQuestProgress(state, k).runs > 0 || state.adventurers.some(a => a.run?.questKey === k)),
             // A moment after the hero sets out, so it doesn't snap up on the Send press.
             ready: () => dueFor(`start:${k}`, STORY_DELAY_MS)},
@@ -2428,7 +2433,8 @@ function dueFor(key: string, ms: number): boolean {
 }
 function pendingDialog(): DialogDef | null {
     const g = state.guide ?? {};
-    return dialogs.find(d => !g.seen?.[d.key] && (d.story || !g.skipAll) && d.when()) ?? null;
+    // Rift Walk worlds keep the story but skip the auto-battle's tutorials.
+    return dialogs.find(d => !g.seen?.[d.key] && (d.story || (!g.skipAll && !state.riftWalk)) && d.when()) ?? null;
 }
 let dialogEl: HTMLElement | null = null;
 let dialogKey: string | null = null;

@@ -1,8 +1,8 @@
 // Rift Walk phase 3: a whole quest on foot. Rooms follow the quest's encounters in order; clearing
 // one drops its loot as a bag where the last monster fell and opens a door on the far wall. Life
 // carries from room to room. Checkpoint shrines (the doors out of rooms 5 and 9, the first and last
-// uncommon rooms) bank the pack and restore the hero; a clear banks everything; a defeat loses the
-// unbanked pack.
+// uncommon rooms) restore the hero and offer a way home. Rewards land as they're earned, so a defeat
+// costs only the wound.
 //
 // Rewards: every monster that falls pays the auto-battle's gold and XP per monster (engine/runner.ts
 // winEncounter: 1.5 and 4 x encounter power, trophies and the level falloff applied), packs
@@ -10,20 +10,20 @@
 // Materials are more generous by hand: each monster of a pack of n drops a bag with chance 1/n,
 // one roll of the room tier's pool with the premium chance, and a room that dropped nothing still
 // drops one when cleared. (The auto-battle stays at one roll per encounter.) A real run writes them to the
-// save when banked and wounds the hero on a defeat; a practice run writes nothing.
+// save at once and wounds the hero on a defeat; a practice run writes nothing.
 import {PREMIUM_CHANCE, premiumKey, requireMaterial} from '../data/materials';
 import {cursePremium} from '../data/passives';
 import {encounterPower, questXpLevel, quests, xpMultiplier} from '../data/quests';
 import {trophyGoldXp} from '../data/trophies';
 import {bossAmbitionFor} from '../engine/ambitions';
-import {activeRules} from '../engine/rules';
+import {activeRules, corrode} from '../engine/rules';
 import {recordHandClear} from '../engine/expeditions';
 import {challengeKeys, completeClear, gainXp, getEntryFee, getModifierDefs, getRewardBonuses, startRest, winBoss, winRite} from '../engine/runner';
 import {monsters} from '../data/quests';
 import {addMaterial, getActiveModifiers, getQuestProgress} from '../engine/state';
 import {getCachedStats} from '../engine/stats';
 import type {Adventurer, GameState, PoolEntry, RewardBonuses, Tier} from '../engine/types';
-import {createArena, HERO_RADIUS, stepArena, TICK, type Arena, type ArenaInput, type ArenaOptions, type RuleStacks, type TestWeapon} from './sim';
+import {createArena, heroStrikes, HERO_RADIUS, stepArena, TICK, type Arena, type ArenaInput, type ArenaOptions, type RuleStacks, type TestWeapon} from './sim';
 
 export interface Loot {
     material: string
@@ -56,18 +56,16 @@ export interface RiftRun {
     room: number
     arena: Arena
     danger: number
-    // Writes to the save: banked rewards, and a wound on defeat.
+    // Writes to the save: rewards as they come, and a wound on defeat.
     real: boolean
     seed: number
-    // Carried, not yet safe.
-    pack: Haul
-    // Sent home (written to the save on a real run).
-    banked: Haul
+    // Everything earned this run (on a real run, already in the save).
+    earned: Haul
     bags: Bag[]
     // Material bags dropped in this room so far.
     roomDrops: number
     door: {x: number, y: number, shrine: boolean} | null
-    // After the early common rooms, a way back to the guild that banks the pack.
+    // After the early common rooms and at shrines, a way back to the guild.
     exit: {x: number, y: number} | null
     result: 'running' | 'cleared' | 'returned' | 'lost'
     // Practice loadout (never on a real run).
@@ -86,7 +84,7 @@ export interface RiftRun {
     extra: Extra | null
     // Seconds of play over all rooms.
     clock: number
-    // Messages for the view (picked up, banked, next room).
+    // Messages for the view (picked up, level up, next room).
     notes: string[]
 }
 
@@ -167,7 +165,7 @@ export function createRun(state: GameState, hero: Adventurer, questKey: string, 
         state, hero, questKey, room, danger, real, seed, weapon, gear, modifiers, fightKeys, stacks, extras: [], extra: null,
         bonuses: getRewardBonuses(quests[questKey], fightKeys),
         arena: createArena(state, hero, questKey, room, roomOptions(base, null)),
-        pack: emptyHaul(), banked: emptyHaul(), bags: [], roomDrops: 0, door: null, exit: null, result: 'running', clock: 0, notes: [],
+        earned: emptyHaul(), bags: [], roomDrops: 0, door: null, exit: null, result: 'running', clock: 0, notes: [],
     };
 }
 
@@ -213,12 +211,11 @@ function killPay(run: RiftRun, share: number): {gold: number, xp: number} {
 
 const rank = (t: Tier) => ['C', 'U', 'R', 'M'].indexOf(t);
 
-// A monster fell: its gold and XP go straight into the pack, and a pack of n drops about one bag
+// A monster fell: its gold and XP are paid at once, and a pack of n drops about one bag
 // of materials between them. Summons and shards pay half and don't drop bags.
 function killDrop(run: RiftRun, kill: {x: number, y: number, parent?: number}) {
     const pay = killPay(run, kill.parent !== undefined ? 0.5 : 1);
-    run.pack.gold += pay.gold;
-    run.pack.xp += pay.xp;
+    earn(run, {loot: [], gold: pay.gold, xp: pay.xp});
     if (kill.parent !== undefined) return;
     if (run.arena.rng() >= 1 / run.arena.pack) return;
     const loot = rollLoot(run);
@@ -245,9 +242,22 @@ function addHaul(to: Haul, from: Haul) {
     }
 }
 
-// Sends the pack home: on a real run, into the save.
-function bank(run: RiftRun) {
-    const haul = run.pack;
+// A level gained mid-run takes effect at once: new stats, and the new life and ward added on top.
+function levelUp(run: RiftRun) {
+    const {arena} = run;
+    const fresh = getCachedStats(run.state, run.hero);
+    const gainHp = Math.max(0, fresh.maxHealth - arena.baseStats.maxHealth);
+    const gainWard = Math.max(0, fresh.maxWard - arena.baseStats.maxWard);
+    arena.baseStats = fresh;
+    arena.stats = corrode(fresh, run.stacks.corrosion);
+    arena.strikes = heroStrikes(run.state, run.hero, fresh);
+    arena.hero.hp = Math.min(arena.stats.maxHealth, arena.hero.hp + gainHp);
+    arena.hero.ward = Math.min(arena.stats.maxWard, arena.hero.ward + gainWard);
+}
+
+// Rewards land at once: on a real run, straight into the save, so the XP bar fills as monsters
+// fall and a hero can level mid-run. Nothing is carried or lost on a defeat.
+function earn(run: RiftRun, haul: Haul) {
     if (!haul.loot.length && !haul.gold && !haul.xp) return;
     if (run.real) {
         const {state, hero} = run;
@@ -257,11 +267,17 @@ function bank(run: RiftRun) {
             if (!progress.revealed[l.tier].includes(l.base)) progress.revealed[l.tier].push(l.base);
         }
         state.gold += haul.gold;
-        gainXp(state, hero, haul.xp);
+        if (haul.xp && gainXp(state, hero, haul.xp)) {
+            run.notes.push(`Level ${hero.level}!`);
+            levelUp(run);
+        }
+        if (hero.run?.questKey === run.questKey) {
+            hero.run.gold += haul.gold;
+            hero.run.xp += haul.xp;
+            for (const l of haul.loot) hero.run.loot[l.material] = (hero.run.loot[l.material] ?? 0) + l.amount;
+        }
     }
-    addHaul(run.banked, haul);
-    run.pack = emptyHaul();
-    run.notes.push('Pack banked');
+    addHaul(run.earned, haul);
 }
 
 // The fights a full clear reveals, as the auto-battle rolls them: the rite's boss with the rite on,
@@ -287,7 +303,6 @@ function winExtra(run: RiftRun, extra: Extra) {
 }
 
 function finish(run: RiftRun) {
-    bank(run);
     run.result = 'cleared';
     // A real clear counts as the auto-battle's does: clear trophy, records and contracts.
     if (run.real) {
@@ -318,7 +333,6 @@ function nextRoom(run: RiftRun) {
     const lifeless = arena.rules.has('noRecovery');
     if (run.real && !run.extra) getQuestProgress(state, run.questKey).bestEncounter = Math.max(getQuestProgress(state, run.questKey).bestEncounter, run.room);
     if (run.real && !run.extra && run.hero.run?.questKey === run.questKey) run.hero.run.cleared = Math.max(run.hero.run.cleared, run.room);
-    if (shrine) bank(run);
     // Life carries over, plus a little from the walk; a shrine restores it. Lifeless: neither.
     const maxHealth = arena.stats.maxHealth;
     const hp = lifeless ? arena.hero.hp : shrine ? maxHealth : arena.hero.hp + ROOM_HEAL * maxHealth;
@@ -349,14 +363,13 @@ export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
             run.hero.hp = 0;
             startRest(run.state, run.hero, run.questKey, true);
         }
-        run.pack = emptyHaul();
         return;
     }
     // Bags can be picked up mid-fight.
     const {hero} = arena;
     for (const b of run.bags) {
         if (Math.hypot(b.x - hero.x, b.y - hero.y) < BAG_RADIUS + HERO_RADIUS + 6) {
-            addHaul(run.pack, b);
+            earn(run, b);
             run.notes.push(b.loot.map(l => `+${l.amount} ${requireMaterial(l.material).name}`).concat(b.gold ? [`+${b.gold} gold`] : []).join(', '));
             b.loot = []; b.gold = 0; b.xp = 0;
         }
@@ -379,7 +392,6 @@ export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
     if (run.exit && Math.hypot(run.exit.x - hero.x, run.exit.y - hero.y) < DOOR_RADIUS + HERO_RADIUS) {
         // Home with what you carry.
         if (run.real) getQuestProgress(run.state, run.questKey).bestEncounter = Math.max(getQuestProgress(run.state, run.questKey).bestEncounter, run.room);
-        bank(run);
         run.result = 'returned';
         return;
     }

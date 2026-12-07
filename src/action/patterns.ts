@@ -72,9 +72,11 @@ export const ABILITY_PATTERN: Record<string, PatternKind> = {
 //  chase: closes in and circles a little; skirmish: darts around at middle range, switching
 //  direction often; kite: keeps its distance and strafes; brute: plods straight in.
 export type MoveStyle = 'chase' | 'skirmish' | 'kite' | 'brute';
-export interface Movement {style: MoveStyle, speed: number}
+// strafe: share of full speed spent circling the hero (the style's default if missing); turns:
+// how often a second it switches circling direction (likewise).
+export interface Movement {style: MoveStyle, speed: number, strafe?: number, turns?: number}
 export const MOVEMENT: Record<string, Movement> = {
-    rat: {style: 'skirmish', speed: 135}, goblin: {style: 'skirmish', speed: 105}, wolf: {style: 'chase', speed: 140},
+    rat: {style: 'skirmish', speed: 135, strafe: 0.45, turns: 0.3}, goblin: {style: 'skirmish', speed: 105, strafe: 0.4, turns: 0.25}, wolf: {style: 'chase', speed: 140},
     bandit: {style: 'kite', speed: 95}, goblinBrute: {style: 'brute', speed: 70}, alphaWolf: {style: 'chase', speed: 130},
     banditCaptain: {style: 'kite', speed: 85}, troll: {style: 'brute', speed: 60},
     kobold: {style: 'kite', speed: 95}, caveSpider: {style: 'skirmish', speed: 140}, skeleton: {style: 'kite', speed: 80}, caveBat: {style: 'skirmish', speed: 150},

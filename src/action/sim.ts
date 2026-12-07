@@ -201,6 +201,8 @@ export interface Bullet {
     puddle?: boolean
     // Breaks into a ring of this many bullets where it stops.
     burst?: number
+    // Sheds a turning pair of small bullets as it flies (the troll's boulder).
+    spiral?: {every: number, t: number, angle: number}
 }
 
 // A telegraphed zone: it warns for `warn` seconds, then strikes once (circles and lines) or stays
@@ -238,6 +240,10 @@ export interface Flash {
     t: number
     max: number
 }
+
+// The boulder's spiral: a pair every SPIRAL_EVERY seconds, turning SPIRAL_TURN radians each time,
+// each bullet dealing SPIRAL_DAMAGE of the boulder's own hit.
+const SPIRAL_EVERY = 0.16, SPIRAL_TURN = 0.55, SPIRAL_DAMAGE = 0.35;
 
 // Bullets fired a few at a time (sweeps, spirals, bursts).
 interface Emitter {
@@ -929,7 +935,7 @@ function firePattern(arena: Arena, m: MonsterBody, attack: Attack) {
             // Lobbed at where the hero is heading; it breaks into a ring there.
             const p = leadPoint(arena, m, 190, 1);
             const d = dist(m.x, m.y, p.x, p.y);
-            shoot(arena, m, attack, angleTo(m.x, m.y, p.x, p.y), 190, 13, Math.min(3.2, d / 190), {burst: 8});
+            shoot(arena, m, attack, angleTo(m.x, m.y, p.x, p.y), 190, 13, Math.min(3.2, d / 190), {burst: 8, spiral: {every: SPIRAL_EVERY, t: SPIRAL_EVERY, angle: arena.rng() * Math.PI}});
             break;
         }
         case 'snipe': {
@@ -1020,9 +1026,9 @@ function tickMonster(arena: Arena, m: MonsterBody, dt: number) {
         const speed = mv.speed * pace;
         const want = HOLD_DISTANCE[mv.style];
         const radial = d > want + 40 ? 1 : d < want - 50 ? -1 : 0;
-        const circle = mv.style === 'brute' ? 0 : mv.style === 'chase' ? 0.35 : mv.style === 'skirmish' ? 1 : 0.8;
+        const circle = mv.strafe ?? (mv.style === 'brute' ? 0 : mv.style === 'chase' ? 0.35 : mv.style === 'skirmish' ? 1 : 0.8);
         // Skirmishers switch direction often, kiters now and then.
-        if (arena.rng() < dt * (mv.style === 'skirmish' ? 0.9 : 0.3)) m.strafe = m.strafe === 1 ? -1 : 1;
+        if (arena.rng() < dt * (mv.turns ?? (mv.style === 'skirmish' ? 0.9 : 0.3))) m.strafe = m.strafe === 1 ? -1 : 1;
         let vx = toX / d * radial - toY / d * m.strafe * circle;
         let vy = toY / d * radial + toX / d * m.strafe * circle;
         // Flyers weave.
@@ -1236,6 +1242,12 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
             b.vx = Math.cos(cur + turn) * sp; b.vy = Math.sin(cur + turn) * sp;
         }
         b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
+        // A spiral: two arms turning as it flies, weaker than the bullet itself.
+        if (b.spiral && b.life > 0 && (b.spiral.t -= dt) <= 0) {
+            b.spiral.t += b.spiral.every;
+            b.spiral.angle += SPIRAL_TURN;
+            for (const arm of [0, Math.PI]) shoot(arena, {x: b.x, y: b.y, id: b.from}, b.attack, b.spiral.angle + arm, 120, 5, 2.4, {damage: b.attack.bulletDamage * SPIRAL_DAMAGE});
+        }
         if (b.life > 0 && dist(b.x, b.y, hero.x, hero.y) < b.radius + HERO_RADIUS) {
             b.life = -1;
             heroStruck(arena, b.attack, b.damage, b.x - b.vx, b.y - b.vy, b.from);
