@@ -29,6 +29,7 @@ import {installTextures} from './ui/textures';
 import {guildHallSizes} from './ui/guildSizes';
 import {decoUrl, GROUND, mapGroundUrl, MOUNTAINS, BUSHES, ROCKS, SEA_X, siteArtUrl, SMALL, TREES} from './ui/mapArt';
 import {openCodex} from './ui/codex';
+import {openArena} from './ui/arena';
 import {revealCodex, syncCodex} from './engine/codex';
 import {activityText, clearFlag, heroCleared, clock, contractsOpen, selectHero, openGuildSection, renderBenchCompare, renderBenchPanel, renderGearPanel, renderPanel, renderPickerPanel, renderRecapPanel, renderRunPanel, renderRunStrip, renderStarterPick, type Ctx, type UiState} from './ui/panels';
 
@@ -453,6 +454,13 @@ function devMenu(): HTMLElement {
         // Later slots need a guild expansion, which needs fame.
         h('button', {class: 'btn', title: 'Raise fame to the next expansion and add its gold cost to your gold', onclick: () => { const next = nextExpansion(state); if (next) { state.fame = Math.max(state.fame, next.fame); state.gold += next.gold; } renderAll(); }}, 'Fame + gold to next expansion'),
         h('button', {class: 'btn', title: 'Step through every encounter as the battle view lays it out, and every class portrait and battle sprite', onclick: () => { devOpen = false; renderAll(); openPreview(document.body); }}, 'Art preview'),
+        h('button', {class: 'btn', title: 'Rift Walk phase 1: pilot the selected hero through one Bramble Road room in real time. Practice only; nothing is saved.', onclick: () => {
+            const hero = state.adventurers.find(a => a.id === ui.hero) ?? state.adventurers[0];
+            if (!hero) { showToast('Hire a hero first'); return; }
+            devOpen = false;
+            renderAll();
+            openArena(state, hero);
+        }}, 'Rift Walk test room'),
         h('button', {class: 'btn', title: 'Every source of a stat from bases, decorations and worn materials', onclick: () => { ui.panel = {kind: 'statExplorer'}; devOpen = false; renderAll(); }}, 'Stat explorer'),
         h('button', {class: 'btn', onclick: () => { showFuture = !showFuture; buildMap(); renderAll(); }}, showFuture ? 'Hide future map areas' : 'Preview future map areas'),
         h('button', {class: 'btn', title: 'Drag places to move them, add or remove roads and change their curves, then copy the layout', onclick: () => { devOpen = false; openLayoutEditor(); renderAll(); }}, 'Edit map layout'),
