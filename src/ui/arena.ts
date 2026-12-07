@@ -46,6 +46,28 @@ function arenaArt(name: string): HTMLImageElement | null {
     }
     return arenaImgs.get(name)!;
 }
+// Loot bag sprites by tier, and the sound each tier's bag makes as it drops.
+const bagFiles = import.meta.glob('../assets/bags/*.webp', {eager: true, query: '?inline', import: 'default'}) as Record<string, string>;
+const bagImgs = new Map<string, HTMLImageElement | null>();
+function bagArt(tier: string): HTMLImageElement | null {
+    if (!bagImgs.has(tier)) bagImgs.set(tier, loadImage(Object.entries(bagFiles).find(([path]) => path.endsWith(`/bag-${tier}.webp`))?.[1]));
+    return bagImgs.get(tier)!;
+}
+const sfxFiles = import.meta.glob('../assets/sfx/*.mp3', {eager: true, query: '?inline', import: 'default'}) as Record<string, string>;
+const DROP_VOLUME: Record<string, number> = {C: 0.45, U: 0.55, R: 0.65, M: 0.75};
+let soundOn = (() => { try { return localStorage.getItem('rw-sound') !== '0'; } catch { return true; } })();
+function setSoundOn(on: boolean) {
+    soundOn = on;
+    try { localStorage.setItem('rw-sound', on ? '1' : '0'); } catch { /* private mode */ }
+}
+function playDrop(tier: string) {
+    if (!soundOn) return;
+    const url = Object.entries(sfxFiles).find(([path]) => path.endsWith(`/drop-${tier}.mp3`))?.[1];
+    if (!url) return;
+    const a = new Audio(url);
+    a.volume = DROP_VOLUME[tier] ?? 0.5;
+    a.play().catch(() => { /* blocked until the player interacts */ });
+}
 const kit = (questKey: string, piece: string) => arenaArt(`kit-${questKey}-${piece}`);
 const ready = (img: HTMLImageElement | null): img is HTMLImageElement => !!img && img.complete && img.naturalWidth > 0;
 
@@ -213,6 +235,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     realBox.addEventListener('change', () => { real = realBox.checked; restart(); });
     const realLabel = h('label', {title: 'Loot, gold and XP go into your save as you earn them, and a defeat sends the hero home wounded. Only for a hero idle at the guild, at Danger 100%.'}, realBox, ' Real run');
     realBox.disabled = !canRunForReal(hero);
+    const soundBtn = h('button', {title: 'Loot drop sounds', onclick: () => { setSoundOn(!soundOn); soundBtn.textContent = soundOn ? 'Sound: on' : 'Sound: off'; }}, soundOn ? 'Sound: on' : 'Sound: off');
     const fireBtn = h('button', {title: 'Space also toggles it', onclick: () => { autoFire = !autoFire; syncBar(); }}, '');
     const endBox = h('div', {class: 'aend'});
     endBox.hidden = true;
@@ -222,6 +245,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             h('strong', null, fixed ? `${quest.name} · ${hero.name}` : `Rift Walk test room · ${hero.name}`),
             ...(fixed ? [] : [questSelect, roomSelect, dangerSelect, weaponSelect, gearSelect, realLabel]),
             fireBtn,
+            soundBtn,
             pauseBtn,
             fixed ? null : h('button', {onclick: () => restart()}, 'Restart'),
             fixed ? h('button', {title: 'Leave now: everything earned so far is kept', onclick: () => abandon()}, 'Abandon run') : h('button', {onclick: () => close()}, 'Close'),
@@ -539,16 +563,23 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             ctx.fillStyle = '#fff'; ctx.font = 'bold 12px system-ui,sans-serif'; ctx.textAlign = 'left';
             ctx.fillText('Return home', e.x + DOOR_RADIUS + 6, e.y + 4);
         }
-        // Loot bags, colored by tier, gold-rimmed with a premium inside.
-        for (const b of run.bags) {
-            const color = {C: '#ced4da', U: '#69db7c', R: '#4dabf7', M: '#e599f7'}[b.tier] ?? '#ced4da';
+        // Loot bags, drawn top to bottom so nearer ones overlap farther ones; a gold ring marks a premium inside.
+        const BAG_SIZE: Record<string, number> = {C: 30, U: 34, R: 38, M: 42};
+        for (const b of [...run.bags].sort((p, q) => p.y - q.y)) {
             const bob = Math.sin(performance.now() / 250 + b.x) * 2;
+            const size = BAG_SIZE[b.tier] ?? 30;
             ctx.fillStyle = 'rgba(0,0,0,0.3)';
-            ctx.beginPath(); ctx.ellipse(b.x, b.y + BAG_RADIUS - 2, BAG_RADIUS, 4, 0, 0, Math.PI * 2); ctx.fill();
-            ctx.fillStyle = color;
-            ctx.beginPath(); ctx.arc(b.x, b.y - 4 + bob, BAG_RADIUS - 2, 0, Math.PI * 2); ctx.fill();
-            ctx.fillRect(b.x - 4, b.y - BAG_RADIUS - 6 + bob, 8, 6);
-            if (b.loot.some(l => l.premium)) { ctx.strokeStyle = '#ffd43b'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(b.x, b.y - 4 + bob, BAG_RADIUS + 2, 0, Math.PI * 2); ctx.stroke(); }
+            ctx.beginPath(); ctx.ellipse(b.x, b.y + BAG_RADIUS - 2, size * 0.45, 4, 0, 0, Math.PI * 2); ctx.fill();
+            if (b.loot.some(l => l.premium)) {
+                ctx.strokeStyle = `rgba(255,212,59,${0.6 + 0.3 * Math.sin(performance.now() / 180)})`; ctx.lineWidth = 3;
+                ctx.beginPath(); ctx.ellipse(b.x, b.y + BAG_RADIUS - 2, size * 0.6, 7, 0, 0, Math.PI * 2); ctx.stroke();
+            }
+            const img = bagArt(b.tier);
+            if (ready(img)) ctx.drawImage(img, b.x - size / 2, b.y + BAG_RADIUS - size + bob, size, size);
+            else {
+                ctx.fillStyle = {C: '#ced4da', U: '#69db7c', R: '#4dabf7', M: '#e599f7'}[b.tier] ?? '#ced4da';
+                ctx.beginPath(); ctx.arc(b.x, b.y - 4 + bob, BAG_RADIUS - 2, 0, Math.PI * 2); ctx.fill();
+            }
         }
         // Shadows.
         ctx.fillStyle = 'rgba(0,0,0,0.3)';
@@ -759,6 +790,12 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
                 floaters = [];
                 banner = {text: `Room ${run.room + 1}${quest.encounters[run.room].tier === 'C' ? '' : quest.encounters[run.room].tier === 'U' ? ' · uncommon' : ' · boss'}`, life: 2};
                 fit();
+            }
+            // One drop sound per frame at most: the best bag that fell.
+            if (run.dropped.length) {
+                const best = run.dropped.reduce((a, d) => 'CURM'.indexOf(d.tier) > 'CURM'.indexOf(a.tier) ? d : a);
+                run.dropped.length = 0;
+                playDrop(best.tier);
             }
             for (const note of drainRunNotes(run)) if (!note.startsWith('Room')) floaters.push({x: arena.hero.x, y: arena.hero.y - 40, text: note, color: note.startsWith('Level') ? '#ffd43b' : '#d3f9d8', size: 13, life: 1.6, max: 1.6});
             if (banner && (banner.life -= dt) <= 0) banner = null;

@@ -88,6 +88,8 @@ export interface RiftRun {
     clock: number
     // Messages for the view (picked up, level up, next room).
     notes: string[]
+    // Bags that fell since the view last looked, by rarity (for their sound).
+    dropped: {tier: Tier, premium: boolean}[]
 }
 
 // Rooms whose door is a checkpoint shrine (0-based): after rooms 5 and 9.
@@ -167,7 +169,7 @@ export function createRun(state: GameState, hero: Adventurer, questKey: string, 
         state, hero, questKey, room, danger, real, seed, weapon, gear, modifiers, fightKeys, stacks, extras: [], extra: null,
         bonuses: getRewardBonuses(quests[questKey], fightKeys),
         arena: createArena(state, hero, questKey, room, roomOptions(base, null)),
-        earned: emptyHaul(), bags: [], roomDrops: 0, door: null, exit: null, result: 'running', clock: 0, notes: [],
+        earned: emptyHaul(), bags: [], roomDrops: 0, door: null, exit: null, result: 'running', clock: 0, notes: [], dropped: [],
     };
 }
 
@@ -223,7 +225,9 @@ function killDrop(run: RiftRun, kill: {x: number, y: number, parent?: number}) {
     const loot = rollLoot(run);
     // Extra reward chance adds another roll to the bag.
     if (run.arena.rng() < (run.bonuses.extraRewardChance ?? 0)) loot.push(...rollLoot(run));
-    run.bags.push({x: kill.x, y: kill.y, tier: loot.reduce<Tier>((t, l) => rank(l.tier) > rank(t) ? l.tier : t, 'C'), loot, gold: 0, xp: 0});
+    const bag: Bag = {x: kill.x, y: kill.y, tier: loot.reduce<Tier>((t, l) => rank(l.tier) > rank(t) ? l.tier : t, 'C'), loot, gold: 0, xp: 0};
+    run.bags.push(bag);
+    run.dropped.push({tier: bag.tier, premium: loot.some(l => l.premium)});
     run.roomDrops++;
 }
 
@@ -380,7 +384,7 @@ export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
     if (arena.result !== 'won') return;
     if (!run.door) {
         const bag = roomRewards(run);
-        if (bag) run.bags.push(bag);
+        if (bag) { run.bags.push(bag); run.dropped.push({tier: bag.tier, premium: bag.loot.some(l => l.premium)}); }
         const quest = quests[run.questKey];
         const last = run.room === quest.encounters.length - 1;
         // A full clear reveals its extra fights at once, so the door can say what waits.

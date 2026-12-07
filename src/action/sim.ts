@@ -203,7 +203,7 @@ export interface Bullet {
     puddle?: boolean
     // Breaks into a ring of this many bullets where it stops.
     burst?: number
-    // Sheds a turning pair of small bullets as it flies (the troll's boulder).
+    // Sheds a turning four-way nova of small bullets as it flies (the troll's boulder).
     spiral?: {every: number, t: number, angle: number}
 }
 
@@ -243,9 +243,9 @@ export interface Flash {
     max: number
 }
 
-// The boulder's spiral: a pair every SPIRAL_EVERY seconds, turning SPIRAL_TURN radians each time,
+// The boulder's spiral: a four-way nova every SPIRAL_EVERY seconds, turning SPIRAL_TURN radians each time,
 // each bullet dealing SPIRAL_DAMAGE of the boulder's own hit.
-const SPIRAL_EVERY = 0.16, SPIRAL_TURN = 0.55, SPIRAL_DAMAGE = 0.35;
+const SPIRAL_EVERY = 0.16, SPIRAL_TURN = 1.1, SPIRAL_DAMAGE = 0.3;
 
 // Bullets fired a few at a time (sweeps, spirals, bursts).
 interface Emitter {
@@ -1345,11 +1345,11 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
         b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
         // Walls stop bullets (a boulder breaks there).
         if (b.life > 0 && blocked(arena, b.x, b.y)) { b.x -= b.vx * dt; b.y -= b.vy * dt; b.life = 0; }
-        // A spiral: two arms turning as it flies, weaker than the bullet itself.
+        // A spiral: four arms turning as it flies, each bullet weaker than the boulder itself.
         if (b.spiral && b.life > 0 && (b.spiral.t -= dt) <= 0) {
             b.spiral.t += b.spiral.every;
             b.spiral.angle += SPIRAL_TURN;
-            for (const arm of [0, Math.PI]) shoot(arena, {x: b.x, y: b.y, id: b.from}, b.attack, b.spiral.angle + arm, 120, 5, 2.4, {damage: b.attack.bulletDamage * SPIRAL_DAMAGE});
+            for (const arm of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) shoot(arena, {x: b.x, y: b.y, id: b.from}, b.attack, b.spiral.angle + arm, 120, 5, 2.4, {damage: b.attack.bulletDamage * SPIRAL_DAMAGE});
         }
         if (b.life > 0 && dist(b.x, b.y, hero.x, hero.y) < b.radius + HERO_RADIUS) {
             b.life = -1;
