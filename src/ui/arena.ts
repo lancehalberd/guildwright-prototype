@@ -1,17 +1,18 @@
-// The Rift Walk test room (phase 1 feel spike): a full-screen canvas over the game, driving
-// action/sim.ts. Opened from the Dev menu. It reads the save and never writes to it.
+// The Rift Walk test room: a full-screen canvas over the game, driving action/sim.ts. Opened from
+// the Dev menu. It reads the save and never writes to it. Any quest's rooms can be picked, with a
+// danger dial for trying rooms above the hero's level.
 //
 // Controls. Keyboard and mouse: WASD or arrow keys move, the mouse aims, hold the left button to
 // fire, Space toggles auto-fire, Escape closes. Touch: drag anywhere to move (the stick starts where
 // the finger lands); the hero aims at the nearest monster and fires on their own.
-import {quests} from '../data/quests';
-import {ARENA_H, ARENA_W, createArena, drainArenaEvents, HERO_RADIUS, nearestMonster, stepArena, TICK, type Arena, type ArenaInput} from '../action/sim';
+import {monsters, quests} from '../data/quests';
+import {ARENA_H, ARENA_W, createArena, drainArenaEvents, HERO_RADIUS, nearestMonster, stepArena, TICK, type Arena, type ArenaInput, type Shot} from '../action/sim';
+import type {Ailments} from '../engine/types';
 import type {Adventurer, GameState} from '../engine/types';
 import {h} from './dom';
 import {monsterArtUrl} from './monsterArt';
 import {heroSpriteUrl} from './portraits';
 
-const QUEST = 'brambleRoad';
 const STYLE = `
 .rwarena{position:fixed;inset:0;z-index:100000;background:#0d0f0c;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#eee;font:14px system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
 .rwarena canvas{display:block;background:#2f3a26;border-radius:6px;box-shadow:0 0 0 2px #4a3d28;cursor:crosshair;touch-action:none}
@@ -40,9 +41,12 @@ function loadImage(url: string | undefined): HTMLImageElement | null {
 export function openArena(state: GameState, hero: Adventurer, onClose?: () => void) {
     open?.();
     if (!document.getElementById('arena-style')) document.head.append(h('style', {id: 'arena-style'}, STYLE));
-    const quest = quests[QUEST];
+    // Story quests in order (raids and endless runs have their own rules).
+    const questList = Object.values(quests).filter(q => !q.raid && !q.endless);
+    let quest = questList[0];
     let room = 0;
-    let arena: Arena = createArena(state, hero, QUEST, room);
+    let danger = 1;
+    let arena: Arena = createArena(state, hero, quest.key, room, undefined, danger);
     let floaters: Floater[] = [];
     let autoFire = false;
     let touchMode = matchMedia('(pointer: coarse)').matches;
@@ -60,9 +64,17 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
 
     const canvas = h('canvas') as HTMLCanvasElement;
     const ctx = canvas.getContext('2d')!;
-    const roomSelect = h('select', {title: 'Which Bramble Road encounter to fight'},
-        ...quest.encounters.map((e, i) => h('option', {value: String(i)}, `Room ${i + 1}: ${e.monsters.join(', ')}`))) as HTMLSelectElement;
+    const questSelect = h('select', {title: 'Which quest'},
+        ...questList.map(q => h('option', {value: q.key}, q.levelBand ? `${q.name} (lv ${q.levelBand[0]}-${q.levelBand[1]})` : q.name))) as HTMLSelectElement;
+    const roomSelect = h('select', {title: 'Which encounter to fight'}) as HTMLSelectElement;
+    const fillRooms = () => roomSelect.replaceChildren(...quest.encounters.map((e, i) =>
+        h('option', {value: String(i)}, `Room ${i + 1}: ${e.monsters.map(k => monsters[k]?.name ?? k).join(', ')}`)));
+    fillRooms();
+    questSelect.addEventListener('change', () => { quest = questList.find(q => q.key === questSelect.value)!; room = 0; fillRooms(); restart(); });
     roomSelect.addEventListener('change', () => { room = Number(roomSelect.value); restart(); });
+    const dangerSelect = h('select', {title: 'Multiplies monster damage, for trying rooms above your level'},
+        ...[0.25, 0.5, 1, 1.5, 2, 3].map(d => h('option', {value: String(d), selected: d === 1 ? true : undefined}, `Danger ${d * 100}%`))) as HTMLSelectElement;
+    dangerSelect.addEventListener('change', () => { danger = Number(dangerSelect.value); restart(); });
     const fireBtn = h('button', {title: 'Space also toggles it', onclick: () => { autoFire = !autoFire; syncBar(); }}, '');
     const endBox = h('div', {class: 'aend'});
     endBox.hidden = true;
@@ -70,7 +82,9 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     const root = h('div', {class: 'rwarena'},
         h('div', {class: 'abar'},
             h('strong', null, `Rift Walk test room · ${hero.name}`),
+            questSelect,
             roomSelect,
+            dangerSelect,
             fireBtn,
             h('button', {onclick: () => restart()}, 'Restart'),
             h('button', {onclick: () => close()}, 'Close'),
@@ -89,7 +103,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     syncBar();
 
     function restart() {
-        arena = createArena(state, hero, QUEST, room);
+        arena = createArena(state, hero, quest.key, room, undefined, danger);
         floaters = [];
         endBox.hidden = true;
         acc = 0;
@@ -182,6 +196,10 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
                 floaters.push({x: e.x + jitter, y: e.y, text, color: colors[Math.min(lv, colors.length - 1)], size: 13 + Math.min(lv, 5) * 4, life: 0.8, max: 0.8});
             } else if (e.kind === 'heroHit') {
                 floaters.push({x: e.x + jitter, y: e.y, text: `-${Math.max(0, Math.round(e.amount ?? 0))}`, color: '#ff8787', size: 14, life: 0.8, max: 0.8});
+            } else if (e.kind === 'ailment') {
+                floaters.push({x: e.x + jitter, y: e.y, text: e.text ?? '', color: e.color ?? '#fff', size: 12, life: 0.9, max: 0.9});
+            } else if (e.kind === 'heal') {
+                floaters.push({x: e.x + jitter, y: e.y, text: `+${Math.round(e.amount ?? 0)}`, color: '#69db7c', size: 13, life: 0.8, max: 0.8});
             } else if (e.kind === 'dodge' || e.kind === 'block') {
                 floaters.push({x: e.x + jitter, y: e.y, text: e.kind === 'dodge' ? 'Dodge' : 'Block', color: '#a5d8ff', size: 12, life: 0.7, max: 0.7});
             }
@@ -203,6 +221,39 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         }
     }
 
+    // Small marks for ailments: a dot each, in the ailment's color.
+    const AIL_DOTS: [keyof Ailments, string][] = [['burns', '#ff922b'], ['bleed', '#ff6b6b'], ['chill', '#74c0fc'], ['shock', '#ffe066'], ['snare', '#dee2e6'], ['weaken', '#b197fc'], ['blind', '#d8c690'], ['sunder', '#adb5bd'], ['gale', '#96f2d7']];
+    const AIL_NAMES: Partial<Record<keyof Ailments, string>> = {burns: 'Burning', bleed: 'Bleeding', chill: 'Chilled', shock: 'Shocked', snare: 'Snared', weaken: 'Weakened', blind: 'Blinded', sunder: 'Sundered', gale: 'Off balance'};
+    function ailmentDots(a: Ailments, x: number, y: number) {
+        let i = 0;
+        const on = AIL_DOTS.filter(([k]) => a[k]);
+        for (const [, color] of on) {
+            ctx.fillStyle = color;
+            ctx.beginPath(); ctx.arc(x + (i++ - (on.length - 1) / 2) * 8, y, 3, 0, Math.PI * 2); ctx.fill();
+        }
+    }
+
+    function drawShot(s: Shot) {
+        const a = Math.atan2(s.vy, s.vx);
+        const cos = Math.cos(a), sin = Math.sin(a);
+        if (s.kind === 'sword' || s.kind === 'greatsword') {
+            ctx.strokeStyle = 'rgba(220,240,255,0.95)';
+            ctx.lineWidth = s.kind === 'greatsword' ? 6 : 4;
+            ctx.beginPath(); ctx.arc(s.x - cos * 8, s.y - sin * 8, s.radius, a - 1, a + 1); ctx.stroke();
+        } else if (s.kind === 'dagger' || s.kind === 'bow') {
+            const len = s.kind === 'bow' ? 22 : 12;
+            ctx.strokeStyle = s.kind === 'bow' ? '#e9d8a6' : '#dee2e6';
+            ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.moveTo(s.x - cos * len, s.y - sin * len); ctx.lineTo(s.x, s.y); ctx.stroke();
+        } else {
+            const color = s.kind === 'wand' ? '#91a7ff' : s.kind === 'staff' ? '#d0bfff' : '#ffe8cc';
+            ctx.fillStyle = color + '66';
+            ctx.beginPath(); ctx.arc(s.x, s.y, s.radius + 5, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = color;
+            ctx.beginPath(); ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2); ctx.fill();
+        }
+    }
+
     function draw() {
         ctx.clearRect(0, 0, ARENA_W, ARENA_H);
         // Plain floor with a faint grid, so movement reads.
@@ -213,12 +264,59 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         for (let x = 40; x < ARENA_W; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, ARENA_H); ctx.stroke(); }
         for (let y = 40; y < ARENA_H; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(ARENA_W, y); ctx.stroke(); }
         const {hero: hb} = arena;
-        // Shadows first.
+        // Zones under everything: telegraphs fill up as they come due; puddles pulse.
+        for (const z of arena.hazards) {
+            const c = z.attack.color;
+            if (z.warn > 0) {
+                const p = 1 - z.warn / Math.max(0.01, z.maxWarn);
+                ctx.globalAlpha = 0.1 + 0.25 * p;
+                ctx.fillStyle = c; ctx.strokeStyle = c; ctx.lineWidth = 2;
+                if (z.kind === 'circle') {
+                    ctx.beginPath(); ctx.arc(z.x, z.y, z.radius * p, 0, Math.PI * 2); ctx.fill();
+                    ctx.globalAlpha = 0.8;
+                    ctx.beginPath(); ctx.arc(z.x, z.y, z.radius, 0, Math.PI * 2); ctx.stroke();
+                } else {
+                    ctx.lineWidth = z.radius * 2 * (0.3 + 0.7 * p); ctx.lineCap = 'round';
+                    ctx.beginPath(); ctx.moveTo(z.x, z.y); ctx.lineTo(z.x2, z.y2); ctx.stroke();
+                    ctx.globalAlpha = 0.6; ctx.lineWidth = 1;
+                    const a = Math.atan2(z.y2 - z.y, z.x2 - z.x), nx = -Math.sin(a) * z.radius, ny = Math.cos(a) * z.radius;
+                    ctx.beginPath(); ctx.moveTo(z.x + nx, z.y + ny); ctx.lineTo(z.x2 + nx, z.y2 + ny); ctx.moveTo(z.x - nx, z.y - ny); ctx.lineTo(z.x2 - nx, z.y2 - ny); ctx.stroke();
+                    ctx.lineCap = 'butt';
+                }
+            } else {
+                ctx.globalAlpha = 0.28 + 0.08 * Math.sin(arena.clock * 6);
+                ctx.fillStyle = c;
+                ctx.beginPath(); ctx.arc(z.x, z.y, z.radius, 0, Math.PI * 2); ctx.fill();
+            }
+            ctx.globalAlpha = 1;
+        }
+        // Flashes: zones going off, cleaves, bursts, buffs.
+        for (const f of arena.flashes) {
+            const p = f.t / f.max;
+            ctx.globalAlpha = p;
+            ctx.fillStyle = f.color; ctx.strokeStyle = f.color;
+            if (f.kind === 'line') {
+                ctx.lineWidth = f.radius * 2; ctx.lineCap = 'round';
+                ctx.beginPath(); ctx.moveTo(f.x, f.y); ctx.lineTo(f.x2!, f.y2!); ctx.stroke();
+                ctx.lineCap = 'butt';
+            } else if (f.kind === 'cleave') {
+                ctx.globalAlpha = 0.5 * p;
+                ctx.beginPath(); ctx.moveTo(f.x, f.y); ctx.arc(f.x, f.y, f.radius, f.angle! - f.arc!, f.angle! + f.arc!); ctx.closePath(); ctx.fill();
+            } else if (f.kind === 'buff') {
+                ctx.lineWidth = 3;
+                ctx.beginPath(); ctx.arc(f.x, f.y, f.radius * (1.2 - p * 0.4), 0, Math.PI * 2); ctx.stroke();
+            } else {
+                ctx.beginPath(); ctx.arc(f.x, f.y, f.radius, 0, Math.PI * 2); ctx.fill();
+            }
+            ctx.globalAlpha = 1;
+        }
+        // Shadows.
         ctx.fillStyle = 'rgba(0,0,0,0.3)';
         for (const m of arena.monsters) { ctx.beginPath(); ctx.ellipse(m.x, m.y + m.radius - 2, m.radius, m.radius * 0.4, 0, 0, Math.PI * 2); ctx.fill(); }
         ctx.beginPath(); ctx.ellipse(hb.x, hb.y + HERO_RADIUS, HERO_RADIUS + 3, 4, 0, 0, Math.PI * 2); ctx.fill();
-        // Monsters, with their wind-up telegraphed: a red ring and the line they will lunge along.
+        const big = quest.encounters[arena.encounterIndex].tier === 'R';
         for (const m of arena.monsters) {
+            // Wind-ups: a red ring and the line it will lunge along. Casts: a glow in the spell's color.
             if (m.phase === 'windup') {
                 ctx.strokeStyle = 'rgba(255,80,60,0.8)';
                 ctx.lineWidth = 2;
@@ -226,36 +324,42 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
                 ctx.strokeStyle = 'rgba(255,80,60,0.35)';
                 ctx.lineWidth = m.radius;
                 ctx.beginPath(); ctx.moveTo(m.x, m.y); ctx.lineTo(m.x + m.dx * 115, m.y + m.dy * 115); ctx.stroke();
+            } else if (m.phase === 'cast' && m.attack) {
+                ctx.globalAlpha = 0.35 + 0.25 * Math.sin(arena.clock * 30);
+                ctx.fillStyle = m.attack.color;
+                ctx.beginPath(); ctx.arc(m.x, m.y - 6, m.radius + 12, 0, Math.PI * 2); ctx.fill();
+                ctx.globalAlpha = 1;
             }
-            const big = quest.encounters[arena.encounterIndex].tier === 'R';
-            drawSprite(monsterImg(m.key), m.x, m.y, big ? 96 : 46, hb.x < m.x, true, '#c92a2a', m.radius);
+            if (m.ward > 0) { ctx.strokeStyle = 'rgba(165,216,255,0.8)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(m.x, m.y - 6, m.radius + 8, 0, Math.PI * 2); ctx.stroke(); }
+            if (m.guard) { ctx.strokeStyle = 'rgba(206,212,218,0.8)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(m.x, m.y - 6, m.radius + 4, Math.PI, Math.PI * 2); ctx.stroke(); }
+            if (m.haste) { ctx.fillStyle = 'rgba(255,212,59,0.25)'; ctx.beginPath(); ctx.arc(m.x, m.y - 6, m.radius + 6, 0, Math.PI * 2); ctx.fill(); }
+            const lift = m.phase === 'dive' ? Math.sin(Math.PI * Math.max(0, m.timer / 0.7)) * 40 : 0;
+            drawSprite(monsterImg(m.key), m.x, m.y - lift, big ? 96 : 46, hb.x < m.x, true, '#c92a2a', m.radius);
             if (m.hurt < 0.08) { ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.beginPath(); ctx.arc(m.x, m.y - 8, m.radius + 4, 0, Math.PI * 2); ctx.fill(); }
-            // Life bar.
-            const w = 30;
+            // Life bar, then ailment dots.
+            const w = big ? 60 : 30;
             ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(m.x - w / 2, m.y + m.radius + 3, w, 4);
             ctx.fillStyle = '#e03131'; ctx.fillRect(m.x - w / 2, m.y + m.radius + 3, w * Math.max(0, m.hp / m.maxHp), 4);
+            ailmentDots(m.ailments, m.x, m.y + m.radius + 12);
         }
-        // Hero, with an aim marker.
+        // Hero, with an aim marker; a red flash when hit.
         drawSprite(heroImg, hb.x, hb.y, 52, Math.cos(hb.aim) < 0, false, '#4dabf7', HERO_RADIUS);
+        if (hb.hurt < 0.12) { ctx.fillStyle = 'rgba(255,60,60,0.35)'; ctx.beginPath(); ctx.arc(hb.x, hb.y - 14, 20, 0, Math.PI * 2); ctx.fill(); }
         ctx.strokeStyle = 'rgba(165,216,255,0.8)';
         ctx.lineWidth = 2;
         ctx.beginPath(); ctx.arc(hb.x, hb.y - 10, 26, hb.aim - 0.25, hb.aim + 0.25); ctx.stroke();
         // Hitbox, so dodging is fair to read.
         ctx.fillStyle = 'rgba(255,255,255,0.85)';
         ctx.beginPath(); ctx.arc(hb.x, hb.y, 3, 0, Math.PI * 2); ctx.fill();
-        // Hero shots: blade waves.
-        for (const s of arena.shots) {
-            const a = Math.atan2(s.vy, s.vx);
-            ctx.strokeStyle = 'rgba(220,240,255,0.95)';
-            ctx.lineWidth = 4;
-            ctx.beginPath(); ctx.arc(s.x - Math.cos(a) * 8, s.y - Math.sin(a) * 8, s.radius, a - 1, a + 1); ctx.stroke();
-        }
-        // Monster bullets.
+        for (const s of arena.shots) drawShot(s);
+        // Monster bullets: a glow in the attack's color around a bright core.
         for (const b of arena.bullets) {
-            ctx.fillStyle = 'rgba(255,120,60,0.35)';
+            ctx.fillStyle = b.attack.color + '55';
             ctx.beginPath(); ctx.arc(b.x, b.y, b.radius + 4, 0, Math.PI * 2); ctx.fill();
-            ctx.fillStyle = '#ffd8a8';
+            ctx.fillStyle = b.attack.color;
             ctx.beginPath(); ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = 'rgba(255,255,255,0.8)';
+            ctx.beginPath(); ctx.arc(b.x, b.y, b.radius * 0.45, 0, Math.PI * 2); ctx.fill();
         }
         // Floating numbers.
         ctx.textAlign = 'center';
@@ -269,15 +373,25 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             ctx.fillText(f.text, f.x, f.y - t * 30);
         }
         ctx.globalAlpha = 1;
-        // HP and ward, top left.
+        // HP and ward, top left, with the hero's ailments under them.
         const {stats} = arena;
         ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(12, 12, 204, 30);
         ctx.fillStyle = '#c92a2a'; ctx.fillRect(14, 14, 200 * Math.max(0, hb.hp / stats.maxHealth), 14);
         if (stats.maxWard > 0) { ctx.fillStyle = '#74c0fc'; ctx.fillRect(14, 30, 200 * Math.max(0, hb.ward / stats.maxWard), 10); }
         ctx.fillStyle = '#fff'; ctx.font = 'bold 11px system-ui,sans-serif'; ctx.textAlign = 'left';
         ctx.fillText(`${Math.ceil(hb.hp)} / ${Math.round(stats.maxHealth)}`, 18, 25);
+        let ax = 14;
+        for (const [k, color] of AIL_DOTS) {
+            if (!hb.ailments[k]) continue;
+            const text = AIL_NAMES[k]!;
+            ctx.fillStyle = color;
+            ctx.fillText(text, ax, 56);
+            ax += ctx.measureText(text).width + 10;
+        }
         ctx.textAlign = 'right';
+        ctx.fillStyle = '#fff';
         ctx.fillText(`${arena.clock.toFixed(1)} s`, ARENA_W - 14, 24);
+        ctx.fillText(arena.strikes.map(s => s.kind === 'unarmed' ? 'fists' : s.kind).join(' + '), ARENA_W - 14, 40);
         // The touch stick.
         if (stick) {
             const o = toArena(stick.ox, stick.oy), p = toArena(stick.x, stick.y);
@@ -296,7 +410,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             h('p', null, `${arena.clock.toFixed(1)} s · ${Math.ceil(arena.hero.hp)} / ${Math.round(arena.stats.maxHealth)} HP left`),
             h('p', null, `Shots ${t.shots} · hits ${t.hits} · crit hits ${t.crits}`),
             h('p', null, `Bullets fired at you ${t.bulletsFired} · hit you ${t.bulletsTaken} · dodged ${t.dodged} · blocked ${t.blocked}`),
-            h('p', null, `Damage dealt ${Math.round(t.dealt)} · taken ${Math.round(t.taken)}`),
+            h('p', null, `Damage dealt ${Math.round(t.dealt)} · taken ${Math.round(t.taken)} · ailments on you ${t.ailments}`),
             h('div', {class: 'abar'},
                 h('button', {onclick: () => restart()}, 'Again'),
                 room < quest.encounters.length - 1 && won ? h('button', {onclick: () => { room++; roomSelect.value = String(room); restart(); }}, 'Next room') : null,
