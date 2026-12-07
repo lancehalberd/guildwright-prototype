@@ -273,6 +273,7 @@ export interface Arena {
     h: number
     pack: number
     danger: number
+    modifiers: string[]
     // Where the last monster fell, for the room's loot.
     lastKill?: {x: number, y: number}
     // Monsters that fell this step, for loot (summons and shards carry their caller's id).
@@ -343,8 +344,8 @@ function attackTimers(plan: MonsterPlan, rng: Rng): Pick<MonsterBody, 'regular' 
 export const PACK_LOCK = [0.5, 1];
 
 // A monster's arena stats for this room: life and damage split over the pack.
-function monsterInfo(questKey: string, encounterIndex: number, key: string, pack: number, danger: number): MonsterInfo {
-    const base = getMonsterStats(quests[questKey], encounterIndex, key);
+function monsterInfo(questKey: string, encounterIndex: number, key: string, pack: number, danger: number, modifiers: string[] = []): MonsterInfo {
+    const base = getMonsterStats(quests[questKey], encounterIndex, key, modifiers);
     const hp = base.hp / pack * LIFE_SCALE;
     // The monster's share of the curve's DPS, as the auto-battle deals it, split over the pack.
     const dps = base.damage * base.attacksPerSecond * kitDamageFactor(key) / pack * DANGER * danger;
@@ -362,6 +363,8 @@ export interface ArenaOptions {
     // times as strong (damage, life, armor, evasion, accuracy and ward scaled together).
     weapon?: TestWeapon
     gear?: number
+    // Quest modifiers in effect: monster stats and line-ups as the auto-battle has them.
+    modifiers?: string[]
 }
 
 export type TestWeapon = WeaponKind | 'dualSword' | 'dualDagger' | 'dualAxe' | 'dualWand';
@@ -406,9 +409,10 @@ export function createArena(state: GameState, hero: Adventurer, questKey = 'bram
     const tier = quest.encounters[encounterIndex].tier;
     const pack = PACK[tier];
     const {w, h} = ROOM_SIZE[tier];
-    const lineup = encounterLineup(quest, encounterIndex);
+    const modifiers = options.modifiers ?? [];
+    const lineup = encounterLineup(quest, encounterIndex, modifiers);
     const monsterStats: Arena['monsterStats'] = {};
-    for (const key of new Set(lineup)) monsterStats[key] = monsterInfo(questKey, encounterIndex, key, pack, danger);
+    for (const key of new Set(lineup)) monsterStats[key] = monsterInfo(questKey, encounterIndex, key, pack, danger, modifiers);
     const monsters: MonsterBody[] = [];
     let id = 1;
     const big = tier === 'R';
@@ -429,7 +433,7 @@ export function createArena(state: GameState, hero: Adventurer, questKey = 'bram
     });
     const g = (k: keyof AdventurerStats['gear']) => stats.gear[k] ?? 0;
     return {
-        rng, seed, w, h, pack, danger, clock: 0, questKey, encounterIndex, heroId: hero.id, stats, strikes,
+        rng, seed, w, h, pack, danger, modifiers, clock: 0, questKey, encounterIndex, heroId: hero.id, stats, strikes,
         hero: {x: 110, y: h / 2, hp: Math.min(stats.maxHealth, options.hp ?? stats.maxHealth), ward: Math.min(stats.maxWard, options.ward ?? stats.maxWard), cooldown: 0, aim: 0, exposed: 0, ailments: {}, strike: 0, hurt: 9, vx: 0, vy: 0},
         monsters, shots: [], bullets: [], hazards: [], flashes: [], emitters: [], events: [], result: 'fighting', monsterStats, locks: {}, kills: [],
         ailmentThreshold: monsterBaseline.hp * encounterPower(quest, encounterIndex),
@@ -530,7 +534,7 @@ function hurtMonster(arena: Arena, m: MonsterBody, amount: number): number {
 
 // Adds monsters around another (summons and shards), with this room's stats.
 function spawnNear(arena: Arena, m: MonsterBody, key: string, count: number, hpScale: number, text: string) {
-    arena.monsterStats[key] ??= monsterInfo(arena.questKey, arena.encounterIndex, key, arena.pack, arena.danger);
+    arena.monsterStats[key] ??= monsterInfo(arena.questKey, arena.encounterIndex, key, arena.pack, arena.danger, arena.modifiers);
     const info = arena.monsterStats[key];
     for (let i = 0; i < count; i++) {
         const a = arena.rng() * Math.PI * 2;

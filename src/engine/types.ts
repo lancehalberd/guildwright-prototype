@@ -746,6 +746,11 @@ export interface GameState {
     prestige?: number
     // The other worlds, stored whole while this one is played (engine/worlds.ts), and which one this is.
     worlds?: {index: number, others: Record<number, GameState>}
+    // The world this one was founded from (missing on older saves: the one before it in order).
+    parentWorld?: number
+    // Rift Walk: quests are played by hand (src/action). Founded at the world gate; every world
+    // founded from a Rift Walk world has it too.
+    riftWalk?: boolean
     // Materials found in any world: informational (codex, material cards), never functional.
     knownMaterials?: string[]
     // Materials held without being found (bought from the peddler or salvaged): their uses are known,

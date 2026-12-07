@@ -1,7 +1,8 @@
 import './style.css';
 import {isPremium, materialOrder, premiumBonus, requireMaterial} from './data/materials';
-import {applyWorld, switchWorld, worldGateShown, worldIndex} from './engine/worlds';
-import {setWorldSwitcher} from './ui/panels';
+import {applyWorld, switchWorld, worldGateShown, worldIndex, type NewWorldOptions} from './engine/worlds';
+import {setRunLauncher, setWorldSwitcher} from './ui/panels';
+import {startQuestRun} from './action/run';
 import {classes, endlessKey, questHiddenOnMap, questOrder, questShape, quests, unlockKeys, unlockMet, unlockQuestNames} from './data/quests';
 import {devDrop, devPremiumDrop, getAutoRecoverBudget, getRecoverCost, recoverInstantly, drainCombatEvents, drainPortalEvents, pendingExtraFight, drainContractEvents, drainDropEvents, hasPendingCombatEvents, setLeaveGate, tick, TICK_SECONDS} from './engine/runner';
 import {ensureGuildContracts, ensurePersonalContract} from './engine/contracts';
@@ -756,10 +757,18 @@ function togglePanel(kind: 'guild' | 'peddler' | 'salvage') {
 // selected hero if they're in it, else the hero at the front. Phones show only the scene; the Raid
 // button in the strip or the hero's quest icon opens the panel there.
 // Crossing between worlds (the worlds panel): the whole game swaps, and the old world is stored.
-setWorldSwitcher(target => crossToWorld(target));
-function crossToWorld(target: number) {
+setWorldSwitcher((target, options) => crossToWorld(target, options));
+// Rift Walk worlds: sending a hero on a quest opens the run, played by hand.
+setRunLauncher((hero, questKey) => {
+    const run = startQuestRun(state, hero, questKey);
+    if (typeof run === 'string') { showToast(run); return; }
+    ui.panel = null;
+    renderAll();
+    openArena(state, hero, () => { saveGame(state); renderAll(); }, run);
+});
+function crossToWorld(target: number, options?: NewWorldOptions) {
     saveGame(state);
-    state = switchWorld(state, target);
+    state = switchWorld(state, target, options);
     applyWorld(state);
     clearGameUi();
     resetGameSession();

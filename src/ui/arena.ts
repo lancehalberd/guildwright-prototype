@@ -42,19 +42,21 @@ function loadImage(url: string | undefined): HTMLImageElement | null {
     return img;
 }
 
-export function openArena(state: GameState, hero: Adventurer, onClose?: () => void) {
+// `fixed`: a real quest run started from the quest panel (a Rift Walk world). The practice pickers
+// are hidden, there is no restart, and leaving before the end abandons the run and its pack.
+export function openArena(state: GameState, hero: Adventurer, onClose?: () => void, fixed?: RiftRun) {
     open?.();
     if (!document.getElementById('arena-style')) document.head.append(h('style', {id: 'arena-style'}, STYLE));
     // Story quests in order (raids and endless runs have their own rules).
     const questList = Object.values(quests).filter(q => !q.raid && !q.endless);
-    let quest = questList[0];
+    let quest = fixed ? quests[fixed.questKey] : questList[0];
     let room = 0;
     let danger = 1;
     let real = false;
     let paused = false;
     let weapon: TestWeapon | undefined;
     let gear = 1;
-    let run: RiftRun = createRun(state, hero, quest.key, {room, danger});
+    let run: RiftRun = fixed ?? createRun(state, hero, quest.key, {room, danger});
     let arena: Arena = run.arena;
     let banner: {text: string, life: number} | null = null;
     let floaters: Floater[] = [];
@@ -113,17 +115,12 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     const help = h('div', {class: 'ahelp'});
     const root = h('div', {class: 'rwarena'},
         h('div', {class: 'abar'},
-            h('strong', null, `Rift Walk test room · ${hero.name}`),
-            questSelect,
-            roomSelect,
-            dangerSelect,
-            weaponSelect,
-            gearSelect,
-            realLabel,
+            h('strong', null, fixed ? `${quest.name} · ${hero.name}` : `Rift Walk test room · ${hero.name}`),
+            ...(fixed ? [] : [questSelect, roomSelect, dangerSelect, weaponSelect, gearSelect, realLabel]),
             fireBtn,
             pauseBtn,
-            h('button', {onclick: () => restart()}, 'Restart'),
-            h('button', {onclick: () => close()}, 'Close'),
+            fixed ? null : h('button', {onclick: () => restart()}, 'Restart'),
+            fixed ? h('button', {title: 'Leave now: the pack is lost; anything banked at a shrine is kept', onclick: () => abandon()}, 'Abandon run') : h('button', {onclick: () => close()}, 'Close'),
         ),
         canvas,
         help,
@@ -134,7 +131,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         fireBtn.hidden = touchMode;
         help.textContent = touchMode
             ? 'Drag anywhere to move. Your hero aims at the nearest monster and fires on their own. Pause with the button.'
-            : 'WASD or arrows move · mouse aims · hold the left button to fire · Space toggles auto-fire · P pauses · Esc closes.';
+            : 'WASD or arrows move · mouse aims · hold the left button to fire · Space toggles auto-fire · ' + (fixed ? 'P or Esc pauses.' : 'P pauses · Esc closes.');
     }
     syncBar();
 
@@ -185,7 +182,8 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         event.stopImmediatePropagation();
         const k = event.key.toLowerCase();
         if (event.type === 'keydown') {
-            if (k === 'escape') { close(); return; }
+            // Escape leaves practice; on a real run it only pauses, so a run is never lost to one key.
+            if (k === 'escape') { if (fixed && run.result === 'running') { if (!paused) togglePause(); } else close(); return; }
             if (k === ' ') { event.preventDefault(); if (!event.repeat) { autoFire = !autoFire; syncBar(); } return; }
             if (k === 'p') { if (!event.repeat) togglePause(); return; }
             if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) { event.preventDefault(); keys.add(k); }
@@ -520,6 +518,11 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         const items = haul.loot.map(l => `${l.amount} ${requireMaterial(l.material).name}`).join(', ');
         return `${items || 'no materials'} · ${haul.gold} gold · ${haul.xp} XP`;
     };
+    // Leaving a real run early: what was banked stays, the pack is dropped, the hero walks home unhurt.
+    function abandon() {
+        if (run.result === 'running') { run.pack = {loot: [], gold: 0, xp: 0}; run.result = 'returned'; }
+        close();
+    }
     function showEnd() {
         const t = arena.tally;
         const won = run.result === 'cleared';
@@ -533,7 +536,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             run.result === 'lost' && run.real ? h('p', null, `${hero.name} is wounded and resting at the guild.`) : null,
             h('p', null, `Last room: shots ${t.shots} · hits ${t.hits} · crit hits ${t.crits} · bullets that hit you ${t.bulletsTaken} of ${t.bulletsFired} · dodged ${t.dodged} · blocked ${t.blocked}`),
             h('div', {class: 'abar'},
-                h('button', {onclick: () => restart()}, 'Again'),
+                fixed ? null : h('button', {onclick: () => restart()}, 'Again'),
                 h('button', {onclick: () => close()}, 'Close'),
             ),
         ));

@@ -797,7 +797,7 @@ function extraFightsPending(run: RunRecord): boolean {
 }
 
 // A full clear: the clear trophy's progress, records, and the contract it was run for.
-function completeClear(state: GameState, adventurer: Adventurer, quest: QuestDef) {
+export function completeClear(state: GameState, adventurer: Adventurer, quest: QuestDef) {
     const progress = getQuestProgress(state, quest.key);
     const run = adventurer.run?.questKey === quest.key ? adventurer.run : undefined;
     progress.fullClears++;

@@ -15,10 +15,10 @@ import {PREMIUM_CHANCE, premiumKey, requireMaterial} from '../data/materials';
 import {cursePremium} from '../data/passives';
 import {encounterPower, questXpLevel, quests, xpMultiplier} from '../data/quests';
 import {trophyGoldXp} from '../data/trophies';
-import {gainXp, startRest} from '../engine/runner';
-import {addMaterial, getQuestProgress} from '../engine/state';
+import {completeClear, gainXp, getEntryFee, getRewardBonuses, startRest} from '../engine/runner';
+import {addMaterial, getActiveModifiers, getQuestProgress} from '../engine/state';
 import {getCachedStats} from '../engine/stats';
-import type {Adventurer, GameState, PoolEntry, Tier} from '../engine/types';
+import type {Adventurer, GameState, PoolEntry, RewardBonuses, Tier} from '../engine/types';
 import {createArena, HERO_RADIUS, stepArena, TICK, type Arena, type ArenaInput, type TestWeapon} from './sim';
 
 export interface Loot {
@@ -69,6 +69,9 @@ export interface RiftRun {
     // Practice loadout (never on a real run).
     weapon?: TestWeapon
     gear?: number
+    // Quest modifiers in effect, and the reward bonuses they bring.
+    modifiers: string[]
+    bonuses: RewardBonuses
     // Seconds of play over all rooms.
     clock: number
     // Messages for the view (picked up, banked, next room).
@@ -92,16 +95,32 @@ export function canRunForReal(hero: Adventurer): boolean {
     return hero.activity.kind === 'idle';
 }
 
-export function createRun(state: GameState, hero: Adventurer, questKey: string, options: {danger?: number, real?: boolean, room?: number, seed?: number, weapon?: TestWeapon, gear?: number} = {}): RiftRun {
+export interface RunOptions {danger?: number, real?: boolean, room?: number, seed?: number, weapon?: TestWeapon, gear?: number, modifiers?: string[]}
+
+// Starts a run for real from the quest panel (a Rift Walk world): the hero's chosen modifiers, the
+// entry fee paid, a run counted. Returns why not, if the hero can't go.
+export function startQuestRun(state: GameState, hero: Adventurer, questKey: string): RiftRun | string {
+    if (!canRunForReal(hero)) return hero.activity.kind === 'resting' ? `${hero.name} is still recovering` : `${hero.name} is busy`;
+    const quest = quests[questKey];
+    const modifiers = getActiveModifiers(state, hero, quest);
+    const fee = getEntryFee(quest, modifiers);
+    if (state.gold < fee) return `Needs ${fee} gold for the entry fee`;
+    state.gold -= fee;
+    getQuestProgress(state, questKey).runs++;
+    return createRun(state, hero, questKey, {real: true, modifiers});
+}
+
+export function createRun(state: GameState, hero: Adventurer, questKey: string, options: RunOptions = {}): RiftRun {
     const seed = options.seed ?? Date.now() % 1e9;
     const room = options.room ?? 0;
     const real = !!options.real && canRunForReal(hero);
     // A real run is the hero as they are.
     const danger = real ? 1 : options.danger ?? 1;
     const weapon = real ? undefined : options.weapon, gear = real ? 1 : options.gear ?? 1;
+    const modifiers = options.modifiers ?? [];
     return {
-        state, hero, questKey, room, danger, real, seed, weapon, gear,
-        arena: createArena(state, hero, questKey, room, {seed, danger, weapon, gear}),
+        state, hero, questKey, room, danger, real, seed, weapon, gear, modifiers, bonuses: getRewardBonuses(quests[questKey], modifiers),
+        arena: createArena(state, hero, questKey, room, {seed, danger, weapon, gear, modifiers}),
         pack: emptyHaul(), banked: emptyHaul(), bags: [], roomDrops: 0, door: null, exit: null, result: 'running', clock: 0, notes: [],
     };
 }
@@ -120,12 +139,16 @@ function rollPool(pool: PoolEntry[], rng: () => number): {entry: PoolEntry, amou
 // One roll of the room tier's pool, with the premium chance.
 function rollLoot(run: RiftRun): Loot[] {
     const quest = quests[run.questKey];
-    const tier = quest.encounters[run.room].tier;
     const rng = run.arena.rng;
+    // Modifiers can upgrade a drop one rarity step, as in the auto-battle.
+    let tier: Tier = quest.encounters[run.room].tier;
+    const next = ({C: 'U', U: 'R', R: 'M'} as Partial<Record<Tier, Tier>>)[tier];
+    if (next && quest.pools[next]?.length && rng() < (run.bonuses.rarityUpgradeChance ?? 0)) tier = next;
     const loot: Loot[] = [];
     const {entry, amount} = rollPool(quest.pools[tier], rng);
     let premium = 0;
-    if (!requireMaterial(entry.material).keyItem) for (let i = 0; i < amount; i++) if (rng() < PREMIUM_CHANCE * (1 + cursePremium(run.hero))) premium++;
+    const premiumChance = PREMIUM_CHANCE * (1 + (run.bonuses.premiumChance ?? 0) + cursePremium(run.hero));
+    if (!requireMaterial(entry.material).keyItem) for (let i = 0; i < amount; i++) if (rng() < premiumChance) premium++;
     if (amount - premium > 0) loot.push({material: entry.material, amount: amount - premium, tier, premium: false, base: entry.material});
     if (premium > 0) loot.push({material: premiumKey(entry.material), amount: premium, tier, premium: true, base: entry.material});
     return loot;
@@ -136,10 +159,13 @@ function killPay(run: RiftRun, share: number): {gold: number, xp: number} {
     const quest = quests[run.questKey];
     const power = encounterPower(quest, run.room);
     const trophy = trophyGoldXp(run.state);
-    const xp = Math.floor(4 * power * share * (1 + trophy.xp) * xpMultiplier(run.hero.level, questXpLevel(quest), 0));
-    const gold = Math.round((1.5 * power + run.arena.rng() * 2 / Math.max(1, quest.encounters[run.room].monsters.length)) * share * (1 + trophy.gold));
+    const mult = run.bonuses.goldXpMultiplier ?? 1;
+    const xp = Math.floor(4 * power * share * mult * (1 + trophy.xp) * xpMultiplier(run.hero.level, questXpLevel(quest), run.modifiers.length));
+    const gold = Math.round((1.5 * power + run.arena.rng() * 2 / Math.max(1, quest.encounters[run.room].monsters.length)) * share * mult * (1 + trophy.gold));
     return {gold, xp};
 }
+
+const rank = (t: Tier) => ['C', 'U', 'R', 'M'].indexOf(t);
 
 // A monster fell: its gold and XP go straight into the pack, and a pack of n drops about one bag
 // of materials between them. Summons and shards pay half and don't drop bags.
@@ -149,8 +175,10 @@ function killDrop(run: RiftRun, kill: {x: number, y: number, parent?: number}) {
     run.pack.xp += pay.xp;
     if (kill.parent !== undefined) return;
     if (run.arena.rng() >= 1 / run.arena.pack) return;
-    const tier = quests[run.questKey].encounters[run.room].tier;
-    run.bags.push({x: kill.x, y: kill.y, tier, loot: rollLoot(run), gold: 0, xp: 0});
+    const loot = rollLoot(run);
+    // Extra reward chance adds another roll to the bag.
+    if (run.arena.rng() < (run.bonuses.extraRewardChance ?? 0)) loot.push(...rollLoot(run));
+    run.bags.push({x: kill.x, y: kill.y, tier: loot.reduce<Tier>((t, l) => rank(l.tier) > rank(t) ? l.tier : t, 'C'), loot, gold: 0, xp: 0});
     run.roomDrops++;
 }
 
@@ -199,6 +227,8 @@ function nextRoom(run: RiftRun) {
     if (run.room >= quest.encounters.length - 1) {
         bank(run);
         run.result = 'cleared';
+        // A real clear counts as the auto-battle's does: clear trophy, records and contracts.
+        if (run.real) completeClear(state, hero, quest);
         return;
     }
     // Life carries over, plus a little from the walk; a shrine restores it.
@@ -206,7 +236,7 @@ function nextRoom(run: RiftRun) {
     const hp = shrine ? maxHealth : arena.hero.hp + ROOM_HEAL * maxHealth;
     const stats = getCachedStats(state, hero);
     run.room++;
-    run.arena = createArena(state, hero, run.questKey, run.room, {seed: run.seed + run.room * 7919, danger: run.danger, hp, ward: stats.maxWard * (run.gear ?? 1), weapon: run.weapon, gear: run.gear});
+    run.arena = createArena(state, hero, run.questKey, run.room, {seed: run.seed + run.room * 7919, danger: run.danger, hp, ward: stats.maxWard * (run.gear ?? 1), weapon: run.weapon, gear: run.gear, modifiers: run.modifiers});
     run.bags = [];
     run.roomDrops = 0;
     run.door = null;

@@ -20,23 +20,40 @@ export function worldPrestige(state: GameState): number {
 export const heartBeaten = (s: GameState): boolean => (s.raids?.heartOfVoid?.kills ?? 0) > 0;
 
 // Every world, current one included, in order: what the worlds panel summarizes.
-export interface WorldSummary {index: number, current: boolean, prestige: number, gold: number, fame: number, heroes: number, bestLevel: number, heartBeaten: boolean}
+export interface WorldSummary {index: number, current: boolean, prestige: number, gold: number, fame: number, heroes: number, bestLevel: number, heartBeaten: boolean,
+    parent: number | null, riftWalk: boolean}
+// The world a world was founded from: recorded since child worlds, else the one before it.
+const parentOf = (index: number, w: GameState): number | null => w.parentWorld ?? (index > 0 ? index - 1 : null);
 export function worldList(state: GameState): WorldSummary[] {
     const all: [number, GameState][] = [[worldIndex(state), state], ...Object.entries(state.worlds?.others ?? {}).map(([k, w]) => [Number(k), w] as [number, GameState])];
     return all.sort((a, b) => a[0] - b[0]).map(([index, w]) => ({index, current: w === state, prestige: w.prestige ?? 0, gold: w.gold, fame: w.fame,
-        heroes: w.adventurers.length, bestLevel: Math.max(0, ...w.adventurers.map(a => a.level)), heartBeaten: heartBeaten(w)}));
+        heroes: w.adventurers.length, bestLevel: Math.max(0, ...w.adventurers.map(a => a.level)), heartBeaten: heartBeaten(w),
+        parent: parentOf(index, w), riftWalk: !!w.riftWalk}));
 }
-// A new world can be opened once the Heart of the Void has fallen in the newest world.
+// Child slots: a world can found one child world for each world quest line completed in it. The
+// Heart of the Void is the only world quest line so far.
+export function childSlots(state: GameState): number {
+    return heartBeaten(state) ? 1 : 0;
+}
+export function childCount(state: GameState): number {
+    return worldList(state).filter(w => w.parent === worldIndex(state)).length;
+}
+// A new world can be founded from this one while it has a free child slot.
 export function canOpenNewWorld(state: GameState): boolean {
-    const list = worldList(state);
-    return list[list.length - 1].heartBeaten;
+    return childSlots(state) > childCount(state);
 }
 export function newWorldIndex(state: GameState): number {
     return worldList(state).length;
 }
+// A child world has one more prestige than the world it was founded from.
 export function newWorldPrestige(state: GameState): number {
-    return Math.max(...worldList(state).map(w => w.prestige)) + 1;
+    return worldPrestige(state) + 1;
 }
+export function isRiftWalk(state: GameState): boolean {
+    return !!state.riftWalk;
+}
+// Options for founding a world: mechanics it can start with. A Rift Walk world's children always have it.
+export interface NewWorldOptions {riftWalk?: boolean}
 // The world gate shows once there is somewhere to go.
 export function worldGateShown(state: GameState): boolean {
     return worldList(state).length > 1 || heartBeaten(state);
@@ -74,7 +91,7 @@ export function shareKnowledge(from: GameState, to: GameState) {
 
 // Leaves `state` for world `target` (stored, or new with one more prestige if it doesn't exist).
 // Returns the game to play; the old one is stored inside it.
-export function switchWorld(state: GameState, target: number): GameState {
+export function switchWorld(state: GameState, target: number, options: NewWorldOptions = {}): GameState {
     const realm = state.worlds ?? {index: 0, others: {}};
     const from = realm.index;
     const leaving: GameState = {...state};
@@ -86,6 +103,8 @@ export function switchWorld(state: GameState, target: number): GameState {
     } else {
         next = createNewGame();
         next.prestige = newWorldPrestige(state);
+        next.parentWorld = from;
+        if (state.riftWalk || options.riftWalk) next.riftWalk = true;
     }
     shareKnowledge(leaving, next);
     const others = {...realm.others, [from]: leaving};

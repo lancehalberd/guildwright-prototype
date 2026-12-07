@@ -1,6 +1,6 @@
 import {materialFound, materialHeld} from '../engine/codex';
 import {QUEST_PRESTIGE_STEP, questPrestigeScale, RAID_PRESTIGE_STEP, raidPrestigeScale} from '../engine/prestige';
-import {canOpenNewWorld, newWorldIndex, newWorldPrestige, worldList} from '../engine/worlds';
+import {canOpenNewWorld, childSlots, isRiftWalk, newWorldIndex, newWorldPrestige, worldList, type NewWorldOptions} from '../engine/worlds';
 import {statExplorerPanel, type StatExplorerState} from './statExplorer';
 import {raidPanel} from './raidPanel';
 import {heroRaid, raidBoss, raidNow, raidSecondsLeft, raidState} from '../engine/raids';
@@ -630,6 +630,7 @@ function startContract(ctx: Ctx, adventurer: Adventurer, kind: 'personal' | 'gui
     if (adventurer.assignment?.questKey === quest.key && adventurer.activity.kind !== 'idle' && adventurer.activity.kind !== 'resting') {
         recall(state, adventurer);
     }
+    if (isRiftWalk(state) && runLauncher) { runLauncher(adventurer, quest.key); return; }
     assignQuest(state, adventurer, quest.key);
     showRun(ui, adventurer.id, state);
 }
@@ -1804,7 +1805,7 @@ function questPanel(ctx: Ctx, questKey: string): HTMLElement {
         assigned
             ? h('button', {class: 'btn', onclick: () => { recall(state, hero); ctx.refresh(); }}, `Recall ${hero.name}`)
             : inRaid(hero) ? recallFromRaid(ctx, hero!)
-            : h('button', {class: 'btn primary', 'data-guide': 'send', disabled: !hero, onclick: () => { assignQuest(state, hero, questKey); showRun(ui, hero.id, state); ctx.refresh(); }}, `Send ${hero?.name ?? ''}`),
+            : h('button', {class: 'btn primary', 'data-guide': 'send', disabled: !hero, onclick: () => sendOnQuest(ctx, hero, questKey)}, isRiftWalk(state) ? `Lead ${hero?.name ?? ''} in` : `Send ${hero?.name ?? ''}`),
         h('span', {class: 'muted small grow'}, [
             fee ? `Entry fee ${fee} gold per run` : 'No entry fee',
             elsewhere ? `${hero!.name} will leave ${elsewhere}` : '',
@@ -2494,9 +2495,21 @@ function salvageBox(ctx: Ctx, itemId: string, salvaging: {itemId: string, picks:
 }
 
 // The salvage yard on the map: build it, upgrade it, and how salvaging works.
+// Rift Walk worlds play quests by hand: main.ts hands the panels its launcher for the arena.
+let runLauncher: ((hero: Adventurer, questKey: string) => void) | null = null;
+export function setRunLauncher(fn: (hero: Adventurer, questKey: string) => void) {
+    runLauncher = fn;
+}
+// Sends a hero on a quest: the auto-battle, or in a Rift Walk world a run the player pilots.
+function sendOnQuest(ctx: Ctx, hero: Adventurer, questKey: string) {
+    if (isRiftWalk(ctx.state) && runLauncher) { runLauncher(hero, questKey); return; }
+    assignQuest(ctx.state, hero, questKey);
+    showRun(ctx.ui, hero.id, ctx.state);
+    ctx.refresh();
+}
 // Worlds (prestige): main.ts swaps the whole game, so it hands the panel its switcher.
-let worldSwitcher: ((target: number) => void) | null = null;
-export function setWorldSwitcher(fn: (target: number) => void) {
+let worldSwitcher: ((target: number, options?: NewWorldOptions) => void) | null = null;
+export function setWorldSwitcher(fn: (target: number, options?: NewWorldOptions) => void) {
     worldSwitcher = fn;
 }
 
@@ -2511,29 +2524,43 @@ function prestigeLines(prestige: number): string[] {
 function worldsPanel(ctx: Ctx): HTMLElement {
     const {state} = ctx;
     const list = worldList(state);
-    const go = (target: number) => { ctx.ui.panel = null; worldSwitcher?.(target); };
+    const go = (target: number, options?: NewWorldOptions) => { ctx.ui.panel = null; worldSwitcher?.(target, options); };
     // Prestige effects stay a surprise: none is named until the guild has entered a world that has them.
     const reached = Math.max(0, ...list.map(w => w.prestige));
     const rows = list.map(w => {
         const bonuses = prestigeLines(w.prestige);
         return h('div', {class: 'row worldrow' + (w.current ? ' current' : '')},
             h('span', {class: 'grow'},
-                h('div', null, h('strong', null, `World ${w.index + 1}`), w.prestige ? h('span', {class: 'muted'}, ` · prestige ${w.prestige}`) : null, w.current ? h('span', {class: 'muted'}, ' · you are here') : null),
+                h('div', null, h('strong', null, `World ${w.index + 1}`), w.prestige ? h('span', {class: 'muted'}, ` · prestige ${w.prestige}`) : null,
+                    w.riftWalk ? h('span', {class: 'muted'}, ' · Rift Walk') : null, w.parent !== null ? h('span', {class: 'muted'}, ` · founded from world ${w.parent + 1}`) : null,
+                    w.current ? h('span', {class: 'muted'}, ' · you are here') : null),
                 h('div', {class: 'small'}, `${shortNumber(w.gold)} gold · ${shortNumber(w.fame)} fame · ${w.heroes} hero${w.heroes === 1 ? '' : 'es'}${w.heroes ? `, best level ${w.bestLevel}` : ''}${w.heartBeaten ? ' · Heart of the Void beaten' : ''}`),
                 reached ? h('div', {class: 'mods small'}, bonuses.length ? 'Prestige: ' + bonuses.join('; ') : 'No prestige effects (the original world)') : null),
             w.current ? null : h('button', {class: 'btn small primary', onclick: () => go(w.index)}, 'Travel here'));
     });
     const nextIndex = newWorldIndex(state), nextPrestige = newWorldPrestige(state);
+    // Founding a child world. Rift Walk is offered here, where the guild first meets it; a Rift
+    // Walk world's children always have it.
+    const inherited = isRiftWalk(state);
     const newRow = canOpenNewWorld(state) ? h('div', {class: 'row worldrow new'},
         h('span', {class: 'grow'},
-            h('div', null, h('strong', null, `World ${nextIndex + 1}`), h('span', {class: 'muted'}, nextPrestige <= reached ? ` · prestige ${nextPrestige} · not yet entered` : ' · not yet entered')),
+            h('div', null, h('strong', null, `World ${nextIndex + 1}`), h('span', {class: 'muted'}, nextPrestige <= reached ? ` · prestige ${nextPrestige} · not yet entered` : ' · not yet entered'),
+                h('span', {class: 'muted'}, ` · founded from world ${(state.worlds?.index ?? 0) + 1}`)),
             h('div', {class: 'small'}, 'A young, unclaimed world. Your guild starts again from nothing: no gold, heroes, gear, trophies or unlocks.'),
-            nextPrestige <= reached ? h('div', {class: 'mods small'}, 'Prestige: ' + prestigeLines(nextPrestige).join('; ')) : h('div', {class: 'mods small muted'}, 'What else is different there, your guild will find out when it arrives.')),
-        h('button', {class: 'btn small primary', onclick: () => go(nextIndex)}, 'Cross over')) : null;
+            nextPrestige <= reached ? h('div', {class: 'mods small'}, 'Prestige: ' + prestigeLines(nextPrestige).join('; ')) : h('div', {class: 'mods small muted'}, 'What else is different there, your guild will find out when it arrives.'),
+            h('div', {class: 'mods small'}, inherited
+                ? 'Rift Walk: this world walks the rifts, so its children do too. You pilot each hero through every quest by hand, room by room, and the auto-battle gives way to your own aim and footwork.'
+                : 'Rift Walk (optional): step through the rift with your heroes. Every quest is played by hand, one hero at a time, as a real-time fight room by room: dodge, aim, carry loot home. Worlds founded from a Rift Walk world walk the rifts too.')),
+        h('span', {style: 'display:flex;flex-direction:column;gap:6px'},
+            inherited ? null : h('button', {class: 'btn small primary', onclick: () => go(nextIndex)}, 'Cross over'),
+            h('button', {class: 'btn small primary', onclick: () => go(nextIndex, {riftWalk: true})}, inherited ? 'Cross over' : 'Cross over with Rift Walk'))) : null;
+    const slots = childSlots(state);
     return shell(ctx, 'World gate', 'Every world your guild has reached',
         h('p', {class: 'muted small'}, 'Each world keeps its own guild, heroes, gear, trophies and unlocks exactly as you left them. What your guild has learned is shared by all of them: the Codex, revealed reward pools and encounters, and every material and unique found.'),
         h('div', {class: 'list'}, ...rows, newRow),
-        canOpenNewWorld(state) ? null : h('p', {class: 'muted small'}, 'Beat the Heart of the Void in your newest world to open the way to another.'));
+        canOpenNewWorld(state) ? null : h('p', {class: 'muted small'}, slots
+            ? 'This world has already founded its child world. Travel to another world with a free slot, or beat a world quest line here to open another.'
+            : 'Beat the Heart of the Void in this world to open the way to a new one.'));
 }
 
 function salvagePanel(ctx: Ctx): HTMLElement {
