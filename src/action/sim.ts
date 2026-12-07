@@ -37,7 +37,7 @@ export const PACK = {C: 3, U: 2, R: 1};
 // Monster life is the curve's times this.
 export const LIFE_SCALE = 4;
 export const HERO_RADIUS = 9;
-export const HERO_SPEED = 210;
+export const HERO_SPEED = 420;
 // +1% movement speed per this much Dex.
 export const DEX_PER_SPEED = 10;
 // Block only works on bullets arriving within this angle of the aim direction.

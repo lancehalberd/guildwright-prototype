@@ -5,8 +5,9 @@
 // above the hero's level.
 //
 // Controls. Keyboard and mouse: WASD or arrow keys move, the mouse aims, hold the left button to
-// fire, Space toggles auto-fire, Escape closes. Touch: drag anywhere to move (the stick starts where
-// the finger lands); the hero aims at the nearest monster and fires on their own.
+// fire, Space toggles auto-fire, Escape closes. Touch: the hero walks to where the finger is (or, with
+// the stick scheme, drag anywhere: the stick starts where the finger lands); the hero aims at the
+// nearest monster and fires on their own.
 import {monsters, quests} from '../data/quests';
 import {drainArenaEvents, GAP, gapCenter, gapRect, ROOM_SIZE, WALL, HERO_RADIUS, nearestMonster, TEST_WEAPONS, TICK, type Arena, type ArenaInput, type Bullet, type Shot, type TestWeapon} from '../action/sim';
 import {BAG_RADIUS, canRunForReal, createRun, DOOR_RADIUS, drainRunNotes, EXTRA_NAME, stepRun, type Haul, type RiftRun} from '../action/run';
@@ -283,6 +284,10 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     // the same short distance.
     const STICK_RADIUS = 28;
     const STICK_DEAD = 0.15;
+    // Touch schemes: 'follow' walks the hero to the finger; 'stick' is the virtual stick.
+    let touchScheme: 'follow' | 'stick' = (() => { try { return localStorage.getItem('rw-touch') === 'stick' ? 'stick' : 'follow'; } catch { return 'follow' as const; } })();
+    // Following: full speed until this close to the finger (arena units), then easing in.
+    const FOLLOW_EASE = 28, FOLLOW_STOP = 4;
 
     const heroImg = loadImage(heroSpriteUrl(hero));
     const monsterImgs = new Map<string, HTMLImageElement | null>();
@@ -322,6 +327,11 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     const realLabel = h('label', {title: 'Loot, gold and XP go into your save as you earn them, and a defeat sends the hero home wounded. Only for a hero idle at the guild, at Danger 100%.'}, realBox, ' Real run');
     realBox.disabled = !canRunForReal(hero);
     const soundBtn = h('button', {title: 'Loot sounds', onclick: () => { setSoundOn(!soundOn); soundBtn.textContent = soundOn ? 'Sound: on' : 'Sound: off'; }}, soundOn ? 'Sound: on' : 'Sound: off');
+    const schemeBtn = h('button', {title: 'How touch moves the hero', onclick: () => {
+        touchScheme = touchScheme === 'follow' ? 'stick' : 'follow';
+        try { localStorage.setItem('rw-touch', touchScheme); } catch { /* private mode */ }
+        stick = null; syncBar();
+    }}, '');
     const fireBtn = h('button', {title: 'Space also toggles it', onclick: () => { autoFire = !autoFire; syncBar(); }}, '');
     const endBox = h('div', {class: 'aend'});
     endBox.hidden = true;
@@ -331,6 +341,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             h('strong', null, fixed ? `${quest.name} · ${hero.name}` : `Rift Walk test room · ${hero.name}`),
             ...(fixed ? [] : [questSelect, roomSelect, dangerSelect, weaponSelect, gearSelect, realLabel]),
             fireBtn,
+            schemeBtn,
             soundBtn,
             pauseBtn,
             fixed ? null : h('button', {onclick: () => restart()}, 'Restart'),
@@ -343,8 +354,10 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     function syncBar() {
         fireBtn.textContent = touchMode ? 'Auto-aim on' : autoFire ? 'Auto-fire: on' : 'Auto-fire: off';
         fireBtn.hidden = touchMode;
+        schemeBtn.hidden = !touchMode;
+        schemeBtn.textContent = touchScheme === 'follow' ? 'Touch: follow finger' : 'Touch: stick';
         help.textContent = touchMode
-            ? 'Drag anywhere to move. Your hero aims at the nearest monster and fires on their own. Pause with the button.'
+            ? (touchScheme === 'follow' ? 'Touch where you want to go and the hero walks there.' : 'Drag anywhere to move.') + ' Your hero aims at the nearest monster and fires on their own. Pause with the button.'
             : 'WASD or arrows move · mouse aims · hold the left button to fire · Space toggles auto-fire · ' + (fixed ? 'P or Esc pauses.' : 'P pauses · Esc closes.');
     }
     syncBar();
@@ -437,6 +450,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         if (event.pointerType === 'touch') {
             if (stick && stick.id === event.pointerId) {
                 stick.x = event.clientX; stick.y = event.clientY;
+                if (touchScheme === 'follow') return;
                 const dx = stick.x - stick.ox, dy = stick.y - stick.oy, d = Math.hypot(dx, dy);
                 if (d > STICK_RADIUS) { stick.ox = stick.x - dx / d * STICK_RADIUS; stick.oy = stick.y - dy / d * STICK_RADIUS; }
             }
@@ -459,7 +473,12 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             // Auto-aim; once the room is clear, the stick alone.
             const target = arena.result === 'fighting' ? nearestMonster(arena) : undefined;
             let moveX = 0, moveY = 0;
-            if (stick) {
+            if (stick && touchScheme === 'follow') {
+                // Walk to the finger: full speed, easing in over the last few steps so the hero settles under it.
+                const p = toArena(stick.x, stick.y), hb = arena.hero;
+                const dx = p.x - hb.x, dy = p.y - hb.y, d = Math.hypot(dx, dy);
+                if (d > FOLLOW_STOP) { const speed = Math.min(1, d / FOLLOW_EASE); moveX = dx / d * speed; moveY = dy / d * speed; }
+            } else if (stick) {
                 // Speed rises from the dead zone's edge to full at STICK_RADIUS.
                 const dx = stick.x - stick.ox, dy = stick.y - stick.oy, d = Math.hypot(dx, dy) / STICK_RADIUS;
                 const speed = Math.max(0, Math.min(1, (d - STICK_DEAD) / (1 - STICK_DEAD)));
@@ -817,8 +836,13 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
                 : held === 'covered' ? 'Back to the room to carry on' : '';
             if (hint) ctx.fillText(hint, HW / 2, HH / 2 + 26);
         }
-        // The touch stick.
-        if (stick) {
+        // The touch stick, or where the hero is walking to.
+        if (stick && touchScheme === 'follow') {
+            const r = canvas.getBoundingClientRect();
+            const p = {x: (stick.x - r.left) / hudK, y: (stick.y - r.top) / hudK};
+            ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.arc(p.x, p.y, 16 / hudK, 0, Math.PI * 2); ctx.stroke();
+        } else if (stick) {
             const r = canvas.getBoundingClientRect();
             const o = {x: (stick.ox - r.left) / hudK, y: (stick.oy - r.top) / hudK}, p = {x: (stick.x - r.left) / hudK, y: (stick.y - r.top) / hudK};
             ctx.strokeStyle = 'rgba(255,255,255,0.3)'; ctx.lineWidth = 2;
