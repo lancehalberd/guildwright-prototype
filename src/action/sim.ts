@@ -10,7 +10,7 @@
 // hit-rating chain for extra hits, monster armor and resistances; and on the way in, evasion with
 // Exposed, block, armor, resistances and ward. Ailments use engine/ailments.ts.
 import {itemTypes} from '../data/items';
-import {encounterPower, monsterBaseline, quests} from '../data/quests';
+import {encounterPower, monsterBaseline, monsters as monsterDefs, quests} from '../data/quests';
 import {BLEED_SECONDS, BLIND_CAP, blindFactor, BURN_SECONDS, CHILL_CAP, GALE_CAP, galeFactor, inflict, MIN_DOT_DPS, shockFactor, SHOCK_CAP, slowFactor, SNARE_CAP, SUNDER_CAP, sunderFactor, tickAilments, tickBleed, WEAKEN_CAP, weakenFactor, type AilmentBonus} from '../engine/ailments';
 import {encounterLineup, getMonsterStats, kitDamageFactor, type MonsterStats} from '../engine/runner';
 import {exposedEvasion, getCachedStats, hitChance, hitRating, mitigateByType, mitigateDamage, penetrate, resolveItemRef, rollCritLevels, type AdventurerStats} from '../engine/stats';
@@ -19,18 +19,21 @@ import {nextAbility} from '../engine/abilities';
 import {monsterPlan, ZONE_PATTERNS, type Attack, type MonsterPlan} from './patterns';
 
 export const TICK = 1 / 60;
+// The largest room (the boss arena). Each room's size comes from its encounter tier: commons fight
+// in tighter rooms, so a pack's bullets fill them.
 export const ARENA_W = 960;
 export const ARENA_H = 600;
+export const ROOM_SIZE: Record<'C' | 'U' | 'R', {w: number, h: number}> = {C: {w: 720, h: 450}, U: {w: 840, h: 525}, R: {w: ARENA_W, h: ARENA_H}};
 
 // Tuning dials.
 // Every monster bullet's damage is multiplied by this. 1 = an average dodger takes the curve's DPS.
-export const DANGER = 1;
+export const DANGER = 0.7;
 // Each listed monster spawns as a pack this big; life and damage are divided so the room's totals
 // still match the encounter's curve.
 export const PACK = {C: 3, U: 2, R: 1};
 // Rooms last longer than auto-battle encounters, since dodging takes time away from shooting.
 // Monster life is the curve's times this.
-export const LIFE_SCALE = 2;
+export const LIFE_SCALE = 4;
 export const HERO_RADIUS = 9;
 export const HERO_SPEED = 210;
 // +1% movement speed per this much Dex.
@@ -39,6 +42,12 @@ export const DEX_PER_SPEED = 10;
 export const BLOCK_ARC = Math.PI / 3;
 // Blind throws the hero's aim off by up to this many radians at full blind.
 export const BLIND_SPREAD = 0.7;
+// Every monster bullet's speed is multiplied by this.
+export const BULLET_SPEED = 1.25;
+// Melee monsters stop closing in at this distance, and lunge this fast for this long.
+export const MELEE_HOLD = 110;
+export const LUNGE_SPEED = 560;
+export const LUNGE_TIME = 0.3;
 
 // Weapon shot patterns. Each shot carries one full hit of the strike that fired it, times `share`.
 export type WeaponKind = 'sword' | 'axe' | 'dagger' | 'wand' | 'greatsword' | 'bow' | 'staff' | 'unarmed';
@@ -106,6 +115,9 @@ export interface HeroBody {
     strike: number
     // Seconds since last hurt, for the flash.
     hurt: number
+    // Velocity this tick, for monsters that lead their shots.
+    vx: number
+    vy: number
 }
 
 export interface HeroStrike {
@@ -145,12 +157,20 @@ export interface MonsterBody {
     basicTurn: number
     // Circling direction for keeping distance.
     strafe: 1 | -1
+    // Seconds until its secondary attack.
+    harass: number
     ailments: Ailments
     // Buffs, each with seconds left.
     guard?: {amount: number, t: number}
     evade?: {amount: number, t: number}
     haste?: {amount: number, t: number}
     ward: number
+    // Seconds alive (rising will).
+    age: number
+    // Life thresholds passed (summon and shatter).
+    thresholds: number
+    // A shard or summon: the monster that called it.
+    parent?: number
 }
 
 export interface Shot {
@@ -181,6 +201,8 @@ export interface Bullet {
     homing?: number
     // A slow glob that leaves a lingering zone where it stops.
     puddle?: boolean
+    // Breaks into a ring of this many bullets where it stops.
+    burst?: number
 }
 
 // A telegraphed zone: it warns for `warn` seconds, then strikes once (circles and lines) or stays
@@ -206,7 +228,7 @@ export interface Hazard {
 
 // Effects with no rules, for the view: cleaves, bursts, zone flashes, casts.
 export interface Flash {
-    kind: 'cleave' | 'burst' | 'zone' | 'line' | 'buff'
+    kind: 'cleave' | 'burst' | 'zone' | 'line' | 'buff' | 'aim'
     x: number
     y: number
     x2?: number
@@ -249,6 +271,13 @@ export interface MonsterInfo extends MonsterStats {
 export interface Arena {
     rng: Rng
     seed: number
+    // Room size.
+    w: number
+    h: number
+    pack: number
+    danger: number
+    // Where the last monster fell, for the room's loot.
+    lastKill?: {x: number, y: number}
     clock: number
     questKey: string
     encounterIndex: number
@@ -271,7 +300,7 @@ export interface Arena {
     ailmentBonus: AilmentBonus
     nextId: number
     // Tallies for the end card.
-    tally: {shots: number, hits: number, crits: number, dealt: number, taken: number, dodged: number, blocked: number, bulletsFired: number, bulletsTaken: number, ailments: number}
+    tally: {shots: number, hits: number, crits: number, dealt: number, taken: number, dodged: number, blocked: number, bulletsFired: number, bulletsTaken: number, ailments: number, takenBy: Record<string, number>}
 }
 
 export interface ArenaInput {
@@ -306,22 +335,36 @@ export function heroStrikes(state: GameState, hero: Adventurer, stats: Adventure
 
 const SPAWN_SPEED = {melee: 100, ranged: 80};
 
-// `danger` multiplies every monster bullet's damage on top of DANGER (the test room's dial).
-export function createArena(state: GameState, hero: Adventurer, questKey = 'brambleRoad', encounterIndex = 0, seed = Date.now() % 1e9, danger = 1): Arena {
+// A monster's arena stats for this room: life and damage split over the pack.
+function monsterInfo(questKey: string, encounterIndex: number, key: string, pack: number, danger: number): MonsterInfo {
+    const base = getMonsterStats(quests[questKey], encounterIndex, key);
+    const hp = base.hp / pack * LIFE_SCALE;
+    // The monster's share of the curve's DPS, as the auto-battle deals it, split over the pack.
+    const dps = base.damage * base.attacksPerSecond * kitDamageFactor(key) / pack * DANGER * danger;
+    return {...base, hp, plan: monsterPlan(key, dps, base.attacksPerSecond, pack)};
+}
+
+export interface ArenaOptions {
+    seed?: number
+    // Multiplies every monster bullet's damage on top of DANGER (the test room's dial).
+    danger?: number
+    // Life and ward carried in from the last room (a run); missing = full.
+    hp?: number
+    ward?: number
+}
+
+export function createArena(state: GameState, hero: Adventurer, questKey = 'brambleRoad', encounterIndex = 0, options: ArenaOptions = {}): Arena {
     const quest = quests[questKey];
+    const seed = options.seed ?? Date.now() % 1e9;
+    const danger = options.danger ?? 1;
     const rng = seeded(seed);
     const stats = getCachedStats(state, hero);
     const tier = quest.encounters[encounterIndex].tier;
     const pack = PACK[tier];
+    const {w, h} = ROOM_SIZE[tier];
     const lineup = encounterLineup(quest, encounterIndex);
     const monsterStats: Arena['monsterStats'] = {};
-    for (const key of new Set(lineup)) {
-        const base = getMonsterStats(quest, encounterIndex, key);
-        const hp = base.hp / pack * LIFE_SCALE;
-        // The monster's share of the curve's DPS, as the auto-battle deals it, split over the pack.
-        const dps = base.damage * base.attacksPerSecond * kitDamageFactor(key) / pack * DANGER * danger;
-        monsterStats[key] = {...base, hp, plan: monsterPlan(key, dps, base.attacksPerSecond, pack)};
-    }
+    for (const key of new Set(lineup)) monsterStats[key] = monsterInfo(questKey, encounterIndex, key, pack, danger);
     const monsters: MonsterBody[] = [];
     let id = 1;
     const big = tier === 'R';
@@ -331,23 +374,24 @@ export function createArena(state: GameState, hero: Adventurer, questKey = 'bram
             const n = lineup.length * pack, k = i * pack + p;
             monsters.push({
                 id: id++, key,
-                x: ARENA_W - 110 - rng() * 120,
-                y: ARENA_H * (k + 0.5) / n + (rng() - 0.5) * 30,
+                x: w - 90 - rng() * 100,
+                y: h * (k + 0.5) / n + (rng() - 0.5) * 30,
                 hp: monsterStats[key].hp, maxHp: monsterStats[key].hp,
                 radius: big ? 26 : 15, phase: 'move', turn: 0.8 + rng() * 1.2, timer: 0, dx: 0, dy: 0, tx: 0, ty: 0,
                 struck: false, hurt: 9, basicTurn: 0, strafe: rng() < 0.5 ? 1 : -1, ailments: {}, ward: 0,
+                harass: 1.2 + rng() * 1.5, age: 0, thresholds: 0,
             });
         }
     });
     const g = (k: keyof AdventurerStats['gear']) => stats.gear[k] ?? 0;
     return {
-        rng, seed, clock: 0, questKey, encounterIndex, heroId: hero.id, stats, strikes: heroStrikes(state, hero, stats),
-        hero: {x: 140, y: ARENA_H / 2, hp: stats.maxHealth, ward: stats.maxWard, cooldown: 0, aim: 0, exposed: 0, ailments: {}, strike: 0, hurt: 9},
+        rng, seed, w, h, pack, danger, clock: 0, questKey, encounterIndex, heroId: hero.id, stats, strikes: heroStrikes(state, hero, stats),
+        hero: {x: 110, y: h / 2, hp: Math.min(stats.maxHealth, options.hp ?? stats.maxHealth), ward: Math.min(stats.maxWard, options.ward ?? stats.maxWard), cooldown: 0, aim: 0, exposed: 0, ailments: {}, strike: 0, hurt: 9, vx: 0, vy: 0},
         monsters, shots: [], bullets: [], hazards: [], flashes: [], emitters: [], events: [], result: 'fighting', monsterStats,
         ailmentThreshold: monsterBaseline.hp * encounterPower(quest, encounterIndex),
         ailmentBonus: {chance: {burn: g('igniteChance'), chill: g('chillChance'), shock: g('shockChance')}, effect: g('ailmentEffect')},
         nextId: id,
-        tally: {shots: 0, hits: 0, crits: 0, dealt: 0, taken: 0, dodged: 0, blocked: 0, bulletsFired: 0, bulletsTaken: 0, ailments: 0},
+        tally: {shots: 0, hits: 0, crits: 0, dealt: 0, taken: 0, dodged: 0, blocked: 0, bulletsFired: 0, bulletsTaken: 0, ailments: 0, takenBy: {}},
     };
 }
 
@@ -406,17 +450,52 @@ function rollHeroHit(arena: Arena, strike: number, share: number, target: Monste
     return {damage, byType, critLevels};
 }
 
-// Damage to a monster from any source: its guard and shock, then its ward.
-function hurtMonster(m: MonsterBody, amount: number): number {
-    let dmg = amount * shockFactor(m.ailments) * (1 - (m.guard?.amount ?? 0));
+// Shatter: true while any shard the monster called still stands.
+export function shielded(arena: Arena, m: MonsterBody): boolean {
+    return !!monsterDefs[m.key]?.shatter && arena.monsters.some(o => o.parent === m.id && o.hp > 0);
+}
+
+// Damage to a monster from any source: its guard, shock and shatter shield, then its ward. Summons
+// and shatter go off at their life thresholds; a hit can't carry a shattering boss past one.
+function hurtMonster(arena: Arena, m: MonsterBody, amount: number): number {
+    const def = monsterDefs[m.key];
+    const shatter = def?.shatter;
+    let dmg = amount * shockFactor(m.ailments) * (1 - (m.guard?.amount ?? 0)) * (shielded(arena, m) ? shatter!.damageTaken : 1);
     if (m.ward > 0) {
         const soak = Math.min(m.ward, dmg);
         m.ward -= soak;
         dmg -= soak;
     }
+    const at = shatter?.at ?? def?.summon?.at;
+    const next = at?.[m.thresholds];
+    if (shatter && next !== undefined) dmg = Math.min(dmg, Math.max(0, m.hp - next * m.maxHp));
     const dealt = Math.min(dmg, Math.max(0, m.hp));
     m.hp -= dmg;
+    if (m.hp <= 0) arena.lastKill = {x: m.x, y: m.y};
+    while (m.hp > 0 && at && m.thresholds < at.length && m.hp <= at[m.thresholds] * m.maxHp + 1e-6) {
+        m.thresholds++;
+        if (shatter) spawnNear(arena, m, shatter.shard, shatter.count, 1, `${def.name} shatters`);
+        else if (def.summon) spawnNear(arena, m, def.summon.monster, def.summon.count, def.summon.hp ?? 1, def.summon.name);
+    }
     return dealt;
+}
+
+// Adds monsters around another (summons and shards), with this room's stats.
+function spawnNear(arena: Arena, m: MonsterBody, key: string, count: number, hpScale: number, text: string) {
+    arena.monsterStats[key] ??= monsterInfo(arena.questKey, arena.encounterIndex, key, arena.pack, arena.danger);
+    const info = arena.monsterStats[key];
+    for (let i = 0; i < count; i++) {
+        const a = arena.rng() * Math.PI * 2;
+        const hp = info.hp * hpScale;
+        arena.monsters.push({
+            id: arena.nextId++, key, parent: m.id,
+            x: Math.max(20, Math.min(arena.w - 20, m.x + Math.cos(a) * (m.radius + 30))), y: Math.max(20, Math.min(arena.h - 20, m.y + Math.sin(a) * (m.radius + 30))),
+            hp, maxHp: hp, radius: 15, phase: 'move', turn: 1 + arena.rng(), timer: 0, dx: 0, dy: 0, tx: 0, ty: 0,
+            struck: false, hurt: 9, basicTurn: 0, strafe: arena.rng() < 0.5 ? 1 : -1, ailments: {}, ward: 0, harass: 1.5 + arena.rng(), age: 0, thresholds: 0,
+        });
+    }
+    arena.events.push({kind: 'ailment', x: m.x, y: m.y - m.radius - 30, text, color: '#ffa8a8'});
+    arena.flashes.push({kind: 'buff', x: m.x, y: m.y, radius: m.radius + 40, color: '#ffa8a8', t: 0.6, max: 0.6});
 }
 
 function shotLands(arena: Arena, monster: MonsterBody, strike: number, share: number) {
@@ -431,7 +510,7 @@ function shotLands(arena: Arena, monster: MonsterBody, strike: number, share: nu
     const before = new Set(Object.keys(monster.ailments));
     for (let i = 0; i < hits; i++) {
         const {damage, byType, critLevels} = rollHeroHit(arena, strike, share, ms);
-        total += hurtMonster(monster, damage);
+        total += hurtMonster(arena, monster, damage);
         topCrit = Math.max(topCrit, critLevels);
         if (critLevels) arena.tally.crits++;
         // Elemental damage rolls burn, chill and shock as in the auto-battle.
@@ -445,6 +524,14 @@ function shotLands(arena: Arena, monster: MonsterBody, strike: number, share: nu
     for (const k of ['burns', 'chill', 'shock'] as const) if (monster.ailments[k] && !before.has(k)) {
         const name = {burns: 'Burning', chill: 'Chilled', shock: 'Shocked'}[k];
         arena.events.push({kind: 'ailment', x: monster.x, y: monster.y - monster.radius - 14, text: name, color: {burns: '#ff922b', chill: '#74c0fc', shock: '#ffe066'}[k]});
+    }
+    // Thorns: each hit sends a bullet back at the hero.
+    const thorns = monsterDefs[monster.key]?.thorns;
+    if (thorns && monster.hp > 0) {
+        const type = monsterDefs[monster.key].thornsType ?? 'physical';
+        const attack: Attack = {name: 'Thorns', key: monster.key, pattern: 'aimed', spell: false, types: {[type]: 1}, turnDamage: thorns, bulletDamage: thorns * arena.danger,
+            volleys: 1, accuracy: 1, heavy: false, color: '#c0eb75'};
+        for (let i = 0; i < hits; i++) shoot(arena, monster, attack, angleTo(monster.x, monster.y, hero.x, hero.y) + (arena.rng() - 0.5) * 0.3, 280, 4, 2.5);
     }
     if (monster.hp <= 0) arena.events.push({kind: 'kill', x: monster.x, y: monster.y});
 }
@@ -529,6 +616,8 @@ function heroStruck(arena: Arena, attack: Attack, damage: number, fromX: number,
         for (const [type, share] of Object.entries(attack.types) as [DamageType, number][]) byType[type] = damage * scale * share;
         const {taken, typed} = damageHero(arena, byType);
         arena.tally.bulletsTaken++;
+        const by = `${attack.key} ${attack.name} (${attack.pattern})`;
+        arena.tally.takenBy[by] = (arena.tally.takenBy[by] ?? 0) + taken;
         arena.events.push({kind: 'heroHit', x: hero.x, y: hero.y - 16, amount: taken});
         // Elemental damage taken rolls burn, chill and shock against the hero's max life.
         const had = {burns: !!hero.ailments.burns, chill: !!hero.ailments.chill, shock: !!hero.ailments.shock};
@@ -549,7 +638,8 @@ function heroStruck(arena: Arena, attack: Attack, damage: number, fromX: number,
 // ---- Monster patterns ----
 
 function shoot(arena: Arena, m: {x: number, y: number, id: number}, attack: Attack, angle: number, speed: number, radius: number, life: number, extra: Partial<Bullet> = {}) {
-    arena.bullets.push({x: m.x, y: m.y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, life, radius, damage: attack.bulletDamage, attack, from: m.id, ...extra});
+    speed *= BULLET_SPEED;
+    arena.bullets.push({x: m.x, y: m.y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, life: life / BULLET_SPEED, radius, damage: attack.bulletDamage, attack, from: m.id, ...extra});
     arena.tally.bulletsFired++;
 }
 
@@ -567,6 +657,18 @@ function lineZone(arena: Arena, m: MonsterBody, attack: Attack, angle: number, w
     hazard(arena, m, attack, {kind: 'line', x: m.x, y: m.y, x2: m.x + Math.cos(angle) * len, y2: m.y + Math.sin(angle) * len, radius: 11, warn});
 }
 
+// Where the hero will be when a bullet of this speed gets there, if they keep moving: `lead` 0 aims
+// at the hero, 1 at the full prediction.
+function leadPoint(arena: Arena, m: {x: number, y: number}, speed: number, lead: number): {x: number, y: number} {
+    const {hero} = arena;
+    const t = dist(m.x, m.y, hero.x, hero.y) / (speed * BULLET_SPEED) * lead;
+    return {x: Math.max(0, Math.min(arena.w, hero.x + hero.vx * t)), y: Math.max(0, Math.min(arena.h, hero.y + hero.vy * t))};
+}
+function leadAngle(arena: Arena, m: {x: number, y: number}, speed: number, lead: number): number {
+    const p = leadPoint(arena, m, speed, lead);
+    return angleTo(m.x, m.y, p.x, p.y);
+}
+
 // Starts one volley of an attack's pattern.
 function firePattern(arena: Arena, m: MonsterBody, attack: Attack) {
     const {hero, rng} = arena;
@@ -576,21 +678,27 @@ function firePattern(arena: Arena, m: MonsterBody, attack: Attack) {
         case 'lunge': {
             // The arc after a lunge (the lunge itself is a phase).
             const n = m.radius > 20 ? 7 : 5;
-            for (let i = 0; i < n; i++) shoot(arena, m, attack, a + (i - (n - 1) / 2) * 0.22, 210, heavy ? 7 : 5, 2.2);
+            const la = leadAngle(arena, m, 230, 0.5);
+            for (let i = 0; i < n; i++) shoot(arena, m, attack, la + (i - (n - 1) / 2) * 0.22, 230, heavy ? 7 : 5, 2.2);
             break;
         }
         case 'aimed':
-            shoot(arena, m, attack, a, heavy ? 230 : 260, heavy ? 10 : 7, 3.2);
+            shoot(arena, m, attack, leadAngle(arena, m, heavy ? 230 : 260, 1), heavy ? 230 : 260, heavy ? 10 : 7, 3.2);
             break;
         case 'burst':
-            emit(arena, m, attack, 3, 0.09, (ar, mm) => shoot(ar, mm, attack, angleTo(mm.x, mm.y, ar.hero.x, ar.hero.y), 330, 4, 2.4));
+            // Alternates aiming at the hero and where they're heading.
+            emit(arena, m, attack, 3, 0.09, (ar, mm, i) => shoot(ar, mm, attack, leadAngle(ar, mm, 330, i % 2), 330, 4, 2.4));
             break;
-        case 'cone':
-            for (let i = 0; i < 10; i++) shoot(arena, m, attack, a + (rng() - 0.5) * 0.9, 160 + rng() * 110, 6, 1.7);
+        case 'cone': {
+            const la = leadAngle(arena, m, 200, 0.5);
+            for (let i = 0; i < 10; i++) shoot(arena, m, attack, la + (rng() - 0.5) * 0.9, 160 + rng() * 110, 6, 1.7);
             break;
-        case 'fan':
-            for (let i = 0; i < 7; i++) shoot(arena, m, attack, a + (i - 3) * 0.3, 290, 5, 2.6);
+        }
+        case 'fan': {
+            const la = leadAngle(arena, m, 290, 0.5);
+            for (let i = 0; i < 7; i++) shoot(arena, m, attack, la + (i - 3) * 0.3, 290, 5, 2.6);
             break;
+        }
         case 'sweep': {
             const dir = rng() < 0.5 ? 1 : -1;
             emit(arena, m, attack, 9, 0.05, (ar, mm, i) => shoot(ar, mm, attack, a + dir * (i - 4) * 0.175, 260, 5, 2.4));
@@ -655,6 +763,42 @@ function firePattern(arena: Arena, m: MonsterBody, attack: Attack) {
         case 'buff':
             useBuff(arena, m, attack);
             break;
+        // Secondary attacks.
+        case 'scatter': {
+            const la = leadAngle(arena, m, 260, 0.6);
+            for (let i = 0; i < 5; i++) shoot(arena, m, attack, la + (rng() - 0.5) * 1, 220 + rng() * 90, 4, 2.6);
+            break;
+        }
+        case 'double': {
+            // Two parallel shots at where the hero is heading: one side or the other is wrong.
+            const la = leadAngle(arena, m, 300, 1);
+            const nx = -Math.sin(la) * 12, ny = Math.cos(la) * 12;
+            for (const k of [-1, 1]) shoot(arena, {x: m.x + nx * k, y: m.y + ny * k, id: m.id}, attack, la, 300, 5, 2.6);
+            break;
+        }
+        case 'stream':
+            // A rapid line, each shot re-aimed ahead of the hero.
+            emit(arena, m, attack, 5, 0.07, (ar, mm) => shoot(ar, mm, attack, leadAngle(ar, mm, 320, 0.9), 320, 4, 2.4));
+            break;
+        case 'shockwave': {
+            const off = rng() * Math.PI;
+            for (let i = 0; i < 14; i++) shoot(arena, m, attack, off + i * Math.PI / 7, 200, 6, 3);
+            break;
+        }
+        case 'boulder': {
+            // Lobbed at where the hero is heading; it breaks into a ring there.
+            const p = leadPoint(arena, m, 190, 1);
+            const d = dist(m.x, m.y, p.x, p.y);
+            shoot(arena, m, attack, angleTo(m.x, m.y, p.x, p.y), 190, 13, Math.min(3.2, d / 190), {burst: 8});
+            break;
+        }
+        case 'snipe': {
+            // A thin aim line, then a very fast shot along it: step off the line.
+            const la = leadAngle(arena, m, 650, 0.5);
+            arena.flashes.push({kind: 'aim', x: m.x, y: m.y, x2: m.x + Math.cos(la) * 1200, y2: m.y + Math.sin(la) * 1200, radius: 1, color: '#ff8787', t: 0.45, max: 0.45});
+            emit(arena, m, attack, 1, 0.45, (ar, mm) => { shoot(ar, {x: m.x, y: m.y, id: mm.id}, attack, la, 650, 5, 2); });
+            break;
+        }
     }
 }
 
@@ -707,7 +851,16 @@ function tickMonster(arena: Arena, m: MonsterBody, dt: number) {
     const plan = info.plan;
     m.hurt += dt;
     // Chill slows everything it does; Rally speeds it up.
-    const pace = slowFactor(m.ailments) * (1 + (m.haste?.amount ?? 0));
+    // Rising will: every `every` seconds it acts faster and heals.
+    m.age += dt;
+    const will = monsterDefs[m.key]?.risingWill;
+    if (will && Math.floor(m.age / will.every) > Math.floor((m.age - dt) / will.every)) {
+        const gain = Math.min(m.maxHp - m.hp, (will.heal ?? 0) * m.maxHp);
+        m.hp += gain;
+        arena.events.push({kind: 'ailment', x: m.x, y: m.y - m.radius - 30, text: 'Rising will', color: '#ffa94d'});
+    }
+    const willPace = will ? 1 + will.growth * Math.floor(m.age / will.every) : 1;
+    const pace = slowFactor(m.ailments) * (1 + (m.haste?.amount ?? 0)) * willPace;
     for (const k of ['guard', 'evade', 'haste'] as const) {
         const b = m[k];
         if (b && (b.t -= dt) <= 0) delete m[k];
@@ -715,7 +868,7 @@ function tickMonster(arena: Arena, m: MonsterBody, dt: number) {
     // Burn ticks (through shock and guard).
     const burn = tickAilments(m.ailments, dt);
     if (burn > 0) {
-        arena.tally.dealt += hurtMonster(m, burn);
+        arena.tally.dealt += hurtMonster(arena, m, burn);
         if (m.hp <= 0) { arena.events.push({kind: 'kill', x: m.x, y: m.y}); return; }
     }
     const toX = hero.x - m.x, toY = hero.y - m.y;
@@ -731,7 +884,7 @@ function tickMonster(arena: Arena, m: MonsterBody, dt: number) {
             vx = toX / d * radial - toY / d * m.strafe * 0.8;
             vy = toY / d * radial + toX / d * m.strafe * 0.8;
             if (arena.rng() < dt * 0.3) m.strafe = m.strafe === 1 ? -1 : 1;
-        } else if (d > 70) {
+        } else if (d > MELEE_HOLD) {
             vx = toX / d - toY / d * m.strafe * 0.3;
             vy = toY / d + toX / d * m.strafe * 0.3;
         }
@@ -739,6 +892,11 @@ function tickMonster(arena: Arena, m: MonsterBody, dt: number) {
         if (plan.flying) { vx += Math.cos(arena.clock * 3 + m.id) * 0.5; vy += Math.sin(arena.clock * 2.3 + m.id) * 0.5; }
         const len = Math.hypot(vx, vy);
         if (len > 0) { m.x += vx / Math.max(1, len) * speed * dt; m.y += vy / Math.max(1, len) * speed * dt; }
+        // The secondary attack runs on its own timer, from any distance.
+        if (plan.secondary) {
+            m.harass -= dt * pace;
+            if (m.harass <= 0) { m.harass += plan.secondaryEvery * (0.85 + 0.3 * arena.rng()); firePattern(arena, m, plan.secondary); }
+        }
         m.turn -= dt * pace;
         if (m.turn <= 0) {
             const r = nextAbility(plan.kit, m.ready, m.basicTurn);
@@ -749,10 +907,10 @@ function tickMonster(arena: Arena, m: MonsterBody, dt: number) {
     } else if (m.phase === 'cast') {
         if (m.timer <= 0) { m.phase = 'move'; volleys(arena, m, m.attack!); }
     } else if (m.phase === 'windup') {
-        if (m.timer <= 0) { m.phase = 'lunge'; m.timer = 0.22; m.struck = false; }
+        if (m.timer <= 0) { m.phase = 'lunge'; m.timer = LUNGE_TIME; m.struck = false; }
     } else if (m.phase === 'lunge') {
-        m.x += m.dx * 520 * dt * pace;
-        m.y += m.dy * 520 * dt * pace;
+        m.x += m.dx * LUNGE_SPEED * dt * pace;
+        m.y += m.dy * LUNGE_SPEED * dt * pace;
         if (!m.struck && dist(m.x, m.y, hero.x, hero.y) < m.radius + HERO_RADIUS) {
             m.struck = true;
             heroStruck(arena, m.attack!, m.attack!.bulletDamage, m.x, m.y, m.id);
@@ -765,8 +923,8 @@ function tickMonster(arena: Arena, m: MonsterBody, dt: number) {
         m.y = m.ty + (m.dy - m.ty) * t;
         if (m.timer <= 0) m.phase = 'move';
     }
-    m.x = Math.max(m.radius, Math.min(ARENA_W - m.radius, m.x));
-    m.y = Math.max(m.radius, Math.min(ARENA_H - m.radius, m.y));
+    m.x = Math.max(m.radius, Math.min(arena.w - m.radius, m.x));
+    m.y = Math.max(m.radius, Math.min(arena.h - m.radius, m.y));
 }
 
 // Monsters push apart so packs don't stack into one sprite.
@@ -845,9 +1003,11 @@ function tickHeroAilments(arena: Arena, dt: number) {
     }
 }
 
+// After a room is won the hero can still walk (to loot and the door); nothing else moves.
 export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
-    if (arena.result !== 'fighting') return;
-    arena.clock += dt;
+    if (arena.result === 'lost') return;
+    const fighting = arena.result === 'fighting';
+    if (fighting) arena.clock += dt;
     const {hero, stats} = arena;
     hero.hurt += dt;
     // Chill and snare slow movement and attacks alike.
@@ -857,9 +1017,16 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
     const len = Math.hypot(mx, my);
     if (len > 1) { mx /= len; my /= len; }
     const speed = heroSpeed(stats) * slow;
-    hero.x = Math.max(HERO_RADIUS, Math.min(ARENA_W - HERO_RADIUS, hero.x + mx * speed * dt));
-    hero.y = Math.max(HERO_RADIUS, Math.min(ARENA_H - HERO_RADIUS, hero.y + my * speed * dt));
+    const ox = hero.x, oy = hero.y;
+    hero.x = Math.max(HERO_RADIUS, Math.min(arena.w - HERO_RADIUS, hero.x + mx * speed * dt));
+    hero.y = Math.max(HERO_RADIUS, Math.min(arena.h - HERO_RADIUS, hero.y + my * speed * dt));
+    hero.vx = (hero.x - ox) / dt; hero.vy = (hero.y - oy) / dt;
     if (input.aimX !== null && input.aimY !== null) hero.aim = Math.atan2(input.aimY - hero.y, input.aimX - hero.x);
+    if (!fighting) {
+        for (const f of arena.flashes) f.t -= dt;
+        arena.flashes = arena.flashes.filter(f => f.t > 0);
+        return;
+    }
     // Regen and ailments.
     hero.hp = Math.min(stats.maxHealth, hero.hp + stats.lifeRegen * dt);
     tickHeroAilments(arena, dt);
@@ -920,16 +1087,25 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
         if (b.life > 0 && dist(b.x, b.y, hero.x, hero.y) < b.radius + HERO_RADIUS) {
             b.life = -1;
             heroStruck(arena, b.attack, b.damage, b.x - b.vx, b.y - b.vy, b.from);
+        } else if (b.burst && b.life <= 0) {
+            const off = arena.rng() * Math.PI;
+            for (let i = 0; i < b.burst; i++) shoot(arena, {x: b.x, y: b.y, id: b.from}, b.attack, off + i * Math.PI * 2 / b.burst, 150, 6, 3);
+            arena.flashes.push({kind: 'burst', x: b.x, y: b.y, radius: 26, color: b.attack.color, t: 0.2, max: 0.2});
         } else if (b.puddle && b.life <= 0) {
             // Lands and spreads.
             arena.hazards.push({kind: 'circle', x: b.x, y: b.y, x2: b.x, y2: b.y, radius: 55, warn: 0, maxWarn: 0, linger: 3, tick: 0, damage: b.damage, attack: b.attack, from: b.from});
         }
     }
-    arena.bullets = arena.bullets.filter(b => b.life > 0 && b.x > -20 && b.x < ARENA_W + 20 && b.y > -20 && b.y < ARENA_H + 20);
+    arena.bullets = arena.bullets.filter(b => b.life > 0 && b.x > -20 && b.x < arena.w + 20 && b.y > -20 && b.y < arena.h + 20);
     for (const f of arena.flashes) f.t -= dt;
     arena.flashes = arena.flashes.filter(f => f.t > 0);
     if (hero.hp <= 0) { hero.hp = 0; arena.result = 'lost'; }
-    else if (!arena.monsters.length) arena.result = 'won';
+    else if (!arena.monsters.length) {
+        arena.result = 'won';
+        // The room falls quiet.
+        arena.bullets = []; arena.hazards = []; arena.emitters = [];
+        arena.hero.ailments = {};
+    }
 }
 
 export function drainArenaEvents(arena: Arena): ArenaEvent[] {

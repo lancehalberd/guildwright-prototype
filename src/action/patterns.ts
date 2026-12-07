@@ -13,7 +13,9 @@ import {kitHit, monsterKit, nextAbility, type KitEntry} from '../engine/abilitie
 import type {AbilityEffect, DamageMap, DamageType} from '../engine/types';
 
 export type PatternKind = 'lunge' | 'aimed' | 'burst' | 'cone' | 'fan' | 'sweep' | 'ring' | 'gapRing' | 'spiral'
-    | 'line' | 'cross' | 'ground' | 'rain' | 'puddle' | 'homing' | 'dive' | 'buff';
+    | 'line' | 'cross' | 'ground' | 'rain' | 'puddle' | 'homing' | 'dive' | 'buff'
+    // Secondary attacks only (see SECONDARY).
+    | 'scatter' | 'double' | 'stream' | 'shockwave' | 'boulder' | 'snipe';
 
 // Abilities, by the effect they show.
 export const EFFECT_PATTERN: Record<AbilityEffect, PatternKind> = {
@@ -48,7 +50,26 @@ export const BASIC_PATTERN: Record<BasicKey, PatternKind> = {
 export const PATTERN_EXPECT: Record<PatternKind, number> = {
     lunge: 0.7, aimed: 0.35, burst: 0.6, cone: 1, fan: 0.6, sweep: 0.7, ring: 0.5, gapRing: 0.6, spiral: 1,
     line: 0.4, cross: 0.35, ground: 0.55, rain: 0.5, puddle: 0.7, homing: 0.7, dive: 0.55, buff: 1,
+    scatter: 0.6, double: 0.5, stream: 0.8, shockwave: 0.5, boulder: 0.6, snipe: 0.35,
 };
+
+// Secondary attacks: a ranged pattern on its own short timer, so monsters whose kit is all melee
+// still threaten from across the room. Hand-picked for the early zones; the rest get one from
+// their first basic. Ranged monsters already shoot and get none unless listed.
+export const SECONDARY: Record<string, PatternKind> = {
+    rat: 'scatter', goblin: 'double', wolf: 'stream', bandit: 'snipe', goblinBrute: 'shockwave',
+    alphaWolf: 'stream', banditCaptain: 'snipe', troll: 'boulder',
+    kobold: 'scatter', caveSpider: 'stream', skeleton: 'double', caveBat: 'scatter',
+};
+const SECONDARY_FALLBACK: Partial<Record<PatternKind, PatternKind[]>> = {
+    lunge: ['scatter', 'double', 'stream', 'snipe'],
+    ground: ['shockwave', 'boulder'],
+    sweep: ['stream', 'scatter'],
+};
+// Share of a monster's damage its secondary attack carries, and seconds between its uses (times
+// the pack scaling turns get).
+export const SECONDARY_SHARE = 0.35;
+export const SECONDARY_EVERY = 1.9;
 
 // Patterns that put the monster in its target's face; a monster whose basics are all of these
 // closes in, the rest keep their distance.
@@ -93,6 +114,9 @@ export interface MonsterPlan {
     flying: boolean
     // Seconds between turns.
     turnSeconds: number
+    // Its ranged secondary attack, fired every `secondaryEvery` seconds while it moves.
+    secondary?: Attack
+    secondaryEvery: number
 }
 
 // Seconds between a monster's turns: its attack speed, eased toward one volley a second so slow
@@ -151,5 +175,22 @@ export function monsterPlan(key: string, dps: number, attacksPerSecond: number, 
     });
     const basicPatterns = attacks.filter((_, i) => kit[i].basic).map(a => a.pattern);
     const ranged = basicPatterns.length > 0 && basicPatterns.every(p => !MELEE.has(p));
-    return {attacks, kit, ranged, flying: !!def.flying, turnSeconds: T};
+    // The secondary attack, if any, takes its share out of the kit's damage.
+    let hash = 0;
+    for (const c of key) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
+    const options = SECONDARY_FALLBACK[basicPatterns[0]];
+    const second = SECONDARY[key] ?? (!ranged && options ? options[hash % options.length] : undefined);
+    const every = SECONDARY_EVERY * pack / FULL_PACK;
+    let secondary: Attack | undefined;
+    if (second) {
+        for (const a of attacks) { a.turnDamage *= 1 - SECONDARY_SHARE; a.bulletDamage *= 1 - SECONDARY_SHARE; }
+        const types: DamageMap = {};
+        const own = def.damageTypes ?? {physical: 1};
+        const sum = Object.values(own).reduce((x, y) => x + (y ?? 0), 0) || 1;
+        for (const [t, v] of Object.entries(own) as [DamageType, number][]) types[t] = v / sum;
+        const turnDamage = dps * SECONDARY_SHARE * every;
+        secondary = {name: 'Secondary', key, pattern: second, spell: false, types, turnDamage, bulletDamage: turnDamage / PATTERN_EXPECT[second], volleys: 1,
+            accuracy: 1, heavy: second === 'boulder', color: TYPE_COLOR[mainType(types) ?? 'physical']};
+    }
+    return {attacks, kit, ranged, flying: !!def.flying, turnSeconds: T, secondary, secondaryEvery: every};
 }

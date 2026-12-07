@@ -3,7 +3,7 @@
 // usage: npx tsx scripts/arenaCheck.ts [runs=20] [room index=0] [hero level=1] [quest=brambleRoad]
 import {createNewGame, createAdventurer} from '../src/engine/state';
 import {invalidateStats} from '../src/engine/stats';
-import {createArena, nearestMonster, stepArena, ARENA_W, ARENA_H} from '../src/action/sim';
+import {createArena, nearestMonster, stepArena} from '../src/action/sim';
 
 const runs = Number(process.argv[2] ?? 20);
 const room = Number(process.argv[3] ?? 0);
@@ -18,7 +18,7 @@ for (const cls of ['warrior', 'ranger', 'priest']) {
         const hero = createAdventurer(state, 'Bram', cls);
         hero.level = level;
         invalidateStats();
-        const arena = createArena(state, hero, questKey, room, 1000 + r);
+        const arena = createArena(state, hero, questKey, room, {seed: 1000 + r});
         if (r === 0) {
             const ms = Object.entries(arena.monsterStats).map(([k, m]) => `${k} hp ${m.hp.toFixed(1)} acc ${m.accuracy.toFixed(1)} ${m.plan.ranged ? 'ranged' : 'melee'} [${m.plan.attacks.map(a => `${a.name} ${a.pattern} ${a.bulletDamage.toFixed(1)}`).join(', ')}]`).join('; ');
             sample = `hero hp ${arena.stats.maxHealth} weapons ${arena.strikes.map(s => s.kind).join('+')} aps ${arena.stats.attacksPerSecond.toFixed(2)} armor ${arena.stats.armor.toFixed(1)} eva ${arena.stats.evasion.toFixed(1)} | ${arena.monsters.length} monsters: ${ms}`;
@@ -49,8 +49,8 @@ for (const cls of ['warrior', 'ranger', 'priest']) {
                 const dx = h.x - z.x, dy = h.y - z.y, d = Math.hypot(dx, dy) || 1;
                 if (d < z.radius + 20) { mx += dx / d * 3; my += dy / d * 3; }
             }
-            if (h.x < 40) mx = 1; if (h.x > ARENA_W - 40) mx = -1;
-            if (h.y < 40) my = 1; if (h.y > ARENA_H - 40) my = -1;
+            if (h.x < 40) mx = 1; if (h.x > arena.w - 40) mx = -1;
+            if (h.y < 40) my = 1; if (h.y > arena.h - 40) my = -1;
             stepArena(arena, {moveX: mx, moveY: my, aimX: target?.x ?? null, aimY: target?.y ?? null, fire: !!target});
             t += 1 / 60;
         }

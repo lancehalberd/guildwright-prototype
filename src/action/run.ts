@@ -1,0 +1,210 @@
+// Rift Walk phase 3: a whole quest on foot. Rooms follow the quest's encounters in order; clearing
+// one drops its loot as a bag where the last monster fell and opens a door on the far wall. Life
+// carries from room to room. Checkpoint shrines (the doors out of rooms 5 and 9, the first and last
+// uncommon rooms) bank the pack and restore the hero; a clear banks everything; a defeat loses the
+// unbanked pack.
+//
+// Rewards per room are the auto-battle's per encounter (engine/runner.ts winEncounter): one roll of
+// the room tier's pool with the premium chance, plus gold and XP. A real run writes them to the
+// save when banked and wounds the hero on a defeat; a practice run writes nothing.
+import {PREMIUM_CHANCE, premiumKey, requireMaterial} from '../data/materials';
+import {cursePremium} from '../data/passives';
+import {encounterPower, questXpLevel, quests, xpMultiplier} from '../data/quests';
+import {trophyGoldXp} from '../data/trophies';
+import {gainXp, startRest} from '../engine/runner';
+import {addMaterial, getQuestProgress} from '../engine/state';
+import {getCachedStats} from '../engine/stats';
+import type {Adventurer, GameState, PoolEntry, Tier} from '../engine/types';
+import {createArena, HERO_RADIUS, stepArena, TICK, type Arena, type ArenaInput} from './sim';
+
+export interface Loot {
+    material: string
+    amount: number
+    tier: Tier
+    premium: boolean
+    // The pool entry it rolled (premium versions share it).
+    base: string
+}
+
+export interface Bag {
+    x: number
+    y: number
+    tier: Tier
+    loot: Loot[]
+    gold: number
+    xp: number
+}
+
+export interface Haul {
+    loot: Loot[]
+    gold: number
+    xp: number
+}
+
+export interface RiftRun {
+    state: GameState
+    hero: Adventurer
+    questKey: string
+    room: number
+    arena: Arena
+    danger: number
+    // Writes to the save: banked rewards, and a wound on defeat.
+    real: boolean
+    seed: number
+    // Carried, not yet safe.
+    pack: Haul
+    // Sent home (written to the save on a real run).
+    banked: Haul
+    bags: Bag[]
+    door: {x: number, y: number, shrine: boolean} | null
+    result: 'running' | 'cleared' | 'lost'
+    // Seconds of play over all rooms.
+    clock: number
+    // Messages for the view (picked up, banked, next room).
+    notes: string[]
+}
+
+// Rooms whose door is a checkpoint shrine (0-based): after rooms 5 and 9.
+export const CHECKPOINTS = [4, 8];
+export const DOOR_RADIUS = 26;
+export const BAG_RADIUS = 14;
+// Share of max life restored walking through an ordinary door.
+export const ROOM_HEAL = 0.25;
+
+const emptyHaul = (): Haul => ({loot: [], gold: 0, xp: 0});
+
+// Can this hero go on a real run now: at the guild and not busy or resting.
+export function canRunForReal(hero: Adventurer): boolean {
+    return hero.activity.kind === 'idle';
+}
+
+export function createRun(state: GameState, hero: Adventurer, questKey: string, options: {danger?: number, real?: boolean, room?: number, seed?: number} = {}): RiftRun {
+    const seed = options.seed ?? Date.now() % 1e9;
+    const room = options.room ?? 0;
+    const danger = options.danger ?? 1;
+    return {
+        state, hero, questKey, room, danger, real: !!options.real && canRunForReal(hero), seed,
+        arena: createArena(state, hero, questKey, room, {seed, danger}),
+        pack: emptyHaul(), banked: emptyHaul(), bags: [], door: null, result: 'running', clock: 0, notes: [],
+    };
+}
+
+function rollPool(pool: PoolEntry[], rng: () => number): {entry: PoolEntry, amount: number} {
+    const total = pool.reduce((sum, e) => sum + e.weight, 0);
+    let roll = rng() * total;
+    for (const entry of pool) {
+        roll -= entry.weight;
+        if (roll < 0) return {entry, amount: entry.min + Math.floor(rng() * (entry.max - entry.min + 1))};
+    }
+    const entry = pool[pool.length - 1];
+    return {entry, amount: entry.min};
+}
+
+// One room's rewards, as the auto-battle gives for that encounter.
+function roomRewards(run: RiftRun): Bag {
+    const {state, hero, arena} = run;
+    const quest = quests[run.questKey];
+    const encounter = quest.encounters[run.room];
+    const rng = arena.rng;
+    const power = encounterPower(quest, run.room);
+    const count = encounter.monsters.length;
+    const trophy = trophyGoldXp(state);
+    const xp = Math.floor(4 * power * count * (1 + trophy.xp) * xpMultiplier(hero.level, questXpLevel(quest), 0));
+    const gold = Math.round((1.5 * power * count + rng() * 2) * (1 + trophy.gold));
+    const loot: Loot[] = [];
+    const {entry, amount} = rollPool(quest.pools[encounter.tier], rng);
+    let premium = 0;
+    if (!requireMaterial(entry.material).keyItem) for (let i = 0; i < amount; i++) if (rng() < PREMIUM_CHANCE * (1 + cursePremium(hero))) premium++;
+    if (amount - premium > 0) loot.push({material: entry.material, amount: amount - premium, tier: encounter.tier, premium: false, base: entry.material});
+    if (premium > 0) loot.push({material: premiumKey(entry.material), amount: premium, tier: encounter.tier, premium: true, base: entry.material});
+    const at = arena.lastKill ?? {x: arena.w / 2, y: arena.h / 2};
+    return {x: at.x, y: at.y, tier: encounter.tier, loot, gold, xp};
+}
+
+function addHaul(to: Haul, from: Haul) {
+    to.gold += from.gold;
+    to.xp += from.xp;
+    for (const l of from.loot) {
+        const same = to.loot.find(x => x.material === l.material);
+        if (same) same.amount += l.amount; else to.loot.push({...l});
+    }
+}
+
+// Sends the pack home: on a real run, into the save.
+function bank(run: RiftRun) {
+    const haul = run.pack;
+    if (!haul.loot.length && !haul.gold && !haul.xp) return;
+    if (run.real) {
+        const {state, hero} = run;
+        const progress = getQuestProgress(state, run.questKey);
+        for (const l of haul.loot) {
+            addMaterial(state, l.material, l.amount);
+            if (!progress.revealed[l.tier].includes(l.base)) progress.revealed[l.tier].push(l.base);
+        }
+        state.gold += haul.gold;
+        gainXp(state, hero, haul.xp);
+    }
+    addHaul(run.banked, haul);
+    run.pack = emptyHaul();
+    run.notes.push('Pack banked');
+}
+
+function nextRoom(run: RiftRun) {
+    const {arena, state, hero} = run;
+    const quest = quests[run.questKey];
+    const shrine = run.door?.shrine;
+    if (run.real) getQuestProgress(state, run.questKey).bestEncounter = Math.max(getQuestProgress(state, run.questKey).bestEncounter, run.room);
+    if (shrine) bank(run);
+    if (run.room >= quest.encounters.length - 1) {
+        bank(run);
+        run.result = 'cleared';
+        return;
+    }
+    const stats = getCachedStats(state, hero);
+    // Life carries over, plus a little from the walk; a shrine restores it.
+    const hp = shrine ? stats.maxHealth : arena.hero.hp + ROOM_HEAL * stats.maxHealth;
+    run.room++;
+    run.arena = createArena(state, hero, run.questKey, run.room, {seed: run.seed + run.room * 7919, danger: run.danger, hp, ward: stats.maxWard});
+    run.bags = [];
+    run.door = null;
+    run.notes.push(`Room ${run.room + 1}`);
+}
+
+export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
+    if (run.result !== 'running') return;
+    const {arena} = run;
+    const wasFighting = arena.result === 'fighting';
+    stepArena(arena, input, dt);
+    if (wasFighting) run.clock += dt;
+    if (arena.result === 'lost') {
+        run.result = 'lost';
+        if (run.real) {
+            run.hero.hp = 0;
+            startRest(run.state, run.hero, run.questKey, true);
+        }
+        run.pack = emptyHaul();
+        return;
+    }
+    if (arena.result !== 'won') return;
+    if (!run.door) {
+        run.bags.push(roomRewards(run));
+        const quest = quests[run.questKey];
+        run.door = {x: arena.w - 24, y: arena.h / 2, shrine: CHECKPOINTS.includes(run.room) || run.room === quest.encounters.length - 1};
+    }
+    const {hero} = arena;
+    for (const b of run.bags) {
+        if (Math.hypot(b.x - hero.x, b.y - hero.y) < BAG_RADIUS + HERO_RADIUS + 6) {
+            addHaul(run.pack, b);
+            run.notes.push(b.loot.map(l => `+${l.amount} ${requireMaterial(l.material).name}`).concat(`+${b.gold} gold`).join(', '));
+            b.loot = []; b.gold = 0; b.xp = 0;
+        }
+    }
+    run.bags = run.bags.filter(b => b.loot.length || b.gold || b.xp);
+    if (Math.hypot(run.door.x - hero.x, run.door.y - hero.y) < DOOR_RADIUS + HERO_RADIUS) nextRoom(run);
+}
+
+export function drainRunNotes(run: RiftRun): string[] {
+    const out = run.notes;
+    run.notes = [];
+    return out;
+}
