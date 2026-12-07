@@ -4,7 +4,9 @@
 // uncommon rooms) bank the pack and restore the hero; a clear banks everything; a defeat loses the
 // unbanked pack.
 //
-// Rewards: gold and XP per room are the auto-battle's per encounter (engine/runner.ts winEncounter).
+// Rewards: every monster that falls pays the auto-battle's gold and XP per monster (engine/runner.ts
+// winEncounter: 1.5 and 4 x encounter power, trophies and the level falloff applied), packs
+// included, since rooms take far longer by hand; summons and shards pay half, as there.
 // Materials are more generous by hand: each monster of a pack of n drops a bag with chance 1/n,
 // one roll of the room tier's pool with the premium chance, and a room that dropped nothing still
 // drops one when cleared. (The auto-battle stays at one roll per encounter.) A real run writes them to the
@@ -129,8 +131,22 @@ function rollLoot(run: RiftRun): Loot[] {
     return loot;
 }
 
-// A monster fell: a pack of n drops about one bag between them. Summons and shards don't drop.
+// Gold and XP for one monster of this room.
+function killPay(run: RiftRun, share: number): {gold: number, xp: number} {
+    const quest = quests[run.questKey];
+    const power = encounterPower(quest, run.room);
+    const trophy = trophyGoldXp(run.state);
+    const xp = Math.floor(4 * power * share * (1 + trophy.xp) * xpMultiplier(run.hero.level, questXpLevel(quest), 0));
+    const gold = Math.round((1.5 * power + run.arena.rng() * 2 / Math.max(1, quest.encounters[run.room].monsters.length)) * share * (1 + trophy.gold));
+    return {gold, xp};
+}
+
+// A monster fell: its gold and XP go straight into the pack, and a pack of n drops about one bag
+// of materials between them. Summons and shards pay half and don't drop bags.
 function killDrop(run: RiftRun, kill: {x: number, y: number, parent?: number}) {
+    const pay = killPay(run, kill.parent !== undefined ? 0.5 : 1);
+    run.pack.gold += pay.gold;
+    run.pack.xp += pay.xp;
     if (kill.parent !== undefined) return;
     if (run.arena.rng() >= 1 / run.arena.pack) return;
     const tier = quests[run.questKey].encounters[run.room].tier;
@@ -138,21 +154,12 @@ function killDrop(run: RiftRun, kill: {x: number, y: number, parent?: number}) {
     run.roomDrops++;
 }
 
-// The room's gold and XP as the auto-battle gives for that encounter, plus a guaranteed material
-// if no monster dropped one.
-function roomRewards(run: RiftRun): Bag {
-    const {state, hero, arena} = run;
-    const quest = quests[run.questKey];
-    const encounter = quest.encounters[run.room];
-    const rng = arena.rng;
-    const power = encounterPower(quest, run.room);
-    const count = encounter.monsters.length;
-    const trophy = trophyGoldXp(state);
-    const xp = Math.floor(4 * power * count * (1 + trophy.xp) * xpMultiplier(hero.level, questXpLevel(quest), 0));
-    const gold = Math.round((1.5 * power * count + rng() * 2) * (1 + trophy.gold));
-    const loot = run.roomDrops ? [] : rollLoot(run);
+// A room that dropped no materials drops one when cleared.
+function roomRewards(run: RiftRun): Bag | null {
+    if (run.roomDrops) return null;
+    const {arena} = run;
     const at = arena.lastKill ?? {x: arena.w / 2, y: arena.h / 2};
-    return {x: at.x, y: at.y + (run.roomDrops ? 18 : 0), tier: encounter.tier, loot, gold, xp};
+    return {x: at.x, y: at.y, tier: quests[run.questKey].encounters[run.room].tier, loot: rollLoot(run), gold: 0, xp: 0};
 }
 
 function addHaul(to: Haul, from: Haul) {
@@ -236,7 +243,8 @@ export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
     run.bags = run.bags.filter(b => b.loot.length || b.gold || b.xp);
     if (arena.result !== 'won') return;
     if (!run.door) {
-        run.bags.push(roomRewards(run));
+        const bag = roomRewards(run);
+        if (bag) run.bags.push(bag);
         const quest = quests[run.questKey];
         run.door = {x: arena.w - 24, y: arena.h / 2, shrine: CHECKPOINTS.includes(run.room) || run.room === quest.encounters.length - 1};
         if (RETURN_ROOMS.includes(run.room) && run.room < quest.encounters.length - 1) run.exit = {x: 24, y: arena.h / 2};

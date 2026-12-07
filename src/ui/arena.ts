@@ -490,7 +490,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         ctx.fillText(arena.strikes.map(s => s.kind === 'unarmed' ? 'fists' : s.kind).join(' + '), W - 14, 40);
         ctx.fillText(`Room ${run.room + 1} / ${quest.encounters.length}`, W - 14, 56);
         const packed = run.pack.loot.reduce((n, l) => n + l.amount, 0);
-        ctx.fillText(`Pack: ${packed} item${packed === 1 ? '' : 's'}, ${run.pack.gold} gold`, W - 14, 72);
+        ctx.fillText(`Pack: ${packed} item${packed === 1 ? "" : "s"}, ${run.pack.gold} gold, ${run.pack.xp} XP`, W - 14, 72);
         // Room banner.
         if (banner) {
             ctx.globalAlpha = Math.min(1, banner.life);
