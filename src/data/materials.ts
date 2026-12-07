@@ -47,7 +47,7 @@ function coreValue(stat: StatKey, power: number): number {
         case 'blockChance': return BLOCK[power];
         // Ward is 0.6x armor and evasion (0.3x here, doubled with the gear pool below).
         case 'ward': return 0.3 * DEFENSE[power];
-        case 'hpLostAsWard': return BLOCK[power];
+        case 'hpLostAsWard': case 'healthAsWard': return BLOCK[power];
         default: return DEFENSE[power];
     }
 }
@@ -117,7 +117,7 @@ function round(value: number, percent: boolean): number {
     if (percent) return Math.round(value * 100) / 100;
     return value < 3 ? Math.round(value * 10) / 10 : Math.round(value);
 }
-const isPercent = (stat: StatKey) => stat === 'blockChance' || stat === 'hpLostAsWard' || SECONDARY[stat]?.[1] === 'percent';
+const isPercent = (stat: StatKey) => stat === 'blockChance' || stat === 'hpLostAsWard' || stat === 'healthAsWard' || SECONDARY[stat]?.[1] === 'percent';
 
 interface CraftOptions {
     // Mythics and legendaries sit a step above their tier.
@@ -389,11 +389,11 @@ const list: MaterialDef[] = [
         base: {
             staff: craft(3, 'balanced', {coldDamage: 1}, {int: 1}),
             wand: craft(3, 'balanced', {coldDamage: 1}, {int: 1}),
-            armor: craft(3, 'balanced', {ward: 1, hpLostAsWard: 1}, {int: 1}),
+            armor: craft(3, 'balanced', {ward: 1, healthAsWard: 1}, {int: 1}),
             accessory: accessory('paired', {int: 4, critChance: 0.04}, 3),
             amulet: accessory('paired', {int: 4, ward: amuletWard(3)}, 3),
         },
-        decoration: {weapon: {coldDamage: 2, physicalToCold: 0.2}, staff: {int: 2, physicalToCold: 0.2}, wand: {int: 2, physicalToCold: 0.2}, dagger: {int: 1, coldDamage: 1}, armor: {ward: 1, hpLostAsWard: 0.02}, accessory: {ward: 2, increasedMaxHealth: 0.03}},
+        decoration: {weapon: {coldDamage: 2, physicalToCold: 0.2}, staff: {int: 2, physicalToCold: 0.2}, wand: {int: 2, physicalToCold: 0.2}, dagger: {int: 1, coldDamage: 1}, armor: {ward: 1, hpLostAsWard: 0.06}, accessory: {ward: 2, increasedMaxHealth: 0.03}},
     },
     {
         key: 'bloodstone', name: 'Bloodstone', prefix: 'Bloodstone', power: 3,
@@ -479,7 +479,7 @@ const list: MaterialDef[] = [
         base: {
             staff: craft(4, 'capMixed', {fireDamage: 1}, {int: 0.5, str: 0.5}),
             wand: craft(4, 'capMixed', {fireDamage: 1}, {int: 1}),
-            helmet: craft(4, 'secondary', {ward: 1, hpLostAsWard: 1}, {fireResist: 0.4}, {attr: 'int'}),
+            helmet: craft(4, 'secondary', {ward: 1, healthAsWard: 1}, {fireResist: 0.4}, {attr: 'int'}),
             armor: craft(4, 'value', {ward: 1}),
             amulet: accessory('paired', {int: 4, increasedElementalDamage: 0.08}, 3),
         },
@@ -558,7 +558,7 @@ const list: MaterialDef[] = [
             shield: craft(5, 'balanced', {blockChance: 1, ward: 1}, {}, {attr: 'int'}),
             staff: craft(5, 'secondary', {physicalDamage: 1}, {int: 1}),
         },
-        decoration: {weapon: {wardAsLightning: defenseAsDamage('wardAsLightning', 5)}, armor: {ward: 2, int: 2}, shield: {wardOnBlock: 5}, accessory: {ward: 2, int: 4}},
+        decoration: {weapon: {wardAsLightning: defenseAsDamage('wardAsLightning', 5)}, armor: {ward: 2, int: 2, increasedWard: 0.06}, shield: {wardOnBlock: 5}, accessory: {ward: 2, int: 4}},
     },
     {
         key: 'wyvernLeather', name: 'Wyvern Leather', prefix: 'Wyvernhide', power: 5,
@@ -768,10 +768,10 @@ const list: MaterialDef[] = [
             weapon: craft(5, 'value', {coldDamage: 1}),
             staff: craft(5, 'balanced', {coldDamage: 1}, {int: 1}),
             wand: craft(5, 'balanced', {coldDamage: 1}, {int: 1}),
-            armor: craft(5, 'capMixed', {ward: 1, hpLostAsWard: 1}, {coldResist: 1}),
+            armor: craft(5, 'capMixed', {ward: 1, healthAsWard: 1}, {coldResist: 1}),
             accessory: accessory('paired', {coldDamage: [5, 10], int: 4}, 3),
         },
-        decoration: {weapon: {coldDamage: 5, physicalToCold: 0.25, chillChance: 0.06}, armor: {coldResist: 0.06, lifeRegen: 4}},
+        decoration: {weapon: {coldDamage: 5, physicalToCold: 0.25, chillChance: 0.06}, armor: {coldResist: 0.06, lifeRegen: 4, hpLostAsWard: 0.04}},
     },
     {
         key: 'cinderwool', name: 'Cinderwool', prefix: 'Cinderwool', power: 5,
@@ -800,7 +800,7 @@ const list: MaterialDef[] = [
             weapon: craft(6, 'balanced', {coldDamage: 1}, {increasedElementalDamage: 1}),
             staff: craft(6, 'capMixed', {coldDamage: 1}, {increasedElementalDamage: 1}),
             wand: craft(6, 'capMixed', {coldDamage: 1}, {increasedElementalDamage: 0.5, int: 0.5}),
-            armor: craft(6, 'cap', {ward: 1, hpLostAsWard: 1}),
+            armor: craft(6, 'cap', {ward: 1, healthAsWard: 1}),
             accessory: accessory('paired', {coldDamage: [7, 14], critChance: 0.1}, 4),
             amulet: accessory('paired', {coldDamage: [7, 14], coldResist: 0.1}, 4),
         },
@@ -884,7 +884,7 @@ const list: MaterialDef[] = [
             armor: craft(7, 'capMixed', {ward: 1}, {fireResist: 0.34, coldResist: 0.33, lightningResist: 0.33}),
             helmet: craft(7, 'balanced', {ward: 1}, {}, {attr: 'int'}),
         },
-        decoration: {weapon: {wardAsLightning: defenseAsDamage('wardAsLightning', 7)}, armor: {ward: 2}, shield: {blockChance: 0.04, wardOnBlockPercent: 0.06}, accessory: {ward: 4.5}},
+        decoration: {weapon: {wardAsLightning: defenseAsDamage('wardAsLightning', 7)}, armor: {ward: 2, increasedWard: 0.075}, shield: {blockChance: 0.04, wardOnBlockPercent: 0.06}, accessory: {ward: 4.5}},
     },
     {
         key: 'riftEssence', name: 'Rift Essence', prefix: 'Riftborn', power: 8,
@@ -1012,7 +1012,7 @@ const list: MaterialDef[] = [
             armor: craft(10, 'balanced', {ward: 1}, {maxHealth: 1}),
             bodyArmor: craft(10, 'value', {ward: 1}, {}, {itemLabel: 'Shroud'}),
         },
-        decoration: {armor: {ward: 3}, accessory: {ward: 6}},
+        decoration: {armor: {ward: 3}, accessory: {ward: 6, increasedWard: 0.09}},
     },
     {
         key: 'boneMarrow', name: 'Bone Marrow', prefix: 'Marrow', power: 10,
@@ -1031,7 +1031,7 @@ const list: MaterialDef[] = [
             helmet: craft(11, 'balanced', {ward: 1}, {}, {attr: 'int'}),
             shield: craft(11, 'capMixed', {ward: 1}, {maxHealth: 0.5}, {attr: 'int'}),
         },
-        decoration: {weapon: {wardAsLightning: defenseAsDamage('wardAsLightning', 11)}, armor: {ward: 2.5, coldResist: 0.04}, accessory: {ward: 6, coldResist: 0.03}},
+        decoration: {weapon: {wardAsLightning: defenseAsDamage('wardAsLightning', 11)}, armor: {ward: 2.5, coldResist: 0.04, increasedWard: 0.09}, accessory: {ward: 6, coldResist: 0.03}},
     },
     {
         key: 'barrowSteel', name: 'Barrow Steel', prefix: 'Barrow', power: 11,
@@ -1261,7 +1261,7 @@ const list: MaterialDef[] = [
             armor: craft(14, 'capMixed', {evasion: 0.5, ward: 0.5}, {maxHealth: 1}, {boost: 1.15}),
             bodyArmor: craft(14, 'balanced', {evasion: 0.5, ward: 0.5}, {fireResist: 0.34, coldResist: 0.33, lightningResist: 0.33}, {boost: 1.15, itemLabel: 'Veil'}),
         },
-        decoration: {armor: {evasion: 18, ward: 5.5}, accessory: {ward: 12}},
+        decoration: {armor: {evasion: 18, ward: 5.5, increasedWard: 0.11}, accessory: {ward: 12}},
         equip: {itemType: 'ring', name: 'Veilsilk Band', stats: {evasion: 120, ward: 40}, signature: 'neverThere'},
     },
     {
@@ -1302,7 +1302,7 @@ const list: MaterialDef[] = [
             smallArmor: craft(12, 'balanced', {evasion: 0.5, ward: 0.5}, {maxHealth: 1}),
             bodyArmor: craft(12, 'value', {ward: 1}, {}, {itemLabel: 'Starwoven Robe'}),
         },
-        decoration: {armor: {evasion: 14, ward: 4}, accessory: {ward: 9}},
+        decoration: {armor: {evasion: 14, ward: 4}, accessory: {ward: 9, increasedWard: 0.12}},
     },
     {
         key: 'shatterglass', name: 'Shatterglass', prefix: 'Shattered', power: 13,
@@ -1353,7 +1353,7 @@ const list: MaterialDef[] = [
         key: 'throneheart', name: 'Throneheart', prefix: 'Throneheart', power: 15,
         description: 'What the Shattered King kept in place of a heart. It beats for whoever holds it now.',
         base: {
-            accessory: accessory('paired', {increasedDamage: 0.25, increasedMaxHealth: 0.2, lifeOnHit: 36}, 7),
+            accessory: accessory('paired', {increasedDamage: 0.2, increasedMaxHealth: 0.1, increasedWard: 0.1}, 7),
         },
         decoration: {weapon: {increasedDamage: 0.12, lifeOnHit: 12}, armor: {increasedMaxHealth: 0.14}, accessory: {increasedDamage: 0.1, lifeOnHit: 10}},
         equip: {itemType: 'amulet', name: 'Throneheart', stats: {increasedDamage: 0.3, increasedMaxHealth: 0.2, critChance: 0.2, lifeOnHit: 40}, signature: 'risingWill'},
@@ -1487,7 +1487,7 @@ const list: MaterialDef[] = [
         description: 'The crown the Pretender took from the Shattered King. It still answers to whoever wears it, for now.',
         base: {
             helmet: craft(15, 'balanced', {armor: 0.5, evasion: 0.5}, {maxHealth: 1}, {boost: 1.4}),
-            accessory: accessory('paired', {increasedDamage: 0.3, attackSpeed: 0.12}, 7),
+            accessory: accessory('paired', {increasedDamage: 0.25, attackSpeed: 0.12}, 7),
         },
         decoration: {weapon: {increasedDamage: 0.2}, armor: {maxHealth: 25}, accessory: {attackSpeed: 0.1}},
         equip: {itemType: 'amulet', name: 'The Borrowed Crown', stats: {increasedDamage: 0.35, attackSpeed: 0.12, increasedMaxHealth: 0.15}, signature: 'pretendersClaim'},
@@ -1497,38 +1497,51 @@ const list: MaterialDef[] = [
 
 export const materials: Record<string, MaterialDef> = Object.fromEntries(list.map(m => [m.key, m]));
 
-// Premium materials: a rare variant of every material (0.3% of drops). As a base or decoration they
-// give double the stats, except base caps, which rise by only 20%. Worn directly, their stats double
-// too. Deliberately generous for now; specific stats can be reined in later.
+// Premium materials: a rare variant of every material (0.2% of drops). As a base or decoration, or
+// worn directly, their stats get a bonus that falls with power: +100% below power 4, then 20 points
+// less every 4 powers (+80% at 4-7, +60% at 8-11, +40% at 12-15, +20% from 16). Base caps rise by
+// 20% at every power. Each prestige (not built yet) will add PREMIUM_PRESTIGE_STEP to every bonus.
 export const PREMIUM_CHANCE = 0.002;
-export const PREMIUM_STAT_MULTIPLIER = 2;
+export const PREMIUM_BONUS_TOP = 1, PREMIUM_BONUS_STEP = 0.1, PREMIUM_BONUS_FLOOR = 0.2, PREMIUM_POWERS_PER_STEP = 2;
+export const PREMIUM_PRESTIGE_STEP = 0.2;
 export const PREMIUM_CAP_MULTIPLIER = 1.2;
+// The world's prestige (engine/worlds.ts) the premium materials are built for; see setPremiumPrestige.
+let premiumPrestige = 0;
+// The increased effect of a premium material's stats at this power (1 = +100%), in the current world
+// unless a prestige is given.
+export function premiumBonus(power: number, prestige = premiumPrestige): number {
+    const fall = PREMIUM_BONUS_STEP * Math.floor(Math.max(0, power) / PREMIUM_POWERS_PER_STEP);
+    return Math.max(PREMIUM_BONUS_FLOOR, PREMIUM_BONUS_TOP - fall) + PREMIUM_PRESTIGE_STEP * prestige;
+}
 const PREMIUM = 'premium:';
 export const isPremium = (key: string): boolean => key.startsWith(PREMIUM);
 export const premiumKey = (key: string): string => isPremium(key) ? key : PREMIUM + key;
 export const plainKey = (key: string): string => isPremium(key) ? key.slice(PREMIUM.length) : key;
 
-const double = (stats: StatValues): StatValues =>
-    Object.fromEntries(Object.entries(stats).map(([k, v]) => [k, ((v as number) ?? 0) * PREMIUM_STAT_MULTIPLIER]));
+const boost = (stats: StatValues, mult: number): StatValues =>
+    Object.fromEntries(Object.entries(stats).map(([k, v]) => [k, ((v as number) ?? 0) * mult]));
 const mapTable = <T>(table: Partial<Record<Tag, T>> | undefined, fn: (value: T) => T): Partial<Record<Tag, T>> | undefined =>
     table && Object.fromEntries(Object.entries(table).map(([tag, value]) => [tag, fn(value as T)]));
 
-function makePremium(m: MaterialDef): MaterialDef {
+function makePremium(m: MaterialDef, prestige = 0): MaterialDef {
+    const bonus = premiumBonus(m.power, prestige);
+    const mult = 1 + bonus;
+    const pct = `+${Math.round(bonus * 100)}%`;
     return {
         ...m,
         key: premiumKey(m.key),
         name: 'Premium ' + m.name,
         prefix: 'Premium ' + (m.prefix ?? m.name),
-        description: `A premium ${m.name.toLowerCase()}: double the stats as a base, decoration or worn directly, and base caps 20% higher.` + (m.description ? ' ' + m.description : ''),
+        description: `A premium ${m.name.toLowerCase()}: ${pct} stats as a base, decoration or worn directly, and base caps 20% higher.` + (m.description ? ' ' + m.description : ''),
         base: mapTable(m.base, (b: BaseStats) => ({
             ...b,
             stats: Object.fromEntries(Object.entries(b.stats).map(([k, v]) => [k, Array.isArray(v)
-                ? [v[0] * PREMIUM_STAT_MULTIPLIER, v[1] * PREMIUM_CAP_MULTIPLIER]
-                : (v ?? 0) * PREMIUM_STAT_MULTIPLIER])),
+                ? [v[0] * mult, v[1] * PREMIUM_CAP_MULTIPLIER]
+                : (v ?? 0) * mult])),
             labelPriority: (b.labelPriority ?? m.power) + 0.5,
         })),
-        decoration: mapTable(m.decoration, double),
-        equip: m.equip && {...m.equip, name: 'Premium ' + m.equip.name, stats: double(m.equip.stats)},
+        decoration: mapTable(m.decoration, d => boost(d, mult)),
+        equip: m.equip && {...m.equip, name: 'Premium ' + m.equip.name, stats: boost(m.equip.stats, mult)},
         premium: true,
     };
 }
@@ -1582,6 +1595,17 @@ const CRIT_BANDS: Record<'critChance' | 'critMultiplier', {base: [number, number
     }
 }
 for (const m of list) if (!m.keyItem) materials[premiumKey(m.key)] = makePremium(m);
+// Rebuilds every premium material for a world's prestige, in place (the objects stay the same, so
+// anything holding one sees the new stats). Callers clear stat caches afterward.
+export function setPremiumPrestige(prestige: number) {
+    if (prestige === premiumPrestige) return;
+    premiumPrestige = prestige;
+    for (const m of list) if (!m.keyItem) {
+        const target = materials[premiumKey(m.key)];
+        for (const k of Object.keys(target)) delete (target as unknown as Record<string, unknown>)[k];
+        Object.assign(target, makePremium(m, prestige));
+    }
+}
 
 // Each material followed by its premium version, so lists of owned materials keep them together.
 export const materialOrder: string[] = list.flatMap(m => m.keyItem ? [m.key] : [m.key, premiumKey(m.key)]);

@@ -1,4 +1,5 @@
 import {openCodex} from './codex';
+import {materialFound, materialHeld} from '../engine/codex';
 import {itemTypeOrder, itemTypes, slotNames} from '../data/items';
 import {isPremium, plainKey, PREMIUM_CHANCE, premiumKey, requireMaterial, roleHint, roleLabel} from '../data/materials';
 import {monsters, quests, questOrder} from '../data/quests';
@@ -181,8 +182,14 @@ function foundIn(ctx: Ctx, key: string): string[] {
             }
         }
         const boss = quests[questKey].boss;
-        if (boss?.legendary === key && (ctx.state.obtained[key] ?? 0) > 0) {
+        if (boss?.legendary === key && materialFound(ctx.state, key)) {
             found.push(`${monsters[boss.monster].name} in ${quests[questKey].name} (legendary, ambition boss)`);
+        }
+        // A rite's boss (the Veiled Oracle) drops from its own pool once found.
+        for (const mod of quests[questKey].modifiers) {
+            if (mod.rite?.pool.some(e => e.material === key) && materialFound(ctx.state, key)) {
+                found.push(`${monsters[mod.rite.boss].name} in ${quests[questKey].name} (${mod.name} boss)`);
+            }
         }
     }
     return found;
@@ -211,7 +218,7 @@ export function renderMaterialDetail(ctx: Ctx): HTMLElement | null {
     const unused = unusedTypes(material);
     // Not obtained yet (neither it nor its premium/plain twin): no spoilers. The card keeps to its
     // name, power and where it drops, and the rest waits for the first one.
-    const known = (ctx.state.obtained[key] ?? 0) > 0 || (ctx.state.obtained[otherKey] ?? 0) > 0;
+    const known = materialHeld(ctx.state, key) || materialHeld(ctx.state, otherKey);
 
     const section = (title: string, hint: string, rows: HTMLElement[]) => rows.length ? h('div', null,
         h('h3', null, title),

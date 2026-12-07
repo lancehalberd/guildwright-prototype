@@ -162,7 +162,7 @@ function entries(ctx: Ctx, section: CodexSection): Entry[] {
             hint: unlockQuestNames(quests[k]) ? `Opens after clearing ${unlockQuestNames(quests[k])}` : 'Opens with more fame', words: quests[k].description}));
         case 'modifiers': return modifierKeys().map(k => ({id: `modifiers:${k}`, name: modifierDef(k).name, status: 'known'}));
         case 'raids': return raidList.map(r => ({id: `raids:${r.key}`, name: r.name, status: raidStatus(state, r.key),
-            hint: `Opens after clearing ${r.unlock.map(q => quests[q].name).join(', ')}`}));
+            hint: r.unlockAchievement ? 'Opens when something far greater than a hero is filled' : `Opens after clearing ${r.unlock.map(q => quests[q].name).join(', ')}`}));
         // Only trophies the guild has earned show: names and goals would spoil classes and quests.
         case 'trophies': return trophyList.map(t => ({id: `trophies:${t.key}`, name: t.name, status: (state.trophies?.[t.key] ?? -1) >= 0 ? 'known' : 'unknown',
             hint: t.kind === 'class' ? 'Earned by raising a hero of some class' : t.kind === 'endless' ? 'Earned by pushing endless depths' : 'Earned by clearing a quest'}));
@@ -301,7 +301,7 @@ function renderEntry(ctx: Ctx, id: string, status: Discovery, hint?: string): No
             return [
                 para(`${r.name}, ${r.title}.`),
                 facts([['Boss', codexLink(ctx, `monsters:${r.boss}`, monsters[r.boss].name)], ['Party', `${r.party} at a time`], ['Time limit', `${r.timeLimit / 60} minutes`],
-                    ['Away after a kill', `${r.cooldown / 60} minutes`], ['Abilities', r.abilities.map(a => a.name).join(', ')], ['Uniques', poolEl],
+                    ['Away after a kill', `${r.cooldown / 60} minutes`], ['Abilities', r.abilities.map(a => a.name).join(', ')], ['Uniques', r.pool.length ? poolEl : 'None'],
                     ['Record', rs ? `${Math.round((rs.best ?? 0) * 100)}% of its life · ${rs.kills ?? 0} kill${rs.kills === 1 ? '' : 's'}` : 'Not challenged']]),
                 h('div', {class: 'row'}, goButton('Open raid', () => { ctx.ui.panel = {kind: 'raid', key}; ctx.refresh(); })),
                 para(...rich(ctx, 'See [[mech:raids|Raids]].')),

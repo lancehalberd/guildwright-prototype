@@ -13,7 +13,7 @@ export type StatKey =
     CoreStat
     | 'maxHealth' | 'increasedMaxHealth'
     | 'lifeRegen' | 'lifeRegenPercent' | 'lifeLeech' | 'lifeOnHit'
-    | 'armor' | 'increasedArmor' | 'evasion' | 'increasedEvasion' | 'blockChance' | 'ward' | 'hpLostAsWard'
+    | 'armor' | 'increasedArmor' | 'evasion' | 'increasedEvasion' | 'blockChance' | 'ward' | 'hpLostAsWard' | 'healthAsWard'
     | 'fireResist' | 'coldResist' | 'lightningResist'
     | 'physicalDamage' | 'fireDamage' | 'coldDamage' | 'lightningDamage'
     | 'physicalToFire' | 'physicalToCold' | 'physicalToLightning'
@@ -457,6 +457,8 @@ export type Activity =
         counters?: number,
         // Rampage: rage from damage taken (bonus damage and attack speed as a fraction), draining over time.
         rage?: number,
+        // Blood pact's current bonus (0.5 = +50%), kept each tick for the character panel.
+        bloodBonus?: number,
         // Blood pact: leech still to be recovered, each part over its remaining seconds.
         leechPool?: {perSecond: number, left: number, onHit?: boolean}[],
         // Signature effects (data/signatures.ts): Tempest Quill's recent dodges, Hiveheart's free
@@ -739,6 +741,16 @@ export interface GameState {
         // The strip lesson is due (the hero reached its encounter); the crafting lesson's item type step is done.
         stripDue?: boolean, craftTypePicked?: boolean, trophyTaught?: boolean, storySeeded?: boolean}
     questProgress: Record<string, QuestProgress>
+    // Prestige: this world's count of Heart of the Void crossings behind it (0 = the first world).
+    // Raises premium materials' bonus (data/materials.ts premiumBonus).
+    prestige?: number
+    // The other worlds, stored whole while this one is played (engine/worlds.ts), and which one this is.
+    worlds?: {index: number, others: Record<number, GameState>}
+    // Materials found in any world: informational (codex, material cards), never functional.
+    knownMaterials?: string[]
+    // Materials held without being found (bought from the peddler or salvaged): their uses are known,
+    // where they drop is not. Shared by every world, like knownMaterials.
+    heldMaterials?: string[]
     // The hire panel's current applicants.
     applicants?: Applicant[]
     // Codex discovery records (engine/codex.ts): classes seen among applicants or heroes, classes a

@@ -3,7 +3,7 @@ import {requireMaterial} from '../data/materials';
 import {classPassive, classes, damageStats} from '../data/quests';
 import {bonusMultiplier, COUNTER_MAX_BLOCK, growthBonus, DEADEYE_CRIT_MULTI, ENHANCED_EFFECT, DUAL_MORE, ELEMENTAL_MORE, ELEMENTAL_PENETRATION, FOLLOW_ACCURACY, FURY_PER_MAX, MARTIAL_CRIT, MARTIAL_CRIT_MULTI, MARTIAL_SPEED_PER_LEVEL, passiveLevel, passiveScale, SIPHON_WARD, type PassiveKey} from '../data/passives';
 import {equippedBonuses} from '../data/trophies';
-import {BOLT_SLOW, BRIAR_LEVELS, DEATH_HELD_LIFE, TALON_SPEED, type SignatureKey} from '../data/signatures';
+import {BOLT_SLOW, BRIAR_LEVELS, DEATH_HELD_INT_LIFE, TALON_SPEED, type SignatureKey} from '../data/signatures';
 import {getCraftedItemStats, getMaterialEquipStats} from './crafting';
 import {addStats, elements, resistStat} from '../data/stats';
 import type {Adventurer, DamageMap, DamageType, Element, GameState, ItemRef, ItemStats, ItemTypeKey, StatKey, StatValues} from './types';
@@ -63,6 +63,7 @@ export interface AdventurerStats {
     maxWard: number
     // Share of HP lost that comes back as ward.
     hpLostAsWard: number
+    healthAsWard: number
     lifeRegen: number
     lifeLeech: number
     lifeOnHit: number
@@ -158,9 +159,10 @@ export function getAdventurerStats(state: GameState, adventurer: Adventurer): Ad
     // wielding. A hidden combination: nothing seen before hiring a Vagabond mentions it (see data/passives.ts).
     const fists = !!martial && !!pl('dualMastery');
 
-    const maxWard = Math.floor((2 * int + g('ward')) * b('ward') * (1 + g('increasedWard')) * (1 + SIPHON_WARD * ps('siphonWard')));
-    // The Pale Crown: max ward also counts as max HP.
-    const maxHealth = Math.floor((20 + 4 * level + 3 * str + g('maxHealth')) * (1 + g('increasedMaxHealth')) * b('maxHealth')) + (sig.deathHeldIn ? Math.floor(DEATH_HELD_LIFE * maxWard) : 0);
+    // The Pale Crown: each point of Int also gives DEATH_HELD_INT_LIFE max HP, like Str's 3.
+    const maxHealth = Math.floor((20 + 4 * level + 3 * str + (sig.deathHeldIn ? DEATH_HELD_INT_LIFE * int : 0) + g('maxHealth')) * (1 + g('increasedMaxHealth')) * b('maxHealth'));
+    // Max HP as max ward adds flat ward, which increased ward and the rest then scale.
+    const maxWard = Math.floor((2 * int + g('ward') + g('healthAsWard') * maxHealth) * b('ward') * (1 + g('increasedWard')) * (1 + SIPHON_WARD * ps('siphonWard')));
     const physicalMore = 1 + g('increasedDamage') + g('increasedPhysicalDamage');
     const elementalMore = (1 + g('increasedDamage') + g('increasedElementalDamage')) * (1 + ELEMENTAL_MORE * ps('elementalMastery'));
     // Conversion moves physical damage to elements before scaling. Over 100% in total is scaled down.
@@ -253,6 +255,7 @@ export function getAdventurerStats(state: GameState, adventurer: Adventurer): Ad
         // Siphon ward (the Priest's passive) also raises max ward: 1.5x, or 1.75x enhanced.
         maxWard,
         hpLostAsWard: g('hpLostAsWard'),
+        healthAsWard: g('healthAsWard'),
         // Percent regen counts toward life regen, so rests and Blood pact use it too.
         lifeRegen: (g('lifeRegen') + g('lifeRegenPercent') * maxHealth) * b('lifeRegen'),
         // Blood pact carries 5% life leech of its own.

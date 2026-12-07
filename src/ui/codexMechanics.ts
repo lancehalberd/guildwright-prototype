@@ -75,6 +75,7 @@ export const articles: Article[] = [
     {key: 'crafting', title: 'Crafting and decorations', body: [
         `An item is made from base materials, which set its type's main stats, plus decorations, which add on top of the base caps. Two-handed weapons get larger values.`,
         `Decorations can be at most ${DECORATION_TIER_LEAD} tiers above the strongest base material. Salvaging an item returns some of its materials for gold.`,
+        `Premium materials (a rare drop) give more of every stat as a base, decoration or worn directly: +100% below power 2, then 10 points less every 2 powers (+90% at 2 to 3, +80% at 4 to 5, down to +30% at 14 to 15 and +20% from power 16 on). Their base caps are 20% higher at every power.`,
     ]},
     {key: 'modifiers', title: 'Quest modifiers', body: [
         `Modifiers make a quest harder for better rewards and combine freely. Each hero picks their own, and changes apply from their next run. Unlocks are shared by the guild.`,

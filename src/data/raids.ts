@@ -1,5 +1,8 @@
 import {monsters, quests} from './quests';
 import type {StoryBeat} from './story';
+
+// Set when an Empty Vessel reaches its level 75 ambition; opens the Heart of the Void.
+export const VESSEL_ACHIEVEMENT = 'vessel-ascended';
 import type {AbilityAilment, AbilityEffect, DamageType, Element, MonsterDef, QuestDef, QuestRule} from '../engine/types';
 
 // Raid bosses: one boss with a huge life pool, fought by a party of heroes at once, with a queue of
@@ -57,6 +60,9 @@ export interface RaidDef {
     // Every one of these quests must be cleared, and `after` (the raid before) beaten.
     unlock: string[]
     after?: string
+    // Opens with this achievement instead of quest clears (the Heart of the Void: an Empty Vessel's
+    // level 75 ambition, VESSEL_ACHIEVEMENT).
+    unlockAchievement?: string
     party: number
     fame: number
     // Seconds of game time per attempt, and away after a kill.
@@ -72,7 +78,7 @@ export interface RaidDef {
     storm?: {every: number, cycle: Element[]}
     // Four Locks: area rules by quarter of its life, from full.
     locks?: QuestRule[][]
-    // Unique keys it can drop, one per kill at equal odds.
+    // Unique keys it can drop, one per kill at equal odds (none: it drops no unique).
     pool: string[]
     story: {appear: StoryBeat, clear: StoryBeat}
     mapPosition: {x: number, y: number}
@@ -138,6 +144,24 @@ export const raidList: RaidDef[] = [
         },
         mapPosition: {x: 1370, y: 480},
     },
+    {
+        key: 'heartOfVoid', name: 'The Heart of the Void', title: 'What Waits Past the Edge', boss: 'heartOfVoid', home: 'shatteredThrone',
+        unlock: [], unlockAchievement: VESSEL_ACHIEVEMENT, party: 4, fame: 2000, timeLimit: 10 * 60, cooldown: 30 * 60,
+        // About 10x the Lockwarden's life.
+        life: 1206000000, dps: 8600,
+        abilities: [
+            {name: 'Hollow Pulse', every: 12, first: 8, targets: 'all', damage: 0.7, effect: 'shimmer', spell: true},
+            {name: 'Unmaking', every: 20, first: 15, targets: 'front', damage: 2.5, applies: {ailment: 'weaken', amount: 0.3}, effect: 'starfall', spell: true},
+            {name: 'Pull of Nothing', every: 30, first: 24, targets: 'all', applies: {ailment: 'snare', amount: 0.3}, effect: 'chains', spell: true},
+        ],
+        frenzy: {at: [0.5, 0.25], speed: 0.2},
+        pool: [],
+        story: {
+            appear: {title: 'The Hollow Heart', text: 'Your Empty Vessel is ready at last. Whatever it was waiting to be filled with has found it, and the cracks in its porcelain shine gold. Somewhere out in the world something answers: a heart, vast and black, beating in a hollow no map has ever shown.\n\nIt has waited a long time for a vessel prepared to reach it. It will take four heroes at once to face it.'},
+            clear: {title: 'Beyond the Edge', text: 'The Heart of the Void shudders, and the gold in its cracks floods outward until there is nothing left of it but light. Where it hung, the world has come undone, and the light runs on until it finds your guild: not far from your hall an old stone gate has risen from the grass, and through it lies a land much like this one, young and unclaimed.\n\nYour guild can cross and begin again, carrying all it has learned. Your old world will wait for you, and the gate will always lead back.'},
+        },
+        mapPosition: {x: 400, y: 485},
+    },
 ];
 
 export const raids: Record<string, RaidDef> = Object.fromEntries(raidList.map(r => [r.key, r]));
@@ -154,6 +178,8 @@ const bossList: MonsterDef[] = [
         summon: {at: [0.75, 0.5, 0.25], monster: 'riftMote', count: 2, name: 'Spawn Motes', hp: 8}},
     {key: 'lockwarden', name: 'The Lockwarden', hp: 1, damage: 1, attacksPerSecond: 1, armor: 4, evasion: 1.2, accuracy: 1.6, damageTypes: {physical: 0.5, fire: 0.2, cold: 0.15, lightning: 0.15}, resist: {fire: 0.45, cold: 0.45, lightning: 0.45},
         abilities: [{name: 'Key Strike', every: 4, damage: 1.5, effect: 'slash'}, {name: 'Seal Burst', types: ['fire', 'cold', 'lightning'], every: 3, spell: true, effect: 'starfall'}], basics: ['slash', 'smash']},
+    {key: 'heartOfVoid', name: 'The Heart of the Void', hp: 1, damage: 1, attacksPerSecond: 1, armor: 4, evasion: 1.4, accuracy: 1.8, damageTypes: {physical: 0.25, fire: 0.25, cold: 0.25, lightning: 0.25}, resist: {fire: 0.5, cold: 0.5, lightning: 0.5},
+        abilities: [{name: 'Void Grasp', every: 4, damage: 1.5, applies: {ailment: 'blind', amount: 0.2}, effect: 'drain'}, {name: 'Starless Bolt', types: ['fire', 'cold', 'lightning'], every: 3, spell: true, effect: 'prism'}], basics: ['touch', 'slam']},
 ];
 for (const m of bossList) monsters[m.key] = m;
 

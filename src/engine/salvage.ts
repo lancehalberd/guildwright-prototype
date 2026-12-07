@@ -1,5 +1,6 @@
 import {requireMaterial} from '../data/materials';
 import {unequip} from './state';
+import {noteHeld} from './codex';
 import type {SlotKey} from './types';
 import type {GameState} from './types';
 
@@ -87,7 +88,11 @@ export function salvageItem(state: GameState, itemId: string, picks: number[]): 
         for (const [slot, ref] of Object.entries(a.equipment)) if (ref?.kind === 'crafted' && ref.id === itemId) unequip(state, a, slot as SlotKey);
     }
     state.craftedItems = state.craftedItems.filter(i => i.id !== itemId);
-    // Recovered, not newly found, so it doesn't count toward materials obtained.
-    for (const key of materials) state.materials[key] = (state.materials[key] ?? 0) + 1;
+    // Recovered, not newly found, so it doesn't count toward materials obtained. Like a peddler
+    // purchase, an unfound one still reveals its uses (not where it drops).
+    for (const key of materials) {
+        state.materials[key] = (state.materials[key] ?? 0) + 1;
+        noteHeld(state, key);
+    }
     return materials;
 }

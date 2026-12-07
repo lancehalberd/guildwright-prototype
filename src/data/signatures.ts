@@ -1,5 +1,5 @@
 // Signature effects: a rule of its own on a legendary or mythic material worn directly (its `equip`
-// entry in data/materials.ts). Stats stay in `equip.stats`; a premium copy doubles those but not the
+// entry in data/materials.ts). Stats stay in `equip.stats`; a premium copy boosts those (premiumBonus) but not the
 // signature's numbers. The design doc is the Claude Doc "Legendary & Mythic Material Effects"
 // (https://claude.ai/artifact/EY2zkAHkf1dvRBuJPkSpos). stats.ts and runner.ts read these by key.
 
@@ -30,7 +30,7 @@ export const REBIRTH_LIFE = 0.5, REBIRTH_BURST = 1;
 export const DRAIN_STEP = 0.02, DRAIN_CAP = 0.3;
 export const TAILWIND_SPEED = 0.1, TAILWIND_SECONDS = 3;
 export const HIVE_DAMAGE = 0.5;
-export const DEATH_HELD_BYPASS = 0.5, DEATH_HELD_LIFE = 1;
+export const DEATH_HELD_BYPASS = 0.5, DEATH_HELD_INT_LIFE = 2;
 export const FURNACE_SHARE = 0.9;
 export const STRIKES_ONCE_MORE = 1;
 export const WILL_STEP = 0.04, WILL_EVERY = 10, WILL_CAP = 0.6;
@@ -57,7 +57,7 @@ export const signatures: Record<SignatureKey, SignatureDef> = {
     tailwind: {name: 'Tailwind', text: `Each dodge gives +${TAILWIND_SPEED * 100}% attack speed for ${TAILWIND_SECONDS} seconds, stacking.`},
     seesAllStorms: {name: 'Sees All Storms', text: 'Your fire, cold and lightning damage is dealt as whichever of the three the monster resists least.'},
     hiveAnswers: {name: 'The Hive Answers', text: `Each dodge earns a free attack at ${HIVE_DAMAGE * 100}% damage.`},
-    deathHeldIn: {name: 'Death Held In', text: `${DEATH_HELD_BYPASS * 100}% of damage taken skips ward and goes straight to HP. +${DEATH_HELD_LIFE * 100}% of max ward as max HP.`},
+    deathHeldIn: {name: 'Death Held In', text: `${DEATH_HELD_BYPASS * 100}% of damage taken skips ward and goes straight to HP. +${DEATH_HELD_INT_LIFE} max HP per point of Int.`},
     titansFurnace: {name: 'Titan\'s Furnace', text: `You and every monster take fire damage each second equal to ${FURNACE_SHARE * 100}% of your max HP + max ward. Yours is reduced by your fire resistance, and ward soaks it first.`},
     strikesOnce: {name: 'Strikes Once', text: `Your first hit on each monster deals ${STRIKES_ONCE_MORE * 100}% more damage.`},
     risingWill: {name: 'Rising Will', text: `Every ${WILL_EVERY} seconds of fighting in a run gives +${WILL_STEP * 100}% more damage and attack speed, up to +${WILL_CAP * 100}%. Resets when the run ends.`},

@@ -1,3 +1,4 @@
+import {noteHeld} from './codex';
 import {isPremium, PREMIUM_CHANCE, plainKey, premiumKey, requireMaterial} from '../data/materials';
 import {questOrder, quests} from '../data/quests';
 import {SALVAGE_TIER_COST} from './salvage';
@@ -167,6 +168,7 @@ export function buyOffer(state: GameState, index: number): string | null {
     state.gold -= price;
     // Bought, not found, so it doesn't count toward materials found.
     state.materials[offer.material] = (state.materials[offer.material] ?? 0) + 1;
+    noteHeld(state, offer.material);
     offer.sold = true;
     offer.held = false;
     // Sold out: the peddler packs up and the time away starts now.

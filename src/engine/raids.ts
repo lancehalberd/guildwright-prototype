@@ -34,6 +34,7 @@ export function raidState(state: GameState, key: string): RaidState {
 // Every unlocking quest cleared, and the raid before it beaten.
 export function raidUnlocked(state: GameState, key: string): boolean {
     const def = raids[key];
+    if (def.unlockAchievement) return state.achievements.includes(def.unlockAchievement);
     const cleared = (q: string) => state.achievements.includes('clear-' + q) || isQuestCleared(state, q);
     return def.unlock.every(cleared) && (!def.after || (state.raids?.[def.after]?.kills ?? 0) > 0);
 }
@@ -346,14 +347,16 @@ function endAttempt(state: GameState, def: RaidDef, rs: RaidState, killed: boole
         state.fame += fame;
         const gold = raidGold(state, def);
         state.gold += gold;
-        const key = def.pool[Math.floor(rng() * def.pool.length)];
-        const item = rollUnique(state, key, rng);
-        state.craftedItems.push(item);
-        if (!(state.uniquesFound ??= []).includes(key)) state.uniquesFound.push(key);
+        const key = def.pool.length ? def.pool[Math.floor(rng() * def.pool.length)] : undefined;
+        const item = key ? rollUnique(state, key, rng) : undefined;
+        if (key && item) {
+            state.craftedItems.push(item);
+            if (!(state.uniquesFound ??= []).includes(key)) state.uniquesFound.push(key);
+        }
         // No XP: raids would otherwise power-level whoever stood in the line at the kill.
         const run = state.adventurers.find(a => a.id === attempt.line[0])?.run;
-        if (run?.questKey === raidQuest) { run.gold += gold; run.loot[item.unique!] = 1; run.cleared = 0; }
-        addLog(state, raidQuest, `${def.name} is defeated! +${gold} gold${fame ? `, +${fame} fame` : ''}, ${uniques[key].name}`, 'loot');
+        if (run?.questKey === raidQuest) { run.gold += gold; if (item) run.loot[item.unique!] = 1; run.cleared = 0; }
+        addLog(state, raidQuest, `${def.name} is defeated! +${gold} gold${fame ? `, +${fame} fame` : ''}${key ? `, ${uniques[key].name}` : ''}`, 'loot');
         raidEvents.push({kind: 'kill', raid: def.key, fame, gold, item, first, snapshot: {...attempt, line: [...attempt.line], queue: [...attempt.queue], down: [...attempt.down]}});
     } else {
         addLog(state, raidQuest, `Time ran out. ${def.name} recovers, ${Math.round(100 * rs.best)}% is the record.`, 'loss');

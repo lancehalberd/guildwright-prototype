@@ -14,7 +14,8 @@ import {AILMENT_CHANCE, BURN_SHARE, ailmentSeconds, BLEED_SECONDS, MIN_DOT_DPS, 
 import {armorReduce, exposedEvasion, getCachedStats, hitChance, invalidateStats, levelCap, mitigateByType, mitigateDamage, penetrate, rollCritLevels, rollHits, totalXpForLevel} from './stats';
 import {BOLT_CRIT_LEVELS, BOLT_EVERY, BRAMBLE_BLOCK_SHARE, BRAMBLE_SHARE, CAPACITOR_HITS, CAPACITOR_SHOCK_MULT, DEATH_HELD_BYPASS, DRAIN_CAP, DRAIN_STEP, FURNACE_SHARE, HIVE_DAMAGE, NEVER_THERE_DODGE, REBIRTH_BURST, REBIRTH_LIFE, STONE_SKIN, STRIKES_ONCE_MORE, TAILWIND_SECONDS, TAILWIND_SPEED, VENOM_STACKS, WILL_CAP, WILL_EVERY, WILL_STEP, NIGHT_FROST_CHILL, type SignatureKey} from '../data/signatures';
 import {activeRules, corrode, corrosionFactor, corrosionStackChance, erode, erosionStacks, KARMA_DPS, REFLECT_SHARE} from './rules';
-import {raidOfQuest, raids, raidStorm} from '../data/raids';
+import {raidList, raidOfQuest, raids, raidStorm} from '../data/raids';
+import {questPrestigeScale, raidPrestigeScale} from './prestige';
 import {heroRaid, raidNow, tickRaidsAfter, tickRaidsBefore} from './raids';
 // The takenBy key for reflected damage (monster keys never start with a colon).
 export const REFLECT_SOURCE = ':reflect';
@@ -210,8 +211,10 @@ export function openingScale(quest: QuestDef, index: number, monsterKey: string)
     return OPENING_SCALE + (1 - OPENING_SCALE) * Math.min(1, index / Math.max(1, last));
 }
 
-export function getMonsterStats(quest: QuestDef, encounterIndex: number, monsterKey: string, modifierKeys: string[] = []): MonsterStats {
+export function getMonsterStats(quest: QuestDef, encounterIndex: number, monsterKey: string, modifierKeys: string[] = [], prestigeScale?: number): MonsterStats {
     if (quest.raid) return raidMonsterStats(quest.raid, monsterKey);
+    // Later worlds: more life and damage by the quest's campaign tier (engine/prestige.ts). Raids pass their own.
+    const harder = prestigeScale ?? questPrestigeScale(questTier(quest.endless?.baseKey ?? quest.key));
     const power = encounterPower(quest, encounterIndex);
     const def = monsters[monsterKey];
     const mods = getModifierDefs(quest, modifierKeys);
@@ -236,8 +239,8 @@ export function getMonsterStats(quest: QuestDef, encounterIndex: number, monster
     }
     return {
         name: def.name,
-        hp: Math.max(1, Math.round(mod('hp', unit.life * def.hp))),
-        damage: mod('damage', damage) * total,
+        hp: Math.max(1, Math.round(mod('hp', unit.life * def.hp * harder))),
+        damage: mod('damage', damage * harder) * total,
         damageTypes: shares,
         attacksPerSecond: mod('attacksPerSecond', def.attacksPerSecond),
         armor: mod('armor', monsterBaseline.armor * power * def.armor),
@@ -255,15 +258,17 @@ export function getMonsterStats(quest: QuestDef, encounterIndex: number, monster
 export const RAID_ADD_LIFE = 0.05;
 const raidStatCache = new Map<string, MonsterStats>();
 function raidMonsterStats(raidKey: string, monsterKey: string): MonsterStats {
-    const id = raidKey + '|' + monsterKey;
+    // Later worlds: each raid in order is RAID_PRESTIGE_STEP harder per prestige, boss and adds alike.
+    const harder = raidPrestigeScale(raidList.findIndex(r => r.key === raidKey));
+    const id = raidKey + '|' + monsterKey + '|' + harder;
     let stats = raidStatCache.get(id);
     if (!stats) {
         const def = raids[raidKey];
         const home = quests[def.home];
         const last = home.encounters.length - 1;
-        stats = getMonsterStats(home, last, monsterKey);
+        stats = getMonsterStats(home, last, monsterKey, [], harder);
         if (monsterKey === def.boss) {
-            stats = {...stats, hp: def.life, damage: def.dps / stats.attacksPerSecond};
+            stats = {...stats, hp: def.life * harder, damage: def.dps * harder / stats.attacksPerSecond};
         } else {
             // A raid boss's adds come in with at least RAID_ADD_LIFE of the boss's life (Chris, v373),
             // after the summon's own life multiplier, so they matter next to it.
@@ -1394,6 +1399,7 @@ function tickFight(state: GameState, adventurer: Adventurer, dt: number, rng: Rn
         const perSecond = stats.lifeRegen + softCapRecovery(leechRate * recovery, 0, recoveryBand) / recovery + onHitRate;
         return 1 + bloodPactBonus(sc('bloodPact'), perSecond);
     };
+    if (bloodL) activity.bloodBonus = bloodBonus() - 1;
     // One attack. A free one (Counterstrike) works like any other attack, swinging the next weapon,
     // using Riposte stacks and paying Blood pact's cost, but it doesn't add to the cooldown.
     // Returns false if the hero fell.

@@ -1,3 +1,6 @@
+import {materialFound, materialHeld} from '../engine/codex';
+import {QUEST_PRESTIGE_STEP, questPrestigeScale, RAID_PRESTIGE_STEP, raidPrestigeScale} from '../engine/prestige';
+import {canOpenNewWorld, newWorldIndex, newWorldPrestige, worldList} from '../engine/worlds';
 import {statExplorerPanel, type StatExplorerState} from './statExplorer';
 import {raidPanel} from './raidPanel';
 import {heroRaid, raidBoss, raidNow, raidSecondsLeft, raidState} from '../engine/raids';
@@ -10,7 +13,7 @@ import {backgroundUrl} from './backgrounds';
 import {classIcon, craftedArt, itemArt, itemTypeArt, itemTypeIcon, materialIcon, monsterIcon} from './icons';
 import {fightLayout, monsterArtUrl} from './monsterArt';
 import {itemTypeOrder, itemTypes, slotNames, slotOrder} from '../data/items';
-import {isPremium, materialOrder, requireMaterial, roleLabel} from '../data/materials';
+import {isPremium, materialOrder, premiumBonus, PREMIUM_PRESTIGE_STEP, requireMaterial, roleLabel} from '../data/materials';
 import {ACCURACY_GROWTH, classPassive, damageStats, questXpLevel, classes, encounterLevel, encounterPower, ENDLESS_PATTERN, xpMultiplier, endlessKey, powerForLevel, EVASION_GROWTH, monsterBaseline, monsters, questOrder, quests, unlockMet, unlockQuestNames} from '../data/quests';
 import {kitHit, monsterKit, SPELL_DAMAGE} from '../engine/abilities';
 import {itemStatRound, craftItem, DECORATION_TIER_LEAD, maxDecorationPower, getBaseLimit, getDecorationLimit, isAccessory, getBaseStats, getCraftedItemStats, getDecorationStats, getSellValue, previewCraft, decorationScale, statScale} from '../engine/crafting';
@@ -24,7 +27,7 @@ import {challengeModifier, TRIAL_MONSTER, TRIAL_PREMIUM, TRIAL_STEP, VOID_KEY, V
 import {trophyBanner, trophyCase, trophyLabel} from './trophyArt';
 import {effectiveLevel, wornSignatures, expectedCritMultiplier, expectedHits, getCachedStats, hitChance, mitigateHit, resolveItemRef, RESIST_CAP, totalXpForLevel} from '../engine/stats';
 import type {Adventurer, BaseStats, CraftedItem, MaterialDef, DamageMap, DamageType, GameState, ItemRef, ItemStats, ItemTypeKey, ModValue, MonsterModStat, QuestDef, QuestModifierDef, RewardBonuses, RunStats, SlotKey, StatKey, Tier} from '../engine/types';
-import {fmt, h, num, svg, type Listened} from './dom';
+import {fmt, h, num, shortNumber, svg, type Listened} from './dom';
 import {siteArtUrl} from './mapArt';
 import {guildHallSizes} from './guildSizes';
 import {signatures} from '../data/signatures';
@@ -35,7 +38,7 @@ import {BENCH_PRICE, buyBench, buyShopItem, hasBench, refreshShop, restockSold, 
 import {APPLICANT_SLOTS, FOURTH_APPLICANT_EXPANSION, THIRD_APPLICANT_EXPANSION, applicantSlotFame, applicantSlots, ambitionHint, ambitionProgress, ambitionText, ambitionTierNames, applicantTierOdds, ensureApplicants, guildTier, TIER_FAME, tierStartFame, refreshApplicants, refreshCost, RETIRE_MULTIPLIER, retireFame} from '../engine/ambitions';
 import {contractHolder, contractRewardText, contractText, dropContract, ensureGuildContracts, ensurePersonalContract, findContract, grantedModifiers, guildRefreshCost, personalRefreshCost, refreshGuildContract, refreshPersonalContract, takeContract} from '../engine/contracts';
 import type {Ambition, Applicant, Contract, HeroPassive} from '../engine/types';
-import {bloodPactBonus, ENHANCED_EFFECT, growthBonus, bonusText as rareBonusText, cursePremium, curseText, passiveScale, passives as passiveDefs, type BonusKey, type PassiveKey} from '../data/passives';
+import {bloodPactBonus, FURY_PER_MISSING, RIPOSTE_CRIT, ENHANCED_EFFECT, growthBonus, bonusText as rareBonusText, cursePremium, curseText, passiveScale, passives as passiveDefs, type BonusKey, type PassiveKey} from '../data/passives';
 import {buyOffer, holdCost, holdOffer, offerPrice, PEDDLER_UNLOCK, peddlerHere, releaseOffer} from '../engine/peddler';
 import {corrosionFactor, REFLECT_SHARE, ruleInfo} from '../engine/rules';
 import {PORTAL_SECONDS, portalSecondsLeft} from '../engine/portal';
@@ -43,7 +46,7 @@ import {itemMaterials, nextSalvageLevel, SALVAGE_EXPANSION, SALVAGE_MAX, SALVAGE
 import {codexLink, codexPanel, type CodexUi} from './codex';
 
 // The crafting bench opens on the left, so it can sit beside any of these right-side panels.
-export type PanelKey = {kind: 'adventurer', id: string} | {kind: 'quest', key: string} | {kind: 'guild'} | {kind: 'hire'} | {kind: 'salvage'} | {kind: 'shop'} | {kind: 'peddler'} | {kind: 'statExplorer'} | {kind: 'raid', key: string} | {kind: 'codex'};
+export type PanelKey = {kind: 'adventurer', id: string} | {kind: 'quest', key: string} | {kind: 'guild'} | {kind: 'hire'} | {kind: 'salvage'} | {kind: 'shop'} | {kind: 'peddler'} | {kind: 'statExplorer'} | {kind: 'raid', key: string} | {kind: 'codex'} | {kind: 'worlds'};
 
 export interface UiState {
     panel: PanelKey | null
@@ -256,6 +259,7 @@ export function renderPanel(ctx: Ctx): HTMLElement | null {
             link: (id, label) => codexLink(ctx, id, label)},
             panel.key, (title, subtitle, ...body) => shell(ctx, title, subtitle, ...body));
     }
+    if (panel.kind === 'worlds') return worldsPanel(ctx);
     if (panel.kind === 'codex') return codexPanel(ctx, (title, subtitle, ...body) => shell(ctx, title, subtitle, ...body));
     if (panel.kind === 'statExplorer') {
         const el = statExplorerPanel(ctx, (title, subtitle, ...body) => shell(ctx, title, subtitle, ...body));
@@ -420,6 +424,7 @@ function adventurerPanel(ctx: Ctx, adventurer: Adventurer): HTMLElement {
     const statGrid = h('div', null,
         h('h3', null, 'Stats'),
         hpXpBars(state, adventurer),
+        ...combatNowRows(adventurer, stats, fmt),
         h('div', {class: 'statgroup'}, 'Offense'),
         h('div', {class: 'statgrid small'},
             statRow('Weapon', stats.weaponName + (stats.wieldNote && stats.wieldNote !== 'unarmed' ? ` (${stats.wieldNote})` : '')),
@@ -438,6 +443,7 @@ function adventurerPanel(ctx: Ctx, adventurer: Adventurer): HTMLElement {
         h('div', {class: 'statgrid small'},
             statRow('Max HP', stats.maxHealth),
             statRow('Ward', stats.maxWard),
+            stats.healthAsWard ? statRow('Max HP as ward', pct(stats.healthAsWard)) : null,
             stats.hpLostAsWard ? statRow('HP lost as ward', pct(stats.hpLostAsWard)) : null,
             stats.gear.wardOnDodge || stats.gear.wardOnDodgePercent ? statRow('Ward on dodge', [stats.gear.wardOnDodge ? fmt(stats.gear.wardOnDodge, 1) : '', stats.gear.wardOnDodgePercent ? `${pct(stats.gear.wardOnDodgePercent)} of max` : ''].filter(Boolean).join(' + ')) : null,
             stats.gear.wardOnBlock || stats.gear.wardOnBlockPercent ? statRow('Ward on block', [stats.gear.wardOnBlock ? fmt(stats.gear.wardOnBlock, 1) : '', stats.gear.wardOnBlockPercent ? `${pct(stats.gear.wardOnBlockPercent)} of max` : ''].filter(Boolean).join(' + ')) : null,
@@ -482,9 +488,10 @@ function adventurerPanel(ctx: Ctx, adventurer: Adventurer): HTMLElement {
             statRow('Full rest', `${fmt(15 / restSpeed(stats.maxHealth, stats.lifeRegen, adventurer.level), 1)}s`),
             ...(() => {
                 const scale = stats.passiveScale.bloodPact ?? 0;
-                if (!scale) return [];
+                // While fighting, the In combat group shows the live bonus instead.
+                if (!scale || adventurer.activity.kind === 'fighting') return [];
                 const row = statRow('Blood pact damage', `+${fmt(100 * bloodPactBonus(scale, stats.lifeRegen))}%`);
-                row.title = `From ${fmt(stats.lifeRegen, 1)} HP regenerated per second. Leech healing over time adds to it in a fight.`;
+                row.title = `From ${fmt(stats.lifeRegen, 1)} HP regenerated per second alone. Not included in the damage above. In a fight, leech and life on hit add to it, shown live under In combat.`;
                 return [row];
             })(),
         ),
@@ -1203,12 +1210,31 @@ let rowCtx: Ctx | null = null;
 const ROW_LINKS: Record<string, string> = {
     'Str': 'stats:str', 'Dex': 'stats:dex', 'Int': 'stats:int', 'Max HP': 'stats:maxHealth', 'Regen': 'stats:lifeRegen', 'Leech': 'stats:lifeLeech',
     'Life on hit': 'stats:lifeOnHit', 'Ward': 'mechanics:ward', 'Ward on dodge': 'stats:wardOnDodge', 'Ward on block': 'stats:wardOnBlock',
-    'HP lost as ward': 'stats:hpLostAsWard', 'Evasion': 'stats:evasion', 'Accuracy': 'stats:accuracy', 'Armor': 'stats:armor', 'Block': 'stats:blockChance',
+    'HP lost as ward': 'stats:hpLostAsWard', 'Max HP as ward': 'stats:healthAsWard', 'Evasion': 'stats:evasion', 'Accuracy': 'stats:accuracy', 'Armor': 'stats:armor', 'Block': 'stats:blockChance',
     'Crit': 'mechanics:crits', 'Avg crit': 'mechanics:crits', 'Attacks/s': 'stats:attackSpeed', 'Ailment effect': 'stats:ailmentEffect',
     'Ailment chance': 'mechanics:ailments', 'Fire res': 'stats:fireResist', 'Cold res': 'stats:coldResist', 'Lightning res': 'stats:lightningResist',
     'Hit': 'mechanics:damage', 'Hits taken per typical attack': 'mechanics:attacks', 'Armor vs typical hit': 'mechanics:damage',
-    'Blood pact damage': 'passives:bloodPact', 'Full rest': 'mechanics:life',
+    'Blood pact damage': 'passives:bloodPact', 'Rage': 'passives:rampage', 'Fury from missing life': 'passives:fury', 'Riposte crit': 'passives:riposte', 'Full rest': 'mechanics:life',
 };
+// Live effects of the current fight, on top of the panel's numbers (which leave them out). Only
+// while fighting, and only for the passives the hero has.
+function combatNowRows(adventurer: Adventurer, stats: ReturnType<typeof getCachedStats>, fmt: (v: number, dp?: number) => string): HTMLElement[] {
+    const a = adventurer.activity;
+    if (a.kind !== 'fighting') return [];
+    const sc = (key: PassiveKey) => stats.passiveScale[key] ?? 0;
+    const rows: HTMLElement[] = [];
+    const add = (label: string, value: string, title: string) => { const row = statRow(label, value); row.title = title; rows.push(row); };
+    if (sc('bloodPact')) add('Blood pact damage', `+${fmt(100 * (a.bloodBonus ?? bloodPactBonus(sc('bloodPact'), stats.lifeRegen)))}%`,
+        'More damage right now, from regen plus the leech and life on hit healing over the last second.');
+    if (sc('rampage')) add('Rage', `+${fmt(100 * (a.rage ?? 0))}%`, 'More damage and attack speed right now, from damage taken. It fades over a few seconds.');
+    if (sc('fury')) add('Fury from missing life', `+${fmt(Math.max(0, stats.maxHealth - adventurer.hp) * FURY_PER_MISSING * sc('fury'), 1)} phys`,
+        'Physical damage added to each hit right now for missing life. The part from max life is already in the damage above.');
+    if (sc('riposte')) add('Riposte crit', `+${fmt(100 * RIPOSTE_CRIT * sc('riposte') * (a.recentDodges?.length ?? 0))}%`,
+        `Crit chance right now, from ${a.recentDodges?.length ?? 0} dodge${a.recentDodges?.length === 1 ? '' : 's'} in the last 2 seconds.`);
+    if (!rows.length) return [];
+    return [h('div', {class: 'statgroup', title: 'Live bonuses from this fight. The numbers below leave them out.'}, 'In combat now'), h('div', {class: 'statgrid small'}, ...rows)];
+}
+
 function statRow(label: string, value: string | number): HTMLElement {
     const link = rowCtx && (ROW_LINKS[label] ?? (label.startsWith('Corrosion') ? 'mechanics:rules' : undefined));
     return h('div', null, link ? codexLink(rowCtx!, link, label) : h('span', null, label), h('span', {class: 'num'}, typeof value === 'number' ? num(value) : value));
@@ -1684,7 +1710,7 @@ function questPanel(ctx: Ctx, questKey: string): HTMLElement {
     // The hero's modifiers plus the challenges their run takes on (Endless trial, the Void).
     const heroMods = [...getActiveModifiers(state, hero, quest), ...challengeKeys(state, hero, quest)];
     // A hidden legendary slot can't stay selected (an older view may have picked it).
-    const bossKnown = !!quest.boss && (!!progress.bossFought || (state.obtained[quest.boss.legendary] ?? 0) > 0);
+    const bossKnown = !!quest.boss && (!!progress.bossFought || materialFound(state, quest.boss.legendary));
     const selected = Math.min(ui.selectedEncounter[questKey] ?? 0, quest.encounters.length - (bossKnown ? 0 : 1));
 
     const endlessQuest = quests[endlessKey(questKey)];
@@ -1729,7 +1755,7 @@ function questPanel(ctx: Ctx, questKey: string): HTMLElement {
     );
 
     const bossSlot = bossKnown && selected === quest.encounters.length;
-    const bossSeen = progress.seen.includes(quest.encounters.length - 1) || !!progress.legendaryRevealed || (quest.boss ? (state.obtained[quest.boss.legendary] ?? 0) > 0 : false);
+    const bossSeen = progress.seen.includes(quest.encounters.length - 1) || !!progress.legendaryRevealed || (quest.boss ? materialFound(state, quest.boss.legendary) : false);
     const detail = encounterDetail(ctx, quest, selected, heroMods, hero, bossSlot ? bossSeen : progress.seen.includes(selected));
 
     const pools = h('div', null,
@@ -1752,7 +1778,7 @@ function questPanel(ctx: Ctx, questKey: string): HTMLElement {
             }),
             bossKnown && quest.boss ? h('div', {class: 'pool'},
                 h('div', null, h('span', {class: 'tag L'}, 'L'), ' Legendary'),
-                (state.obtained[quest.boss.legendary] ?? 0) > 0 || progress.legendaryRevealed ? h('div', null, materialLink(ctx, quest.boss.legendary)) : h('div', {class: 'hidden'}, '?'),
+                materialFound(state, quest.boss.legendary) || progress.legendaryRevealed ? h('div', null, materialLink(ctx, quest.boss.legendary)) : h('div', {class: 'hidden'}, '?'),
                 h('div', {class: 'muted small'}, `Only from ${monsters[quest.boss.monster].name}, who appears for adventurers with the ambition to defeat it, once each`),
             ) : null,
         ),
@@ -2443,8 +2469,22 @@ function salvageBox(ctx: Ctx, itemId: string, salvaging: {itemId: string, picks:
         h('div', {class: 'row small'},
             h('span', {class: 'grow muted'}, picks.length > 1 ? `${SALVAGE_TIER_COST[Math.max(...picks.map(i => requireMaterial(all[i]).power))]} gold for the strongest, ×${Math.pow(2, picks.length - 1)} for ${picks.length} materials` : 'Price by the material\'s tier'),
             h('button', {class: 'btn small primary', disabled: !!blocked, title: blocked ?? undefined, onclick: () => {
+                const name = state.craftedItems.find(i => i.id === itemId)?.name ?? 'the item';
                 const result = salvageItem(state, itemId, picks);
                 if (typeof result === 'string') ctx.toast(result);
+                else {
+                    // What came back, as links to each material's card.
+                    const counts = new Map<string, number>();
+                    for (const k of result) counts.set(k, (counts.get(k) ?? 0) + 1);
+                    const parts: (Node | string)[] = [`Salvaged ${name}: recovered `];
+                    [...counts].forEach(([k, n], i) => {
+                        if (i) parts.push(i === counts.size - 1 ? ' and ' : ', ');
+                        parts.push(materialLink(ctx, k));
+                        if (n > 1) parts.push(` ×${n}`);
+                    });
+                    parts.push('.');
+                    ctx.toast(h('span', null, ...parts), 6000);
+                }
                 ctx.ui.salvaging = null;
                 ctx.refresh();
             }}, `Salvage · ${cost} gold`),
@@ -2454,6 +2494,48 @@ function salvageBox(ctx: Ctx, itemId: string, salvaging: {itemId: string, picks:
 }
 
 // The salvage yard on the map: build it, upgrade it, and how salvaging works.
+// Worlds (prestige): main.ts swaps the whole game, so it hands the panel its switcher.
+let worldSwitcher: ((target: number) => void) | null = null;
+export function setWorldSwitcher(fn: (target: number) => void) {
+    worldSwitcher = fn;
+}
+
+// What a world's prestige gives, line by line (the first world has none).
+function prestigeLines(prestige: number): string[] {
+    if (!prestige) return [];
+    return [`Premium materials: +${Math.round(PREMIUM_PRESTIGE_STEP * 100 * prestige)}% more stats (+${Math.round(premiumBonus(1, prestige) * 100)}% at low power, +${Math.round(premiumBonus(15, prestige) * 100)}% at power 15)`,
+        `Quest monsters: +${Math.round(QUEST_PRESTIGE_STEP * 100 * prestige)}% life and damage per quest tier (+${Math.round((questPrestigeScale(0, prestige) - 1) * 100)}% on Bramble Road, +${Math.round((questPrestigeScale(5, prestige) - 1) * 100)}% on the Shattered Throne)`,
+        `Raid bosses: +${Math.round(RAID_PRESTIGE_STEP * 100 * prestige)}% life and damage per raid in order (+${Math.round((raidPrestigeScale(0, prestige) - 1) * 100)}% on the first, +${Math.round((raidPrestigeScale(raidList.length - 1, prestige) - 1) * 100)}% on the last)`];
+}
+
+function worldsPanel(ctx: Ctx): HTMLElement {
+    const {state} = ctx;
+    const list = worldList(state);
+    const go = (target: number) => { ctx.ui.panel = null; worldSwitcher?.(target); };
+    // Prestige effects stay a surprise: none is named until the guild has entered a world that has them.
+    const reached = Math.max(0, ...list.map(w => w.prestige));
+    const rows = list.map(w => {
+        const bonuses = prestigeLines(w.prestige);
+        return h('div', {class: 'row worldrow' + (w.current ? ' current' : '')},
+            h('span', {class: 'grow'},
+                h('div', null, h('strong', null, `World ${w.index + 1}`), w.prestige ? h('span', {class: 'muted'}, ` · prestige ${w.prestige}`) : null, w.current ? h('span', {class: 'muted'}, ' · you are here') : null),
+                h('div', {class: 'small'}, `${shortNumber(w.gold)} gold · ${shortNumber(w.fame)} fame · ${w.heroes} hero${w.heroes === 1 ? '' : 'es'}${w.heroes ? `, best level ${w.bestLevel}` : ''}${w.heartBeaten ? ' · Heart of the Void beaten' : ''}`),
+                reached ? h('div', {class: 'mods small'}, bonuses.length ? 'Prestige: ' + bonuses.join('; ') : 'No prestige effects (the original world)') : null),
+            w.current ? null : h('button', {class: 'btn small primary', onclick: () => go(w.index)}, 'Travel here'));
+    });
+    const nextIndex = newWorldIndex(state), nextPrestige = newWorldPrestige(state);
+    const newRow = canOpenNewWorld(state) ? h('div', {class: 'row worldrow new'},
+        h('span', {class: 'grow'},
+            h('div', null, h('strong', null, `World ${nextIndex + 1}`), h('span', {class: 'muted'}, nextPrestige <= reached ? ` · prestige ${nextPrestige} · not yet entered` : ' · not yet entered')),
+            h('div', {class: 'small'}, 'A young, unclaimed world. Your guild starts again from nothing: no gold, heroes, gear, trophies or unlocks.'),
+            nextPrestige <= reached ? h('div', {class: 'mods small'}, 'Prestige: ' + prestigeLines(nextPrestige).join('; ')) : h('div', {class: 'mods small muted'}, 'What else is different there, your guild will find out when it arrives.')),
+        h('button', {class: 'btn small primary', onclick: () => go(nextIndex)}, 'Cross over')) : null;
+    return shell(ctx, 'World gate', 'Every world your guild has reached',
+        h('p', {class: 'muted small'}, 'Each world keeps its own guild, heroes, gear, trophies and unlocks exactly as you left them. What your guild has learned is shared by all of them: the Codex, revealed reward pools and encounters, and every material and unique found.'),
+        h('div', {class: 'list'}, ...rows, newRow),
+        canOpenNewWorld(state) ? null : h('p', {class: 'muted small'}, 'Beat the Heart of the Void in your newest world to open the way to another.'));
+}
+
 function salvagePanel(ctx: Ctx): HTMLElement {
     const {state} = ctx;
     const level = salvageLevel(state);
@@ -2734,7 +2816,7 @@ export function renderPickerPanel(ctx: Ctx): HTMLElement | null {
             const stats = picker.kind === 'base' ? Object.keys(getBaseStats(material, bench.itemType)?.stats ?? {}) : Object.keys(getDecorationStats(material, bench.itemType) ?? {});
             return matchesFilters(filters, stats as StatKey[]);
         });
-        const seen = fits.filter(key => (state.obtained[key] ?? 0) > 0);
+        const seen = fits.filter(key => materialFound(state, key));
         const unseen = fits.length - seen.length;
         if (!fits.length) return `No material gives a ${type.name.toLowerCase()} ${filterNames(filters)} as a ${picker.kind === 'base' ? 'base' : 'decoration'}.`;
         return `None owned. ${seen.length ? `${seen.map(k => `${requireMaterial(k).name} (P${requireMaterial(k).power})`).join(', ')} ${seen.length === 1 ? 'has' : 'have'} it` : ''}${seen.length && unseen ? ', and ' : ''}${unseen ? `${unseen} material${unseen === 1 ? '' : 's'} you haven't found yet ${unseen === 1 ? 'has' : 'have'} it` : ''}.`;
@@ -2761,7 +2843,7 @@ export function renderPickerPanel(ctx: Ctx): HTMLElement | null {
                 ? `${hiddenCount} stronger material${hiddenCount === 1 ? '' : 's'} hidden: they need a stronger base.`
                 : `${hiddenCount} material${hiddenCount === 1 ? '' : 's'} above ${currentHero(ctx)?.name ?? 'the hero'}'s level hidden.`) : null,
             h('p', {class: 'muted small'}, picker.kind === 'decoration'
-                ? `Decorations add on top of the base caps; two-handed weapons get larger values. They can be at most ${DECORATION_TIER_LEAD} tiers above the strongest base material.`
+                ? `Decorations add on top of the base caps; two-handed weapons get double values. They can be at most ${DECORATION_TIER_LEAD} tiers above the strongest base material.`
                 : CAP_RULE + ' A core stat with no cap from any base is 0.'),
             picker.kind === 'base' ? h('p', {class: 'muted small'}, `Without this slot it requires level ${baseLevel}. `, codexLink(ctx, 'mechanics:levels', 'Item levels')) : null,
         ),
@@ -2993,7 +3075,7 @@ function retireDialog(ctx: Ctx, adventurer: Adventurer): HTMLElement {
 
 function guildPanel(ctx: Ctx): HTMLElement {
     const {state} = ctx;
-    const found = materialOrder.filter(key => (state.obtained[key] ?? 0) > 0);
+    const found = materialOrder.filter(key => (state.obtained[key] ?? 0) > 0 || materialHeld(state, key));
     const filter = (ctx.ui.ledgerFilter ?? '').trim().toLowerCase();
     const owned = filter ? found.filter(key => requireMaterial(key).name.toLowerCase().includes(filter)) : found;
     const anyTrophy = Object.keys(state.trophies ?? {}).length > 0;

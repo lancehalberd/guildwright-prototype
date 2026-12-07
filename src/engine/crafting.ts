@@ -22,6 +22,10 @@ export function resolveTag<T>(table: Partial<Record<Tag, T>> | undefined, itemTy
 // The base with its decoration slots set by decorationSlots (the material tables' own counts are
 // not used), cached per material and item type.
 const baseCache = new Map<string, BaseStats | null>();
+// Premium materials change with the world's prestige (setPremiumPrestige), so the cache is cleared then.
+export function clearCraftCache() {
+    baseCache.clear();
+}
 export function getBaseStats(material: MaterialDef, itemType: ItemTypeKey): BaseStats | undefined {
     const id = material.key + '|' + itemType;
     let cached = baseCache.get(id);
@@ -95,7 +99,7 @@ export function statScale(itemType: ItemTypeKey, stat: StatKey): number {
 }
 
 // Stats that are shares rather than amounts, which a bigger weapon shouldn't multiply.
-const UNSCALED = new Set<StatKey>(['physicalToFire', 'physicalToCold', 'physicalToLightning', 'blockChance', 'hpLostAsWard']);
+const UNSCALED = new Set<StatKey>(['physicalToFire', 'physicalToCold', 'physicalToLightning', 'blockChance', 'hpLostAsWard', 'healthAsWard']);
 // How much an item type multiplies a secondary stat from its bases, or any stat from a decoration.
 export function secondaryScale(itemType: ItemTypeKey, stat: StatKey): number {
     const type = itemTypes[itemType];
@@ -105,7 +109,11 @@ export function secondaryScale(itemType: ItemTypeKey, stat: StatKey): number {
 // Decorations scale like secondary stats, except crit chance and crit multiplier, which stay at
 // their 10% to 20% band on every item type.
 const UNSCALED_DECORATION = new Set<StatKey>(['critChance', 'critMultiplier']);
+// Two-handed weapons fill both hands, so every decoration on them counts double, like a decoration on
+// each of two one-handers (Chris, v436): no per-type leanings, crit and conversions included.
+export const TWO_HANDED_DECORATION = 2;
 export function decorationScale(itemType: ItemTypeKey, stat: StatKey): number {
+    if (itemTypes[itemType].twoHanded) return TWO_HANDED_DECORATION;
     return UNSCALED_DECORATION.has(stat) ? 1 : secondaryScale(itemType, stat);
 }
 

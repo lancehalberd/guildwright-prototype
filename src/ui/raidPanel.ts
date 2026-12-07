@@ -137,7 +137,7 @@ export function raidPanel(ctx: RaidCtx, key: string, shell: (title: string, subt
             monsters[def.boss].summon ? h('div', null, h('strong', null, monsters[def.boss].summon!.name + '. '), `At ${monsters[def.boss].summon!.at.map(pct).join(', ')} life, ${monsters[def.boss].summon!.count} ${monsters[monsters[def.boss].summon!.monster].name}s join the fight. Each attacks a hero of its own, and the heroes must cut through them to reach the boss.`) : null,
             def.locks ? h('div', null, h('strong', null, 'Four Locks. '), `Each quarter of its life brings an area rule: ${def.locks.map(r => ruleInfo[r[0]].name).join(', then ')}.`) : null),
         h('h3', null, 'Rewards'),
-        h('div', {class: 'muted small'}, `Each kill: ${shortNumber(raidGold(state, def))} gold and one of its five uniques, revealed below once found. It then leaves for ${def.cooldown / 60} minutes. No XP.`),
+        h('div', {class: 'muted small'}, def.pool.length ? `Each kill: ${shortNumber(raidGold(state, def))} gold and one of its ${def.pool.length} uniques, revealed below once found. It then leaves for ${def.cooldown / 60} minutes. No XP.` : `Each kill: ${shortNumber(raidGold(state, def))} gold. It then leaves for ${def.cooldown / 60} minutes. No XP.`),
         h('div', {class: 'muted small'}, `Fame, once only: ${Math.round(def.fame * FAME_STEP)} per new 10% record (${steps}/10 reached), ${totalFame} in all. `, ctx.link('mechanics:raids', 'Raid fame')),
         h('div', {class: 'list', style: 'margin-top:6px'}, ...def.pool.map(k => {
             const u = uniques[k];

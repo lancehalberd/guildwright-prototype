@@ -1,4 +1,5 @@
 import {classes, monsters, quests, questXpLevel} from '../data/quests';
+import {VESSEL_ACHIEVEMENT} from '../data/raids';
 import {requireMaterial} from '../data/materials';
 import {curseCount, passives as passiveDefs, rollBonuses, VESSEL_CURSES, type PassiveKey} from '../data/passives';
 import {trophyTotal} from '../data/trophies';
@@ -249,6 +250,8 @@ export function checkAmbitions(state: GameState): {adventurer: Adventurer, ambit
                 a.done = true;
                 out.push({adventurer, ambition: a});
             }
+            // An Empty Vessel at level 75 opens the Heart of the Void raid.
+            if (a.done && adventurer.classKey === 'emptyVessel' && a.kind === 'level' && a.target >= VESSEL_LEVEL && !state.achievements.includes(VESSEL_ACHIEVEMENT)) state.achievements.push(VESSEL_ACHIEVEMENT);
         }
     }
     return out;

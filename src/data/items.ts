@@ -27,7 +27,7 @@ const list: ItemType[] = [
         statMultipliers: {critChance: 1.25, lifeLeech: 0.8}},
     {key: 'wand', name: 'Wand', noun: 'Wand', slots: ['mainHand', 'offHand'], tags: ['wand', 'oneHanded', 'weapon'], attacksPerSecond: 1.3, damageMultiplier: 0.9,
         statMultipliers: {increasedElementalDamage: 1.15, igniteChance: 1.25, chillChance: 1.25, shockChance: 1.25}},
-    // Two-handed weapons block the off hand, so their secondary stats and decorations count for
+    // Two-handed weapons block the off hand, so their secondary stats count for
     // about 1.6 times as much: roughly what a second item in the off hand would add.
     {key: 'greatsword', name: 'Greatsword', noun: 'Greatsword', slots: ['mainHand'], tags: ['greatsword', 'twoHanded', 'weapon'], twoHanded: true, attacksPerSecond: 0.9, damageMultiplier: 2,
         secondaryMultiplier: 1.6, statMultipliers: {critMultiplier: 2, str: 1.8, lifeLeech: 1.8, maxHealth: 1.8, attackSpeed: 1.3, accuracy: 1.4}},

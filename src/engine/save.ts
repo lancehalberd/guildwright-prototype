@@ -142,6 +142,11 @@ export function loadGame(): GameState {
     return createNewGame();
 }
 
+// A stored world (engine/worlds.ts) brought back as the current game, with fields added since filled in.
+export function reviveWorld(stored: GameState): GameState {
+    return fitToQuests({...createNewGame(), ...stored});
+}
+
 // Quests can get shorter between versions. Pull saved indexes back inside the current quests.
 function fitToQuests(state: GameState): GameState {
     // A save with heroes already made its first pick (the new-game defaults add fresh starters).

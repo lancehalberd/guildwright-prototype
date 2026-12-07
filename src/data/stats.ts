@@ -36,6 +36,7 @@ const list: StatDef[] = [
     {key: 'wardOnDodgePercent', label: 'of max ward on dodge', group: 'defense', format: 'percent', description: 'Share of your max ward gained each time a monster\'s attack misses you entirely.'},
     {key: 'wardOnBlock', label: 'ward on block', group: 'defense', format: 'number', description: 'Ward gained each time you block a hit, up to your max ward.'},
     {key: 'wardOnBlockPercent', label: 'of max ward on block', group: 'defense', format: 'percent', description: 'Share of your max ward gained each time you block a hit.'},
+    {key: 'healthAsWard', label: 'of max HP added as max ward', group: 'defense', format: 'percent', description: 'Adds this share of your max HP to your max ward, before increased ward.'},
     {key: 'hpLostAsWard', label: 'of HP lost gained as ward', group: 'defense', format: 'percent', description: 'When a hit takes HP, you gain this share of the HP lost as ward, up to your max ward. Over 100% gives back more ward than the HP you lost.'},
     {key: 'fireResist', label: 'fire res', group: 'defense', format: 'percent', description: 'Reduces fire damage taken. Capped at 75%.'},
     {key: 'coldResist', label: 'cold res', group: 'defense', format: 'percent', description: 'Reduces cold damage taken. Capped at 75%.'},
@@ -111,7 +112,7 @@ export const opLabel: Record<StatOp, string> = {x: '× more', '%': '% percent', 
 
 // Core stats: the primary stats of weapons and armor, scaled by the item type's damage or armor
 // multiplier.
-export const coreStats: StatKey[] = ['armor', 'evasion', 'blockChance', 'ward', 'hpLostAsWard', 'physicalDamage', 'fireDamage', 'coldDamage', 'lightningDamage'];
+export const coreStats: StatKey[] = ['armor', 'evasion', 'blockChance', 'ward', 'hpLostAsWard', 'healthAsWard', 'physicalDamage', 'fireDamage', 'coldDamage', 'lightningDamage'];
 export function isCoreStat(key: StatKey): boolean {
     return coreStats.includes(key);
 }

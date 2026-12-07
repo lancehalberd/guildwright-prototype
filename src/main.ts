@@ -1,5 +1,7 @@
 import './style.css';
-import {isPremium, materialOrder, requireMaterial} from './data/materials';
+import {isPremium, materialOrder, premiumBonus, requireMaterial} from './data/materials';
+import {applyWorld, switchWorld, worldGateShown, worldIndex} from './engine/worlds';
+import {setWorldSwitcher} from './ui/panels';
 import {classes, endlessKey, questHiddenOnMap, questOrder, questShape, quests, unlockKeys, unlockMet, unlockQuestNames} from './data/quests';
 import {devDrop, devPremiumDrop, getAutoRecoverBudget, getRecoverCost, recoverInstantly, drainCombatEvents, drainPortalEvents, pendingExtraFight, drainContractEvents, drainDropEvents, hasPendingCombatEvents, setLeaveGate, tick, TICK_SECONDS} from './engine/runner';
 import {ensureGuildContracts, ensurePersonalContract} from './engine/contracts';
@@ -17,8 +19,8 @@ import {classIcon, materialIcon} from './ui/icons';
 import {renderMaterialDetail} from './ui/materialDetail';
 import {trophies, trophyList, trophyTierName} from './data/trophies';
 import {questStory} from './data/story';
-import {raidList, raidOfQuest, raidQuestKey, raids} from './data/raids';
-import {drainRaidEvents, heroRaid, raidNow, type RaidEvent, raidBoss, raidReady, raidSecondsAway, raidSecondsLeft, raidUnlocked} from './engine/raids';
+import {raidList, raidOfQuest, raidQuestKey, raids, VESSEL_ACHIEVEMENT} from './data/raids';
+import {drainRaidEvents, heroRaid, raidNow, raidState, type RaidEvent, raidBoss, raidReady, raidSecondsAway, raidSecondsLeft, raidUnlocked} from './engine/raids';
 import {salvageLevel, salvageVisible} from './engine/salvage';
 import {BENCH_PRICE, hasBench, setHoldLevelRestock, shopStock} from './engine/shop';
 import {portalSecondsLeft} from './engine/portal';
@@ -71,6 +73,8 @@ const sites = {
     salvage: {x: 110, y: 395},
     // The travelling peddler stops between Bramble Road and the tier 2 areas.
     peddler: {x: 465, y: 260},
+    // Worlds (prestige): the world gate, west of the guild hall in every world.
+    worlds: {x: -40, y: 175},
 };
 // Areas still to come, shown only with the layout preview (Dev menu): tier 4, the four tier 5
 // areas around the final one, and room for more guild buildings.
@@ -91,6 +95,7 @@ const roads: [string, string, boolean?, number?][] = [
 let showFuture = false;
 
 let state: GameState = loadGame();
+applyWorld(state);
 let speed = 1;
 // Light, dark, or following the device. Kept with the view in this browser.
 type Theme = 'auto' | 'light' | 'dark';
@@ -344,7 +349,7 @@ function saveTools(): HTMLElement {
         const error = importSave(text);
         if (error) { showToast(error); return; }
         state = loadGame();
-        invalidateStats();
+        applyWorld(state);
         clearGameUi();
         resetGameSession();
         devOpen = false;
@@ -395,7 +400,7 @@ function devMenu(): HTMLElement {
     const confirmReset = h('button', {class: 'btn danger', onclick: () => {
         clearSave();
         state = createNewGame();
-        invalidateStats();
+        applyWorld(state);
         // Nothing from the old game carries over: open panels, selections, queued events and every
         // UI setting (run details, stat filters, game speed, pending toasts). Only the theme stays.
         clearGameUi();
@@ -427,8 +432,8 @@ function devMenu(): HTMLElement {
             showToast(hideDropToasts ? 'Item drop toasts are hidden' : 'Item drop toasts are back');
         }}, hideDropToasts ? 'Show item drop toasts' : 'Hide item drop toasts'),
         h('strong', null, 'Testing tools'),
-        h('button', {class: 'btn', onclick: () => { state.gold += 100; renderAll(); }}, '+100 gold'),
-        h('button', {class: 'btn', onclick: () => { state.fame += 10; renderAll(); }}, '+10 fame'),
+        h('button', {class: 'btn', onclick: () => { state.gold += 1000000; renderAll(); }}, '+1M gold'),
+        h('button', {class: 'btn', onclick: () => { state.fame += 1000; renderAll(); }}, '+1000 fame'),
         h('button', {class: 'btn', onclick: () => {
             for (const key of materialOrder) if (!isPremium(key)) addMaterial(state, key, 5);
             renderAll();
@@ -476,6 +481,9 @@ function devMenu(): HTMLElement {
                 for (const tier of ['C', 'U', 'R', 'M'] as Tier[]) progress.revealed[tier] = quest.pools[tier].map(e => e.material);
                 if (quest.boss) { progress.legendaryRevealed = true; progress.bossFought = true; }
             }
+            // Every material counts as found (not added to the stash), so material cards show their
+            // drop locations and full details.
+            for (const key of materialOrder) if (!isPremium(key)) state.obtained[key] = Math.max(1, state.obtained[key] ?? 0);
             state.portal = {openUntil: Math.max(state.portal?.openUntil ?? 0, state.time + 60 * 60)};
             // Every raid's unique pool shows, as if each unique had dropped.
             state.uniquesFound = [...new Set([...(state.uniquesFound ?? []), ...raidList.flatMap(r => r.pool)])];
@@ -484,9 +492,9 @@ function devMenu(): HTMLElement {
             g.storySeeded = true;
             g.seen = {...g.seen, ...Object.fromEntries(dialogs.filter(d => d.story).map(d => [d.key, true]))};
             revealCodex(state);
+            settleQuietly();
             renderAll();
             renderDialog();
-            showToast('Every quest, modifier, encounter and reward pool is unlocked, every story beat is marked seen and the Codex is revealed. The portal is open for 60 minutes.');
         }}, 'Unlock all quests and modifiers'),
         h('button', {class: 'btn', title: 'Sets every trophy to its top tier and adds the fame those tiers give', onclick: () => {
             state.trophies ??= {};
@@ -496,9 +504,19 @@ function devMenu(): HTMLElement {
                 state.trophies[def.key] = top;
             }
             invalidateStats();
+            settleQuietly();
             renderAll();
-            showToast('Every trophy is at its top tier');
         }}, 'Unlock all trophies'),
+        h('button', {class: 'btn', title: 'Counts an Empty Vessel\'s level 75 ambition as met, which opens the Heart of the Void raid', onclick: () => {
+            if (!state.achievements.includes(VESSEL_ACHIEVEMENT)) state.achievements.push(VESSEL_ACHIEVEMENT);
+            renderAll();
+        }}, 'Open the Heart of the Void'),
+        h('button', {class: 'btn', title: 'Counts the Heart of the Void as beaten once, which shows the gate to a new world', onclick: () => {
+            if (!state.achievements.includes(VESSEL_ACHIEVEMENT)) state.achievements.push(VESSEL_ACHIEVEMENT);
+            const rs = raidState(state, 'heartOfVoid');
+            rs.kills = Math.max(1, rs.kills);
+            renderAll();
+        }}, 'Beat the Heart of the Void'),
         saveTools(),
         h('button', {class: 'btn danger', onclick: (event) => {
             (event.currentTarget as HTMLElement).hidden = true;
@@ -665,6 +683,7 @@ let guildSiteEl: HTMLElement | null = null;
 let merchantEl: HTMLElement | null = null;
 let peddlerEl: HTMLElement | null = null;
 const raidSiteEls: Record<string, HTMLElement> = {};
+let worldGateEl: HTMLElement | null = null;
 
 // Narrow screens only have room for one panel at a time.
 const isNarrow = () => window.innerWidth < 900;
@@ -728,6 +747,22 @@ function togglePanel(kind: 'guild' | 'peddler' | 'salvage') {
 // A raid on the map: while a fight is underway it also switches to the raid scene, watching the
 // selected hero if they're in it, else the hero at the front. Phones show only the scene; the Raid
 // button in the strip or the hero's quest icon opens the panel there.
+// Crossing between worlds (the worlds panel): the whole game swaps, and the old world is stored.
+setWorldSwitcher(target => crossToWorld(target));
+function crossToWorld(target: number) {
+    saveGame(state);
+    state = switchWorld(state, target);
+    applyWorld(state);
+    clearGameUi();
+    resetGameSession();
+    devOpen = false;
+    saveGame(state);
+    buildMap();
+    renderAll();
+    renderDialog();
+    showToast(`Welcome to world ${target + 1}.`);
+}
+
 function openRaidSite(key: string) {
     const attempt = state.raids?.[key]?.attempt;
     const members = attempt ? [...attempt.line, ...attempt.queue, ...attempt.down] : [];
@@ -786,6 +821,10 @@ function buildMap() {
         raidSiteEls[r.key] = el;
         return el;
     });
+    worldGateEl = h('button', {class: 'site', 'data-key': 'worlds', style: pos(sites.worlds) + ';--site:#6b4fa0', onclick: () => openPanel({kind: 'worlds'})},
+        siteGlyph('worldGate', glyphs.raid),
+        h('div', {class: 'name'}, 'World gate'),
+        h('div', {class: 'sub'}, ''));
     const questEls = questOrder.map(key => {
         const quest = quests[key];
         const el = h('button', {class: 'site', 'data-key': key, hidden: !questShown(key), style: pos(quest.mapPosition) + `;--site:${questLooks[key]?.color ?? '#7a6a58'}`, onclick: () => openPanel({kind: 'quest', key})});
@@ -805,7 +844,7 @@ function buildMap() {
         h('div', {class: 'sub'}, f.sub),
     )) : [];
     const groundEl = h('img', {class: 'ground', src: mapGroundUrl, alt: '', draggable: 'false', style: `left:${GROUND.x}px;top:${GROUND.y}px;width:${GROUND.w}px;height:${GROUND.h}px`});
-    canvas.replaceChildren(groundEl, terrainEl, sceneryEl(), roadEl, guild, bench, merchantEl, salvageEl, peddlerEl, ...raidEls, ...questEls, ...future, ...tokenEls);
+    canvas.replaceChildren(groundEl, terrainEl, sceneryEl(), roadEl, guild, bench, merchantEl, salvageEl, peddlerEl, ...raidEls, worldGateEl, ...questEls, ...future, ...tokenEls);
     clampPan();
 }
 
@@ -966,7 +1005,8 @@ const PAN_MARGIN = 140;
 const pan = {x: 0, y: 0};
 let userPanned = false;
 function siteBounds() {
-    const points = [sites.guild, ...(hasBench(state) || layoutEdit ? [sites.bench] : []), sites.merchant, ...(salvageVisible(state) ? [sites.salvage] : []), ...questOrder.filter(questShown).map(k => quests[k].mapPosition).filter(Boolean), ...(showFuture ? futureSites : [])];
+    const points = [sites.guild, ...(hasBench(state) || layoutEdit ? [sites.bench] : []), sites.merchant, ...(salvageVisible(state) ? [sites.salvage] : []), ...questOrder.filter(questShown).map(k => quests[k].mapPosition).filter(Boolean), ...(showFuture ? futureSites : []),
+        ...(worldGateShown(state) ? [sites.worlds] : [])];
     return {
         minX: Math.min(...points.map(p => p.x)), maxX: Math.max(...points.map(p => p.x)),
         minY: Math.min(...points.map(p => p.y)), maxY: Math.max(...points.map(p => p.y)),
@@ -1247,6 +1287,13 @@ function updateMap() {
         peddlerEl.style.display = peddlerUnlocked(state) && p ? '' : 'none';
         peddlerEl.className = 'site peddler' + (here ? ' visiting' : ' locked') + (ui.panel?.kind === 'peddler' ? ' open' : '');
         peddlerEl.querySelector('.sub')!.textContent = !p ? '' : here ? `Leaves in ${clock(p.leavesAt! - state.time)}` : `Back in ${clock(p.nextVisit - state.time)}`;
+    }
+    if (worldGateEl) {
+        worldGateEl.hidden = !worldGateShown(state) && !layoutEdit;
+        worldGateEl.classList.toggle('open', ui.panel?.kind === 'worlds');
+        const sub = `World ${worldIndex(state) + 1}`;
+        const subEl = worldGateEl.querySelector('.sub')!;
+        if (subEl.textContent !== sub) subEl.textContent = sub;
     }
     for (const r of raidList) {
         const el = raidSiteEls[r.key];
@@ -2559,7 +2606,7 @@ function renderDrops() {
             const material = requireMaterial(t.material);
             if (t.kind === 'premium') {
                 return h('button', {class: 'dropcard premium', onclick: () => open(t)},
-                    h('div', {class: 'dropkicker'}, 'Premium drop · double stats'),
+                    h('div', {class: 'dropkicker'}, `Premium drop · +${Math.round(premiumBonus(material.power) * 100)}% stats`),
                     h('div', {class: 'dropname'}, materialIcon(material.key), material.name, ' ', h('span', {class: 'power'}, `P${material.power}`)),
                     h('div', {class: 'small muted'}, `From ${quests[t.questKey].name} · ${t.owned} owned. Click to see what it can make.`),
                 );
@@ -2644,7 +2691,7 @@ function frameStep(now: number) {
     }
     for (const e of drainRaidEvents()) {
         const r = raids[e.raid];
-        if (e.kind === 'kill' && !startFinale(e)) showToast(`${r.name} is defeated! +${shortNumber(e.gold ?? 0)} gold${e.fame ? `, +${e.fame} fame` : ''}. It dropped ${e.item?.name}. Tap to see the raid.`, 9000, () => openPanel({kind: 'raid', key: e.raid}));
+        if (e.kind === 'kill' && !startFinale(e)) showToast(`${r.name} is defeated! +${shortNumber(e.gold ?? 0)} gold${e.fame ? `, +${e.fame} fame` : ''}${e.item ? `. It dropped ${e.item.name}` : ""}. Tap to see the raid.`, 9000, () => openPanel({kind: 'raid', key: e.raid}));
         if (e.kind === 'timeout') showToast(`Time ran out against ${r.name}. It recovers, and the heroes head back to their quests.`, 7000, () => openPanel({kind: 'raid', key: e.raid}));
         if (e.kind === 'fame') showToast(`New record against ${r.name}: +${e.fame} fame`, 4000);
     }
@@ -2717,6 +2764,14 @@ function announceUnlocks() {
     if (messages.length) {
         showToast(messages.join(' · '));
     }
+}
+
+// After a dev unlock: take in what it set off (peddler, fame and expansion notices, trophy tiers,
+// modifier unlocks) now, so the loop doesn't announce any of it.
+function settleQuietly() {
+    updatePeddler(state);
+    checkProgress(state);
+    knownModifiers = unlockedModifierKeys();
 }
 
 // A hovered or focused gear comparison shows its detail; refreshing would replace it mid-read.

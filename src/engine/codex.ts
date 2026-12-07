@@ -102,8 +102,21 @@ export function raidStatus(state: GameState, key: string): Discovery {
     return isRaidOpen(state, key) ? 'seen' : 'unknown';
 }
 
+// Found in this world or any other (engine/worlds.ts): for what the player knows, not what they own.
+export function materialFound(state: GameState, key: string): boolean {
+    return (state.obtained[key] ?? 0) > 0 || !!state.knownMaterials?.includes(key);
+}
+
+// Held without being found (peddler, salvage): its uses show, but not its sources.
+export function materialHeld(state: GameState, key: string): boolean {
+    return materialFound(state, key) || !!state.heldMaterials?.includes(key) || (state.materials[key] ?? 0) > 0;
+}
+export function noteHeld(state: GameState, key: string) {
+    if (!materialFound(state, key) && !state.heldMaterials?.includes(key)) (state.heldMaterials ??= []).push(key);
+}
+
 export function materialStatus(state: GameState, key: string): Discovery {
-    if ((state.obtained[key] ?? 0) > 0) return 'known';
+    if (materialHeld(state, key)) return 'known';
     for (const q of questOrder) {
         const r = getQuestProgress(state, q).revealed;
         if (Object.values(r).some(list => list.includes(key))) return 'seen';

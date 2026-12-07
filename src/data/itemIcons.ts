@@ -12,7 +12,7 @@ export function iconTier(power: number): IconTier {
     return power <= 5 ? 'low' : power <= 10 ? 'mid' : 'high';
 }
 const ARMOR_TYPES: ItemTypeKey[] = ['shield', 'helmet', 'bodyArmor', 'gloves', 'boots'];
-const DEFENSE_OF: Partial<Record<StatKey, string>> = {armor: 'armor', blockChance: 'armor', increasedArmor: 'armor', evasion: 'evasion', increasedEvasion: 'evasion', ward: 'ward', hpLostAsWard: 'ward'};
+const DEFENSE_OF: Partial<Record<StatKey, string>> = {armor: 'armor', blockChance: 'armor', increasedArmor: 'armor', evasion: 'evasion', increasedEvasion: 'evasion', ward: 'ward', healthAsWard: 'ward', hpLostAsWard: 'ward'};
 const ELEMENT_OF: Partial<Record<StatKey, string>> = {fireDamage: 'fire', coldDamage: 'cold', lightningDamage: 'lightning'};
 
 // The base's core stat: the one with a cap ([value, cap]).
