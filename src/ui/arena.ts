@@ -8,7 +8,7 @@
 // fire, Space toggles auto-fire, Escape closes. Touch: drag anywhere to move (the stick starts where
 // the finger lands); the hero aims at the nearest monster and fires on their own.
 import {monsters, quests} from '../data/quests';
-import {drainArenaEvents, GAP, gapCenter, gapRect, ROOM_SIZE, WALL, HERO_RADIUS, nearestMonster, TEST_WEAPONS, TICK, type Arena, type ArenaInput, type Shot, type TestWeapon} from '../action/sim';
+import {drainArenaEvents, GAP, gapCenter, gapRect, ROOM_SIZE, WALL, HERO_RADIUS, nearestMonster, TEST_WEAPONS, TICK, type Arena, type ArenaInput, type Bullet, type Shot, type TestWeapon} from '../action/sim';
 import {BAG_RADIUS, canRunForReal, createRun, DOOR_RADIUS, drainRunNotes, EXTRA_NAME, stepRun, type Haul, type RiftRun} from '../action/run';
 import {ruleInfo} from '../engine/rules';
 import {challengeKeys} from '../engine/runner';
@@ -54,18 +54,18 @@ function bagArt(tier: string): HTMLImageElement | null {
     return bagImgs.get(tier)!;
 }
 const sfxFiles = import.meta.glob('../assets/sfx/*.mp3', {eager: true, query: '?inline', import: 'default'}) as Record<string, string>;
-const DROP_VOLUME: Record<string, number> = {C: 0.45, U: 0.55, R: 0.65, M: 0.75};
+const SFX_VOLUME: Record<string, number> = {C: 0.45, U: 0.55, R: 0.65, M: 0.75};
 let soundOn = (() => { try { return localStorage.getItem('rw-sound') !== '0'; } catch { return true; } })();
 function setSoundOn(on: boolean) {
     soundOn = on;
     try { localStorage.setItem('rw-sound', on ? '1' : '0'); } catch { /* private mode */ }
 }
-function playDrop(tier: string) {
+function playSfx(name: string, tier: string) {
     if (!soundOn) return;
-    const url = Object.entries(sfxFiles).find(([path]) => path.endsWith(`/drop-${tier}.mp3`))?.[1];
+    const url = Object.entries(sfxFiles).find(([path]) => path.endsWith(`/${name}-${tier}.mp3`))?.[1];
     if (!url) return;
     const a = new Audio(url);
-    a.volume = DROP_VOLUME[tier] ?? 0.5;
+    a.volume = SFX_VOLUME[tier] ?? 0.5;
     a.play().catch(() => { /* blocked until the player interacts */ });
 }
 const kit = (questKey: string, piece: string) => arenaArt(`kit-${questKey}-${piece}`);
@@ -145,6 +145,92 @@ export function showHitboxes(): boolean { return hitboxes; }
 export function setShowHitboxes(on: boolean) {
     hitboxes = on;
     try { localStorage.setItem('rw-hitboxes', on ? '1' : '0'); } catch { /* private mode */ }
+}
+
+// Which look a monster bullet takes: its attack's main damage type, or an orb for ailment-only spells.
+type BulletLook = 'physical' | 'heavy' | 'fire' | 'cold' | 'lightning' | 'orb';
+const looks = new WeakMap<object, BulletLook>();
+function bulletLook(b: Bullet): BulletLook {
+    let look = looks.get(b.attack);
+    if (!look) {
+        const entries = Object.entries(b.attack.types).filter(([, v]) => (v ?? 0) > 0) as [string, number][];
+        const main = entries.sort((x, y) => y[1] - x[1])[0]?.[0];
+        look = !main ? 'orb' : main === 'physical' ? (b.attack.heavy ? 'heavy' : 'physical') : main as BulletLook;
+        looks.set(b.attack, look);
+    }
+    // The boulder and other big throws read as rocks whatever they carry.
+    return look === 'physical' && b.radius >= 10 ? 'heavy' : look;
+}
+const RIM = '#1a0d05';
+function bulletPath(ctx: CanvasRenderingContext2D, pts: number[][]) {
+    ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+    for (const [x, y] of pts.slice(1)) ctx.lineTo(x, y);
+    ctx.closePath();
+}
+// Drawn in the bullet's own frame, pointing along its flight (resting bullets keep a slow spin).
+function paintBullet(ctx: CanvasRenderingContext2D, b: Bullet, now: number) {
+    const r = b.radius, look = bulletLook(b), color = b.attack.color;
+    const moving = b.vx || b.vy;
+    const angle = moving ? Math.atan2(b.vy, b.vx) : (b.x * 0.37 + b.y * 0.11) + now / 600;
+    // A bright glow in the element's color (red for plain blows) to pop off greens and browns, then a
+    // dark ring so the bullet still reads over bright sprites and flashes.
+    const glow = look === 'physical' || look === 'heavy' ? '#ff6b6b' : color;
+    ctx.fillStyle = glow + '88';
+    ctx.beginPath(); ctx.arc(b.x, b.y, r + 5 + Math.sin(now / 90 + b.x) * 1.2, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(8,4,0,0.75)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(b.x, b.y, r + 2, 0, Math.PI * 2); ctx.stroke();
+    ctx.save();
+    ctx.translate(b.x, b.y); ctx.rotate(angle);
+    ctx.lineJoin = 'round'; ctx.lineWidth = 2; ctx.strokeStyle = RIM;
+    switch (look) {
+        case 'heavy': {
+            // A rough rock.
+            const pts = [0, 1, 2, 3, 4, 5, 6, 7].map(i => { const a = i * Math.PI / 4, k = [1.05, 0.88, 1, 0.92, 1.08, 0.85, 0.98, 0.9][i]; return [Math.cos(a) * r * k, Math.sin(a) * r * k]; });
+            bulletPath(ctx, pts); ctx.fillStyle = '#c8b294'; ctx.fill(); ctx.stroke();
+            ctx.fillStyle = '#efe2cc'; ctx.beginPath(); ctx.ellipse(-r * 0.25, -r * 0.3, r * 0.45, r * 0.3, -0.5, 0, Math.PI * 2); ctx.fill();
+            ctx.strokeStyle = 'rgba(60,40,20,0.7)'; ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.moveTo(r * 0.1, r * 0.1); ctx.lineTo(r * 0.5, r * 0.45); ctx.moveTo(r * 0.1, r * 0.1); ctx.lineTo(-r * 0.2, r * 0.55); ctx.stroke();
+            break;
+        }
+        case 'physical':
+            // A dart.
+            bulletPath(ctx, [[r * 1.6, 0], [-r * 0.9, r * 0.9], [-r * 0.35, 0], [-r * 0.9, -r * 0.9]]);
+            ctx.fillStyle = '#ffffff'; ctx.fill(); ctx.stroke();
+            ctx.fillStyle = '#e03131'; bulletPath(ctx, [[r * 0.9, 0], [-r * 0.3, r * 0.4], [-r * 0.3, -r * 0.4]]); ctx.fill();
+            break;
+        case 'fire': {
+            // A flame: round head, flickering tail behind.
+            const tail = r * (2.3 + 0.4 * Math.sin(now / 40 + b.y));
+            ctx.beginPath(); ctx.arc(0, 0, r, -Math.PI / 2, Math.PI / 2); ctx.quadraticCurveTo(-r * 0.6, r * 0.7, -tail, 0); ctx.quadraticCurveTo(-r * 0.6, -r * 0.7, 0, -r); ctx.closePath();
+            ctx.fillStyle = '#e8590c'; ctx.fill(); ctx.stroke();
+            ctx.fillStyle = '#ffa94d'; ctx.beginPath(); ctx.ellipse(-r * 0.1, 0, r * 0.75, r * 0.6, 0, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#fff3bf'; ctx.beginPath(); ctx.arc(r * 0.15, 0, r * 0.4, 0, Math.PI * 2); ctx.fill();
+            break;
+        }
+        case 'cold':
+            // An ice shard.
+            bulletPath(ctx, [[r * 1.8, 0], [0, r * 0.75], [-r * 1.3, 0], [0, -r * 0.75]]);
+            ctx.fillStyle = '#74c0fc'; ctx.fill(); ctx.stroke();
+            ctx.fillStyle = '#e7f5ff'; bulletPath(ctx, [[r * 1.3, 0], [0, r * 0.25], [-r * 0.7, 0], [0, -r * 0.3]]); ctx.fill();
+            break;
+        case 'lightning': {
+            // A crackling spark, spinning and flickering.
+            ctx.rotate(now / 70);
+            const pts: number[][] = [];
+            for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5, k = i % 2 ? 0.55 : 1.35 + 0.2 * Math.sin(now / 30 + i); pts.push([Math.cos(a) * r * k, Math.sin(a) * r * k]); }
+            bulletPath(ctx, pts); ctx.fillStyle = '#ffd43b'; ctx.fill(); ctx.stroke();
+            ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(0, 0, r * 0.45, 0, Math.PI * 2); ctx.fill();
+            break;
+        }
+        case 'orb':
+            // A hex orb for ailment spells: ringed, in the ailment's color.
+            ctx.fillStyle = color; ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+            ctx.strokeStyle = 'rgba(20,10,30,0.6)'; ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.arc(0, 0, r * 0.62, 0, Math.PI * 2); ctx.stroke();
+            ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(0, 0, r * 0.3, 0, Math.PI * 2); ctx.fill();
+            break;
+    }
+    ctx.restore();
 }
 
 let open: (() => void) | null = null;
@@ -235,7 +321,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     realBox.addEventListener('change', () => { real = realBox.checked; restart(); });
     const realLabel = h('label', {title: 'Loot, gold and XP go into your save as you earn them, and a defeat sends the hero home wounded. Only for a hero idle at the guild, at Danger 100%.'}, realBox, ' Real run');
     realBox.disabled = !canRunForReal(hero);
-    const soundBtn = h('button', {title: 'Loot drop sounds', onclick: () => { setSoundOn(!soundOn); soundBtn.textContent = soundOn ? 'Sound: on' : 'Sound: off'; }}, soundOn ? 'Sound: on' : 'Sound: off');
+    const soundBtn = h('button', {title: 'Loot sounds', onclick: () => { setSoundOn(!soundOn); soundBtn.textContent = soundOn ? 'Sound: on' : 'Sound: off'; }}, soundOn ? 'Sound: on' : 'Sound: off');
     const fireBtn = h('button', {title: 'Space also toggles it', onclick: () => { autoFire = !autoFire; syncBar(); }}, '');
     const endBox = h('div', {class: 'aend'});
     endBox.hidden = true;
@@ -623,15 +709,6 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         ctx.fillStyle = 'rgba(255,255,255,0.85)';
         ctx.beginPath(); ctx.arc(hb.x, hb.y, 3, 0, Math.PI * 2); ctx.fill();
         for (const s of arena.shots) drawShot(s);
-        // Monster bullets: a glow in the attack's color around a bright core.
-        for (const b of arena.bullets) {
-            ctx.fillStyle = b.attack.color + '55';
-            ctx.beginPath(); ctx.arc(b.x, b.y, b.radius + 4, 0, Math.PI * 2); ctx.fill();
-            ctx.fillStyle = b.attack.color;
-            ctx.beginPath(); ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2); ctx.fill();
-            ctx.fillStyle = 'rgba(255,255,255,0.8)';
-            ctx.beginPath(); ctx.arc(b.x, b.y, b.radius * 0.45, 0, Math.PI * 2); ctx.fill();
-        }
         // Floating numbers.
         ctx.textAlign = 'center';
         for (const f of floaters) {
@@ -642,6 +719,15 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             ctx.fillText(f.text, f.x + 1, f.y - t * 30 + 1);
             ctx.fillStyle = f.color;
             ctx.fillText(f.text, f.x, f.y - t * 30);
+        }
+        // Monster bullets, over everything else in the room: a dark halo to lift them off any floor,
+        // then a shape by element (dart, flame, shard, spark, orb) with a dark rim and a bright core.
+        for (const b of arena.bullets) {
+            // Resting area-denial bullets blink out over their last half second.
+            const resting = b.linger !== undefined && !b.decel;
+            ctx.globalAlpha = resting && b.life < 0.5 ? 0.35 + 0.65 * Math.abs(Math.sin(b.life * 25)) : 1;
+            paintBullet(ctx, b, performance.now());
+            ctx.globalAlpha = 1;
         }
         ctx.globalAlpha = 1;
         // Dev: hit boxes, as the sim tests them.
@@ -791,12 +877,10 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
                 banner = {text: `Room ${run.room + 1}${quest.encounters[run.room].tier === 'C' ? '' : quest.encounters[run.room].tier === 'U' ? ' · uncommon' : ' · boss'}`, life: 2};
                 fit();
             }
-            // One drop sound per frame at most: the best bag that fell.
-            if (run.dropped.length) {
-                const best = run.dropped.reduce((a, d) => 'CURM'.indexOf(d.tier) > 'CURM'.indexOf(a.tier) ? d : a);
-                run.dropped.length = 0;
-                playDrop(best.tier);
-            }
+            // One drop and one pickup sound per frame at most: the rarest bag's.
+            const rarest = (tiers: string[]) => tiers.reduce((a, t) => 'CURM'.indexOf(t) > 'CURM'.indexOf(a) ? t : a);
+            if (run.dropped.length) { playSfx('drop', rarest(run.dropped.map(d => d.tier))); run.dropped.length = 0; }
+            if (run.picked.length) { playSfx('pickup', rarest(run.picked)); run.picked.length = 0; }
             for (const note of drainRunNotes(run)) if (!note.startsWith('Room')) floaters.push({x: arena.hero.x, y: arena.hero.y - 40, text: note, color: note.startsWith('Level') ? '#ffd43b' : '#d3f9d8', size: 13, life: 1.6, max: 1.6});
             if (banner && (banner.life -= dt) <= 0) banner = null;
             addFloaters();

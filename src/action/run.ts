@@ -90,6 +90,8 @@ export interface RiftRun {
     notes: string[]
     // Bags that fell since the view last looked, by rarity (for their sound).
     dropped: {tier: Tier, premium: boolean}[]
+    // Bags picked up since the view last looked, by rarity.
+    picked: Tier[]
 }
 
 // Rooms whose door is a checkpoint shrine (0-based): after rooms 5 and 9.
@@ -169,7 +171,7 @@ export function createRun(state: GameState, hero: Adventurer, questKey: string, 
         state, hero, questKey, room, danger, real, seed, weapon, gear, modifiers, fightKeys, stacks, extras: [], extra: null,
         bonuses: getRewardBonuses(quests[questKey], fightKeys),
         arena: createArena(state, hero, questKey, room, roomOptions(base, null)),
-        earned: emptyHaul(), bags: [], roomDrops: 0, door: null, exit: null, result: 'running', clock: 0, notes: [], dropped: [],
+        earned: emptyHaul(), bags: [], roomDrops: 0, door: null, exit: null, result: 'running', clock: 0, notes: [], dropped: [], picked: [],
     };
 }
 
@@ -376,6 +378,7 @@ export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
     for (const b of run.bags) {
         if (Math.hypot(b.x - hero.x, b.y - hero.y) < BAG_RADIUS + HERO_RADIUS + 6) {
             earn(run, b);
+            run.picked.push(b.tier);
             run.notes.push(b.loot.map(l => `+${l.amount} ${requireMaterial(l.material).name}`).concat(b.gold ? [`+${b.gold} gold`] : []).join(', '));
             b.loot = []; b.gold = 0; b.xp = 0;
         }

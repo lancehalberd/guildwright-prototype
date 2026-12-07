@@ -205,6 +205,9 @@ export interface Bullet {
     burst?: number
     // Sheds a turning four-way nova of small bullets as it flies (the troll's boulder).
     spiral?: {every: number, t: number, angle: number}
+    // Area denial: slows by this much speed per second, then rests where it stopped for `linger` seconds.
+    decel?: number
+    linger?: number
 }
 
 // A telegraphed zone: it warns for `warn` seconds, then strikes once (circles and lines) or stays
@@ -246,6 +249,16 @@ export interface Flash {
 // The boulder's spiral: a four-way nova every SPIRAL_EVERY seconds, turning SPIRAL_TURN radians each time,
 // each bullet dealing SPIRAL_DAMAGE of the boulder's own hit.
 const SPIRAL_EVERY = 0.16, SPIRAL_TURN = 1.1, SPIRAL_DAMAGE = 0.3;
+// The boulder flies at half the usual bullet pace, so its spiral lasts.
+const BOULDER_SPEED = 95;
+// Bosses whose novas slow to a stop and rest on the ground as area denial: seconds to stop, seconds resting.
+const AREA_DENIAL = new Set(['troll']);
+const DENIAL_STOP = 1.2, DENIAL_LINGER = 2;
+function denial(b: Bullet, stop: number) {
+    b.decel = Math.hypot(b.vx, b.vy) / stop;
+    b.linger = DENIAL_LINGER;
+    b.life = stop + 1;
+}
 
 // Bullets fired a few at a time (sweeps, spirals, bursts).
 interface Emitter {
@@ -876,10 +889,12 @@ function tickRules(arena: Arena, dt: number) {
 
 // ---- Monster patterns ----
 
-function shoot(arena: Arena, m: {x: number, y: number, id: number}, attack: Attack, angle: number, speed: number, radius: number, life: number, extra: Partial<Bullet> = {}) {
+function shoot(arena: Arena, m: {x: number, y: number, id: number}, attack: Attack, angle: number, speed: number, radius: number, life: number, extra: Partial<Bullet> = {}): Bullet {
     speed *= BULLET_SPEED;
-    arena.bullets.push({x: m.x, y: m.y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, life: life / BULLET_SPEED, radius, damage: attack.bulletDamage, attack, from: m.id, ...extra});
+    const b: Bullet = {x: m.x, y: m.y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, life: life / BULLET_SPEED, radius, damage: attack.bulletDamage, attack, from: m.id, ...extra};
+    arena.bullets.push(b);
     arena.tally.bulletsFired++;
+    return b;
 }
 
 function emit(arena: Arena, m: MonsterBody, attack: Attack, count: number, every: number, fireOne: Emitter['fire']) {
@@ -1025,14 +1040,17 @@ function firePattern(arena: Arena, m: MonsterBody, attack: Attack) {
             break;
         case 'shockwave': {
             const off = rng() * Math.PI;
-            for (let i = 0; i < 14; i++) shoot(arena, m, attack, off + i * Math.PI / 7, 200, 6, 3);
+            for (let i = 0; i < 14; i++) {
+                const b = shoot(arena, m, attack, off + i * Math.PI / 7, 200, 6, 3);
+                if (AREA_DENIAL.has(m.key)) denial(b, DENIAL_STOP);
+            }
             break;
         }
         case 'boulder': {
             // Lobbed at where the hero is heading; it breaks into a ring there.
-            const p = leadPoint(arena, m, 190, 1);
+            const p = leadPoint(arena, m, BOULDER_SPEED, 1);
             const d = dist(m.x, m.y, p.x, p.y);
-            shoot(arena, m, attack, angleTo(m.x, m.y, p.x, p.y), 190, 13, Math.min(3.2, d / 190), {burst: 8, spiral: {every: SPIRAL_EVERY, t: SPIRAL_EVERY, angle: arena.rng() * Math.PI}});
+            shoot(arena, m, attack, angleTo(m.x, m.y, p.x, p.y), BOULDER_SPEED, 13, Math.min(4.8, d / BOULDER_SPEED), {burst: 8, spiral: {every: SPIRAL_EVERY, t: SPIRAL_EVERY, angle: arena.rng() * Math.PI}});
             break;
         }
         case 'snipe': {
@@ -1342,6 +1360,12 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
             const sp = Math.hypot(b.vx, b.vy);
             b.vx = Math.cos(cur + turn) * sp; b.vy = Math.sin(cur + turn) * sp;
         }
+        // Area denial: slowing to a stop, then resting there a while.
+        if (b.decel) {
+            const sp = Math.hypot(b.vx, b.vy), next = sp - b.decel * dt;
+            if (next <= 0) { b.vx = 0; b.vy = 0; b.decel = undefined; b.life = b.linger ?? 0; }
+            else { b.vx *= next / sp; b.vy *= next / sp; }
+        }
         b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
         // Walls stop bullets (a boulder breaks there).
         if (b.life > 0 && blocked(arena, b.x, b.y)) { b.x -= b.vx * dt; b.y -= b.vy * dt; b.life = 0; }
@@ -1349,14 +1373,18 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
         if (b.spiral && b.life > 0 && (b.spiral.t -= dt) <= 0) {
             b.spiral.t += b.spiral.every;
             b.spiral.angle += SPIRAL_TURN;
-            for (const arm of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) shoot(arena, {x: b.x, y: b.y, id: b.from}, b.attack, b.spiral.angle + arm, 120, 5, 2.4, {damage: b.attack.bulletDamage * SPIRAL_DAMAGE});
+            // Each arm carries the boulder's own velocity, so the arms keep their spacing around it.
+            for (const arm of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) {
+                const s = shoot(arena, {x: b.x, y: b.y, id: b.from}, b.attack, b.spiral.angle + arm, 120, 5, 2.4, {damage: b.attack.bulletDamage * SPIRAL_DAMAGE});
+                s.vx += b.vx; s.vy += b.vy;
+            }
         }
         if (b.life > 0 && dist(b.x, b.y, hero.x, hero.y) < b.radius + HERO_RADIUS) {
             b.life = -1;
             heroStruck(arena, b.attack, b.damage, b.x - b.vx, b.y - b.vy, b.from);
         } else if (b.burst && b.life <= 0) {
             const off = arena.rng() * Math.PI;
-            for (let i = 0; i < b.burst; i++) shoot(arena, {x: b.x, y: b.y, id: b.from}, b.attack, off + i * Math.PI * 2 / b.burst, 150, 6, 3);
+            for (let i = 0; i < b.burst; i++) denial(shoot(arena, {x: b.x, y: b.y, id: b.from}, b.attack, off + i * Math.PI * 2 / b.burst, 150, 6, 3), DENIAL_STOP);
             arena.flashes.push({kind: 'burst', x: b.x, y: b.y, radius: 26, color: b.attack.color, t: 0.2, max: 0.2});
         } else if (b.puddle && b.life <= 0) {
             // Lands and spreads.
