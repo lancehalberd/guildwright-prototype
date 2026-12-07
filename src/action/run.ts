@@ -15,11 +15,15 @@ import {PREMIUM_CHANCE, premiumKey, requireMaterial} from '../data/materials';
 import {cursePremium} from '../data/passives';
 import {encounterPower, questXpLevel, quests, xpMultiplier} from '../data/quests';
 import {trophyGoldXp} from '../data/trophies';
-import {completeClear, gainXp, getEntryFee, getRewardBonuses, startRest} from '../engine/runner';
+import {bossAmbitionFor} from '../engine/ambitions';
+import {activeRules} from '../engine/rules';
+import {recordHandClear} from '../engine/expeditions';
+import {challengeKeys, completeClear, gainXp, getEntryFee, getModifierDefs, getRewardBonuses, startRest, winBoss, winRite} from '../engine/runner';
+import {monsters} from '../data/quests';
 import {addMaterial, getActiveModifiers, getQuestProgress} from '../engine/state';
 import {getCachedStats} from '../engine/stats';
 import type {Adventurer, GameState, PoolEntry, RewardBonuses, Tier} from '../engine/types';
-import {createArena, HERO_RADIUS, stepArena, TICK, type Arena, type ArenaInput, type TestWeapon} from './sim';
+import {createArena, HERO_RADIUS, stepArena, TICK, type Arena, type ArenaInput, type ArenaOptions, type RuleStacks, type TestWeapon} from './sim';
 
 export interface Loot {
     material: string
@@ -72,6 +76,14 @@ export interface RiftRun {
     // Quest modifiers in effect, and the reward bonuses they bring.
     modifiers: string[]
     bonuses: RewardBonuses
+    // Monster stat keys: the modifiers plus any challenge (Endless trial, Void).
+    fightKeys: string[]
+    // Area rule stacks for the whole run.
+    stacks: RuleStacks
+    // Fights waiting after the final room (rite boss, ambition boss, bonus rare), and the one
+    // being fought now.
+    extras: Extra[]
+    extra: Extra | null
     // Seconds of play over all rooms.
     clock: number
     // Messages for the view (picked up, banked, next room).
@@ -88,6 +100,9 @@ export const BAG_RADIUS = 14;
 // Share of max life restored walking through an ordinary door.
 export const ROOM_HEAL = 0.25;
 
+export type Extra = 'rite' | 'boss' | 'bonus';
+export const EXTRA_NAME: Record<Extra, string> = {rite: 'Rite boss', boss: 'Ambition boss', bonus: 'Bonus rare'};
+
 const emptyHaul = (): Haul => ({loot: [], gold: 0, xp: 0});
 
 // Can this hero go on a real run now: at the guild and not busy or resting.
@@ -95,7 +110,28 @@ export function canRunForReal(hero: Adventurer): boolean {
     return hero.activity.kind === 'idle';
 }
 
-export interface RunOptions {danger?: number, real?: boolean, room?: number, seed?: number, weapon?: TestWeapon, gear?: number, modifiers?: string[]}
+export interface RunOptions {danger?: number, real?: boolean, room?: number, seed?: number, weapon?: TestWeapon, gear?: number, modifiers?: string[], challenge?: string[]}
+
+// The arena options for a room of this run: carried life, modifiers, the area rules in force there.
+function roomOptions(run: Pick<RiftRun, 'seed' | 'room' | 'danger' | 'weapon' | 'gear' | 'fightKeys' | 'stacks' | 'questKey' | 'modifiers'>, extra: Extra | null, hp?: number, ward?: number): ArenaOptions {
+    const quest = quests[run.questKey];
+    const defs = getModifierDefs(quest, run.modifiers);
+    const rite = defs.find(m => m.rite)?.rite;
+    const options: ArenaOptions = {seed: run.seed + run.room * 7919 + (extra ? 104729 * (1 + ['rite', 'boss', 'bonus'].indexOf(extra)) : 0), danger: run.danger, hp, ward,
+        weapon: run.weapon, gear: run.gear, modifiers: run.fightKeys, stacks: run.stacks, rules: [...activeRules(quest, defs, run.room)]};
+    if (extra === 'rite' && rite) {
+        options.lineup = [rite.boss];
+        options.solo = true;
+        options.ritePhases = {boss: rite.boss, phases: rite.bossPhases, base: [...(quest.rules ?? []), ...defs.flatMap(m => m.rules ?? [])]};
+        options.rules = [...activeRules(quest, defs, run.room, 1)];
+    } else if (extra === 'boss') {
+        options.lineup = [quest.boss!.monster];
+        options.solo = true;
+    } else if (extra === 'bonus') {
+        options.lineup = quest.encounters[quest.encounters.length - 1].monsters;
+    }
+    return options;
+}
 
 // Starts a run for real from the quest panel (a Rift Walk world): the hero's chosen modifiers, the
 // entry fee paid, a run counted. Returns why not, if the hero can't go.
@@ -107,7 +143,13 @@ export function startQuestRun(state: GameState, hero: Adventurer, questKey: stri
     if (state.gold < fee) return `Needs ${fee} gold for the entry fee`;
     state.gold -= fee;
     getQuestProgress(state, questKey).runs++;
-    return createRun(state, hero, questKey, {real: true, modifiers});
+    // The run record the auto-battle keeps, so contracts, records and the run panel see this run.
+    const previous = hero.run?.questKey === questKey ? hero.run.number : 0;
+    hero.run = {questKey, number: previous + 1, cleared: -1, stopAt: quest.encounters.length - 1, loot: {}, gold: 0, xp: 0, fee, modifiers};
+    const challenge = challengeKeys(state, hero, quest);
+    if (challenge.length) hero.run.challenge = challenge;
+    if (hero.activeContract) hero.run.contract = {...hero.activeContract};
+    return createRun(state, hero, questKey, {real: true, modifiers, challenge});
 }
 
 export function createRun(state: GameState, hero: Adventurer, questKey: string, options: RunOptions = {}): RiftRun {
@@ -118,9 +160,13 @@ export function createRun(state: GameState, hero: Adventurer, questKey: string, 
     const danger = real ? 1 : options.danger ?? 1;
     const weapon = real ? undefined : options.weapon, gear = real ? 1 : options.gear ?? 1;
     const modifiers = options.modifiers ?? [];
+    const fightKeys = [...modifiers, ...(options.challenge ?? [])];
+    const stacks = {corrosion: 0, karma: 0};
+    const base = {seed, room, danger, weapon, gear, fightKeys, stacks, questKey, modifiers};
     return {
-        state, hero, questKey, room, danger, real, seed, weapon, gear, modifiers, bonuses: getRewardBonuses(quests[questKey], modifiers),
-        arena: createArena(state, hero, questKey, room, {seed, danger, weapon, gear, modifiers}),
+        state, hero, questKey, room, danger, real, seed, weapon, gear, modifiers, fightKeys, stacks, extras: [], extra: null,
+        bonuses: getRewardBonuses(quests[questKey], fightKeys),
+        arena: createArena(state, hero, questKey, room, roomOptions(base, null)),
         pack: emptyHaul(), banked: emptyHaul(), bags: [], roomDrops: 0, door: null, exit: null, result: 'running', clock: 0, notes: [],
     };
 }
@@ -218,29 +264,74 @@ function bank(run: RiftRun) {
     run.notes.push('Pack banked');
 }
 
-function nextRoom(run: RiftRun) {
-    const {arena, state, hero} = run;
+// The fights a full clear reveals, as the auto-battle rolls them: the rite's boss with the rite on,
+// the ambition boss for a hero who dreams of it (with its modifiers on), and a bonus rare by chance.
+function rollExtras(run: RiftRun): Extra[] {
     const quest = quests[run.questKey];
-    const shrine = run.door?.shrine;
-    if (run.real) getQuestProgress(state, run.questKey).bestEncounter = Math.max(getQuestProgress(state, run.questKey).bestEncounter, run.room);
-    if (shrine) bank(run);
-    if (run.room >= quest.encounters.length - 1) {
-        bank(run);
-        run.result = 'cleared';
-        // A real clear counts as the auto-battle's does: clear trophy, records and contracts.
-        if (run.real) completeClear(state, hero, quest);
-        return;
+    const out: Extra[] = [];
+    if (getModifierDefs(quest, run.modifiers).some(m => m.rite)) out.push('rite');
+    const ambition = bossAmbitionFor(run.hero, run.questKey);
+    if (quest.boss && ambition && (ambition.mods ?? []).every(m => run.modifiers.includes(m))) out.push('boss');
+    if (run.arena.rng() < (run.bonuses.bonusRareChance ?? 0)) out.push('bonus');
+    return out;
+}
+
+// An extra fight won: the boss's legendary drop (and the rite's portal), straight into the save.
+function winExtra(run: RiftRun, extra: Extra) {
+    const quest = quests[run.questKey];
+    const name = extra === 'bonus' ? 'The bonus rare' : monsters[extra === 'boss' ? quest.boss!.monster : getModifierDefs(quest, run.modifiers).find(m => m.rite)!.rite!.boss].name;
+    if (!run.real) { run.notes.push(`${name} falls (practice: no legendary)`); return; }
+    if (extra === 'boss') { getQuestProgress(run.state, run.questKey).bossFought = true; winBoss(run.state, run.hero, quest); }
+    if (extra === 'rite') winRite(run.state, run.hero, quest, getModifierDefs(quest, run.modifiers).find(m => m.rite)!.rite!, run.arena.rng);
+    run.notes.push(`${name} falls`);
+}
+
+function finish(run: RiftRun) {
+    bank(run);
+    run.result = 'cleared';
+    // A real clear counts as the auto-battle's does: clear trophy, records and contracts.
+    if (run.real) {
+        if (run.hero.run?.questKey === run.questKey) run.hero.run.cleared = run.room;
+        // The clear goes in the hero's run book, for Expeditions.
+        recordHandClear(run.state, run.hero, run.questKey, run.modifiers, run.clock);
+        completeClear(run.state, run.hero, quests[run.questKey]);
     }
-    // Life carries over, plus a little from the walk; a shrine restores it.
-    const maxHealth = arena.stats.maxHealth;
-    const hp = shrine ? maxHealth : arena.hero.hp + ROOM_HEAL * maxHealth;
+}
+
+function enterRoom(run: RiftRun, extra: Extra | null, hp: number) {
+    const {state, hero} = run;
     const stats = getCachedStats(state, hero);
-    run.room++;
-    run.arena = createArena(state, hero, run.questKey, run.room, {seed: run.seed + run.room * 7919, danger: run.danger, hp, ward: stats.maxWard * (run.gear ?? 1), weapon: run.weapon, gear: run.gear, modifiers: run.modifiers});
+    // Lifeless: ward doesn't refill between rooms.
+    const ward = run.arena.rules.has('noRecovery') ? run.arena.hero.ward : stats.maxWard * (run.gear ?? 1);
+    run.extra = extra;
+    run.arena = createArena(state, hero, run.questKey, run.room, roomOptions(run, extra, hp, ward));
     run.bags = [];
     run.roomDrops = 0;
     run.door = null;
     run.exit = null;
+}
+
+function nextRoom(run: RiftRun) {
+    const {arena, state} = run;
+    const quest = quests[run.questKey];
+    const shrine = run.door?.shrine;
+    const lifeless = arena.rules.has('noRecovery');
+    if (run.real && !run.extra) getQuestProgress(state, run.questKey).bestEncounter = Math.max(getQuestProgress(state, run.questKey).bestEncounter, run.room);
+    if (run.real && !run.extra && run.hero.run?.questKey === run.questKey) run.hero.run.cleared = Math.max(run.hero.run.cleared, run.room);
+    if (shrine) bank(run);
+    // Life carries over, plus a little from the walk; a shrine restores it. Lifeless: neither.
+    const maxHealth = arena.stats.maxHealth;
+    const hp = lifeless ? arena.hero.hp : shrine ? maxHealth : arena.hero.hp + ROOM_HEAL * maxHealth;
+    if (run.room >= quest.encounters.length - 1) {
+        if (run.extra) winExtra(run, run.extra);
+        const extra = run.extras.shift();
+        if (!extra) { finish(run); return; }
+        enterRoom(run, extra, hp);
+        run.notes.push(EXTRA_NAME[extra]);
+        return;
+    }
+    run.room++;
+    enterRoom(run, null, hp);
     run.notes.push(`Room ${run.room + 1}`);
 }
 
@@ -276,8 +367,14 @@ export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
         const bag = roomRewards(run);
         if (bag) run.bags.push(bag);
         const quest = quests[run.questKey];
-        run.door = {x: arena.w - 24, y: arena.h / 2, shrine: CHECKPOINTS.includes(run.room) || run.room === quest.encounters.length - 1};
-        if (RETURN_ROOMS.includes(run.room) && run.room < quest.encounters.length - 1) run.exit = {x: 24, y: arena.h / 2};
+        const last = run.room === quest.encounters.length - 1;
+        // A full clear reveals its extra fights at once, so the door can say what waits.
+        if (last && !run.extra) {
+            run.extras = rollExtras(run);
+            for (const e of run.extras) run.notes.push(`${EXTRA_NAME[e]} awaits`);
+        }
+        run.door = {x: arena.w - 24, y: arena.h / 2, shrine: !run.extra && (CHECKPOINTS.includes(run.room) || last)};
+        if (RETURN_ROOMS.includes(run.room) && !last) run.exit = {x: 24, y: arena.h / 2};
     }
     if (run.exit && Math.hypot(run.exit.x - hero.x, run.exit.y - hero.y) < DOOR_RADIUS + HERO_RADIUS) {
         // Home with what you carry.

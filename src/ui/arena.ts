@@ -9,7 +9,10 @@
 // the finger lands); the hero aims at the nearest monster and fires on their own.
 import {monsters, quests} from '../data/quests';
 import {ARENA_H, ARENA_W, drainArenaEvents, HERO_RADIUS, nearestMonster, TEST_WEAPONS, TICK, type Arena, type ArenaInput, type Shot, type TestWeapon} from '../action/sim';
-import {BAG_RADIUS, canRunForReal, createRun, DOOR_RADIUS, drainRunNotes, stepRun, type Haul, type RiftRun} from '../action/run';
+import {BAG_RADIUS, canRunForReal, createRun, DOOR_RADIUS, drainRunNotes, EXTRA_NAME, stepRun, type Haul, type RiftRun} from '../action/run';
+import {ruleInfo} from '../engine/rules';
+import {challengeKeys} from '../engine/runner';
+import {getActiveModifiers} from '../engine/state';
 import {requireMaterial} from '../data/materials';
 import type {Ailments} from '../engine/types';
 import type {Adventurer, GameState} from '../engine/types';
@@ -56,7 +59,11 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     let paused = false;
     let weapon: TestWeapon | undefined;
     let gear = 1;
-    let run: RiftRun = fixed ?? createRun(state, hero, quest.key, {room, danger});
+    // Practice runs use the modifiers set on the quest panel, so rites and area rules can be tried.
+    function fightSetup() {
+        return {modifiers: getActiveModifiers(state, hero, quest), challenge: challengeKeys(state, hero, quest)};
+    }
+    let run: RiftRun = fixed ?? createRun(state, hero, quest.key, {room, danger, ...fightSetup()});
     let arena: Arena = run.arena;
     let banner: {text: string, life: number} | null = null;
     let floaters: Floater[] = [];
@@ -147,7 +154,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         }
         dangerSelect.disabled = weaponSelect.disabled = gearSelect.disabled = real;
         paused = false; pauseBtn.textContent = 'Pause';
-        run = createRun(state, hero, quest.key, {room, danger, real, weapon, gear});
+        run = createRun(state, hero, quest.key, {room, danger, real, weapon, gear, ...fightSetup()});
         arena = run.arena;
         floaters = [];
         banner = {text: `${quest.name} · room ${room + 1}${run.real ? ' · real run' : ''}`, life: 2};
@@ -382,7 +389,8 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             ctx.beginPath(); ctx.arc(d.x, d.y, DOOR_RADIUS, 0, Math.PI * 2); ctx.stroke();
             ctx.fillStyle = '#fff'; ctx.font = 'bold 12px system-ui,sans-serif'; ctx.textAlign = 'right';
             const last = run.room >= quest.encounters.length - 1;
-            ctx.fillText(last ? 'Finish' : d.shrine ? 'Shrine' : 'Next room', d.x - DOOR_RADIUS - 6, d.y + 4);
+            const ahead = last && run.extras.length ? EXTRA_NAME[run.extras[0]] : '';
+            ctx.fillText(ahead ? `${d.shrine ? 'Shrine, then ' : ''}${ahead}` : last ? 'Finish' : d.shrine ? 'Shrine' : 'Next room', d.x - DOOR_RADIUS - 6, d.y + 4);
         }
         if (run.exit) {
             const e = run.exit;
@@ -486,9 +494,18 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         ctx.fillStyle = '#fff';
         ctx.fillText(`${arena.clock.toFixed(1)} s`, W - 14, 24);
         ctx.fillText(arena.strikes.map(s => s.kind === 'unarmed' ? 'fists' : s.kind).join(' + '), W - 14, 40);
-        ctx.fillText(`Room ${run.room + 1} / ${quest.encounters.length}`, W - 14, 56);
+        ctx.fillText(run.extra ? EXTRA_NAME[run.extra] : `Room ${run.room + 1} / ${quest.encounters.length}`, W - 14, 56);
         const packed = run.pack.loot.reduce((n, l) => n + l.amount, 0);
         ctx.fillText(`Pack: ${packed} item${packed === 1 ? "" : "s"}, ${run.pack.gold} gold, ${run.pack.xp} XP`, W - 14, 72);
+        // Area rules in force, with the run's stacks.
+        let ry = 88;
+        for (const r of arena.rules) {
+            const stack = r === 'corrosion' ? ` ${arena.stacks.corrosion}` : r === 'karma' ? ` ${arena.stacks.karma.toFixed(1)}` : '';
+            ctx.fillStyle = '#e599f7';
+            ctx.fillText(`${ruleInfo[r].name}${stack}`, W - 14, ry);
+            ry += 16;
+        }
+        ctx.fillStyle = '#fff';
         // Room banner.
         if (banner) {
             ctx.globalAlpha = Math.min(1, banner.life);

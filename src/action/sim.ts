@@ -13,8 +13,9 @@ import {itemTypes} from '../data/items';
 import {encounterPower, monsterBaseline, monsters as monsterDefs, quests} from '../data/quests';
 import {BLEED_SECONDS, BLIND_CAP, blindFactor, BURN_SECONDS, CHILL_CAP, GALE_CAP, galeFactor, inflict, MIN_DOT_DPS, shockFactor, SHOCK_CAP, slowFactor, SNARE_CAP, SUNDER_CAP, sunderFactor, tickAilments, tickBleed, WEAKEN_CAP, weakenFactor, type AilmentBonus} from '../engine/ailments';
 import {encounterLineup, getMonsterStats, kitDamageFactor, type MonsterStats} from '../engine/runner';
+import {corrode, corrosionStackChance, KARMA_DPS, REFLECT_SHARE} from '../engine/rules';
 import {exposedEvasion, getCachedStats, hitChance, hitRating, mitigateByType, mitigateDamage, penetrate, resolveItemRef, rollCritLevels, type AdventurerStats} from '../engine/stats';
-import type {AbilityAilment, Adventurer, Ailments, DamageMap, DamageType, Element, GameState, ItemTypeKey} from '../engine/types';
+import type {AbilityAilment, Adventurer, Ailments, DamageMap, DamageType, Element, GameState, ItemTypeKey, QuestRule} from '../engine/types';
 import {HOLD_DISTANCE, monsterPlan, ZONE_PATTERNS, type Attack, type MonsterPlan} from './patterns';
 
 export const TICK = 1 / 60;
@@ -297,6 +298,13 @@ export interface Arena {
     monsterStats: Record<string, MonsterInfo>
     // Clock time until which each monster kind's ability (key:index) is locked for its pack.
     locks: Record<string, number>
+    // Area rules in force (engine/rules.ts), and the run's stacks, shared with the run so they
+    // carry from room to room. A rite boss's room swaps its rules by the boss's life.
+    rules: Set<QuestRule>
+    stacks: RuleStacks
+    ritePhases?: {boss: string, phases: QuestRule[][], base: QuestRule[]}
+    // The hero's stats before Corrosion.
+    baseStats: AdventurerStats
     // Chill and shock on monsters compare a hit with this (an average monster's life here).
     ailmentThreshold: number
     ailmentBonus: AilmentBonus
@@ -365,7 +373,21 @@ export interface ArenaOptions {
     gear?: number
     // Quest modifiers in effect: monster stats and line-ups as the auto-battle has them.
     modifiers?: string[]
+    // Area rules in force, and the run's stacks (kept by reference across rooms).
+    rules?: QuestRule[]
+    stacks?: RuleStacks
+    ritePhases?: Arena['ritePhases']
+    // An extra fight after the final room: these monsters (one boss, or the final line-up again)
+    // instead of the encounter's, in a boss-sized room with no pack split.
+    lineup?: string[]
+    solo?: boolean
 }
+
+export interface RuleStacks {corrosion: number, karma: number}
+
+// Arena fights run LIFE_SCALE times as many hits as the auto-battle's, so per-hit area rules
+// (Karma stacks, Reflection) are cut by the same factor to keep their weight over a fight.
+const RULE_HIT_SCALE = 1 / LIFE_SCALE;
 
 export type TestWeapon = WeaponKind | 'dualSword' | 'dualDagger' | 'dualAxe' | 'dualWand';
 export const TEST_WEAPONS: TestWeapon[] = ['sword', 'axe', 'dagger', 'wand', 'greatsword', 'bow', 'staff', 'unarmed', 'dualSword', 'dualDagger', 'dualAxe', 'dualWand'];
@@ -402,15 +424,17 @@ export function createArena(state: GameState, hero: Adventurer, questKey = 'bram
     const rng = seeded(seed);
     const gear = options.gear ?? 1;
     const baseStats = getCachedStats(state, hero);
-    const stats = scaleStats(baseStats, gear);
+    const stacks = options.stacks ?? {corrosion: 0, karma: 0};
+    const unCorroded = scaleStats(baseStats, gear);
+    const stats = corrode(unCorroded, stacks.corrosion);
     let strikes = heroStrikes(state, hero, baseStats);
     if (gear !== 1) strikes = strikes.map(s => ({...s, damage: Object.fromEntries(Object.entries(s.damage).map(([t, v]) => [t, v * gear])) as HeroStrike['damage']}));
     if (options.weapon) strikes = testStrikes(strikes, options.weapon);
-    const tier = quest.encounters[encounterIndex].tier;
-    const pack = PACK[tier];
+    const tier = options.lineup ? 'R' : quest.encounters[encounterIndex].tier;
+    const pack = options.solo ? 1 : PACK[tier];
     const {w, h} = ROOM_SIZE[tier];
     const modifiers = options.modifiers ?? [];
-    const lineup = encounterLineup(quest, encounterIndex, modifiers);
+    const lineup = options.lineup ?? encounterLineup(quest, encounterIndex, modifiers);
     const monsterStats: Arena['monsterStats'] = {};
     for (const key of new Set(lineup)) monsterStats[key] = monsterInfo(questKey, encounterIndex, key, pack, danger, modifiers);
     const monsters: MonsterBody[] = [];
@@ -436,6 +460,7 @@ export function createArena(state: GameState, hero: Adventurer, questKey = 'bram
         rng, seed, w, h, pack, danger, modifiers, clock: 0, questKey, encounterIndex, heroId: hero.id, stats, strikes,
         hero: {x: 110, y: h / 2, hp: Math.min(stats.maxHealth, options.hp ?? stats.maxHealth), ward: Math.min(stats.maxWard, options.ward ?? stats.maxWard), cooldown: 0, aim: 0, exposed: 0, ailments: {}, strike: 0, hurt: 9, vx: 0, vy: 0},
         monsters, shots: [], bullets: [], hazards: [], flashes: [], emitters: [], events: [], result: 'fighting', monsterStats, locks: {}, kills: [],
+        rules: new Set(options.rules ?? []), stacks, ritePhases: options.ritePhases, baseStats: unCorroded,
         ailmentThreshold: monsterBaseline.hp * encounterPower(quest, encounterIndex),
         ailmentBonus: {chance: {burn: g('igniteChance'), chill: g('chillChance'), shock: g('shockChance')}, effect: g('ailmentEffect')},
         nextId: id,
@@ -560,10 +585,12 @@ function shotLands(arena: Arena, monster: MonsterBody, strike: number, share: nu
     let hits = 1;
     while (hits < 50 && arena.rng() < rating / (hits + 1)) hits++;
     let total = 0, topCrit = 0;
+    const dealtByType: DamageMap = {};
     const before = new Set(Object.keys(monster.ailments));
     for (let i = 0; i < hits; i++) {
         const {damage, byType, critLevels} = rollHeroHit(arena, strike, share, ms);
         total += hurtMonster(arena, monster, damage);
+        for (const [t, v] of Object.entries(byType) as [DamageType, number][]) dealtByType[t] = (dealtByType[t] ?? 0) + (v ?? 0);
         topCrit = Math.max(topCrit, critLevels);
         if (critLevels) arena.tally.crits++;
         // Elemental damage rolls burn, chill and shock as in the auto-battle.
@@ -572,7 +599,9 @@ function shotLands(arena: Arena, monster: MonsterBody, strike: number, share: nu
     monster.hurt = 0;
     arena.tally.hits += hits;
     arena.tally.dealt += total;
-    hero.hp = Math.min(stats.maxHealth, hero.hp + total * stats.lifeLeech + stats.lifeOnHit * hits);
+    if (!arena.rules.has('noRecovery')) hero.hp = Math.min(stats.maxHealth, hero.hp + total * stats.lifeLeech + stats.lifeOnHit * hits);
+    if (arena.rules.has('karma')) arena.stacks.karma += hits * RULE_HIT_SCALE;
+    if (arena.rules.has('reflect') && total > 0) reflectHit(arena, dealtByType, total);
     arena.events.push({kind: 'hit', x: monster.x, y: monster.y - monster.radius, amount: total, critLevels: topCrit, hits});
     for (const k of ['burns', 'chill', 'shock'] as const) if (monster.ailments[k] && !before.has(k)) {
         const name = {burns: 'Burning', chill: 'Chilled', shock: 'Shocked'}[k];
@@ -669,6 +698,7 @@ function heroStruck(arena: Arena, attack: Attack, damage: number, fromX: number,
         for (const [type, share] of Object.entries(attack.types) as [DamageType, number][]) byType[type] = damage * scale * share;
         const {taken, typed} = damageHero(arena, byType);
         arena.tally.bulletsTaken++;
+        corrodeOnHit(arena);
         const by = `${attack.key} ${attack.name} (${attack.pattern})`;
         arena.tally.takenBy[by] = (arena.tally.takenBy[by] ?? 0) + taken;
         arena.events.push({kind: 'heroHit', x: hero.x, y: hero.y - 16, amount: taken});
@@ -686,6 +716,59 @@ function heroStruck(arena: Arena, attack: Attack, damage: number, fromX: number,
         }
     }
     applyAilment(arena, attack, scale);
+}
+
+// ---- Area rules ----
+
+// Corrosion: a hit taken (not blocked) may add a stack, which lowers evasion, armor, max ward,
+// block and resistances for the rest of the run.
+function corrodeOnHit(arena: Arena) {
+    if (!arena.rules.has('corrosion') || arena.rng() >= corrosionStackChance(arena.stacks.corrosion)) return;
+    arena.stacks.corrosion++;
+    arena.stats = corrode(arena.baseStats, arena.stacks.corrosion);
+    arena.hero.ward = Math.min(arena.hero.ward, arena.stats.maxWard);
+}
+
+// Reflection: a share of what the hero dealt comes back as a hit on them, evaded against their own
+// accuracy and blocked as usual (one roll each), then armor and resistances.
+function reflectHit(arena: Arena, dealt: DamageMap, total: number) {
+    const {stats, rng} = arena;
+    if (rng() >= hitChance(stats.accuracy, stats.evasion)) return;
+    if (rng() < stats.blockChance) return;
+    const byType: DamageMap = {};
+    let any = 0;
+    // Split by type as rolled, scaled to what actually landed (overkill doesn't come back).
+    const sum = Object.values(dealt).reduce((x, y) => x + (y ?? 0), 0) || 1;
+    for (const [t, v] of Object.entries(dealt) as [DamageType, number][]) { byType[t] = (v ?? 0) * total / sum * REFLECT_SHARE * RULE_HIT_SCALE; any += byType[t]!; }
+    if (any <= 0) return;
+    const {taken} = damageHero(arena, byType);
+    arena.tally.takenBy['Reflection'] = (arena.tally.takenBy['Reflection'] ?? 0) + taken;
+}
+
+// Karma burns each second for every stack: armor cuts it, nothing avoids it.
+function tickRules(arena: Arena, dt: number) {
+    const {hero, stats} = arena;
+    if (arena.ritePhases) {
+        const boss = arena.monsters.find(m => m.key === arena.ritePhases!.boss && m.parent === undefined);
+        if (boss) {
+            const phases = arena.ritePhases.phases;
+            const i = Math.max(0, Math.min(phases.length - 1, Math.floor((1 - Math.max(0, boss.hp / boss.maxHp)) * phases.length)));
+            const next = new Set([...arena.ritePhases.base, ...phases[i]]);
+            const was = [...arena.rules].sort().join();
+            if ([...next].sort().join() !== was) {
+                arena.rules = next;
+                arena.events.push({kind: 'ailment', x: boss.x, y: boss.y - boss.radius - 30, text: 'The rite turns', color: '#e599f7'});
+            }
+        }
+    }
+    if (arena.stacks.karma > 0 && arena.rules.has('karma')) {
+        const taken = mitigateDamage({physical: KARMA_DPS * arena.stacks.karma * dt}, stats.armor * sunderFactor(hero.ailments), {}, arena.rng);
+        const soak = Math.min(hero.ward, taken);
+        hero.ward -= soak;
+        hero.hp -= taken - soak;
+        arena.tally.taken += taken;
+        arena.tally.takenBy['Karma'] = (arena.tally.takenBy['Karma'] ?? 0) + taken;
+    }
 }
 
 // ---- Monster patterns ----
@@ -1095,8 +1178,9 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
         arena.flashes = arena.flashes.filter(f => f.t > 0);
         return;
     }
-    // Regen and ailments.
-    hero.hp = Math.min(stats.maxHealth, hero.hp + stats.lifeRegen * dt);
+    // Regen, area rules and ailments.
+    if (!arena.rules.has('noRecovery')) hero.hp = Math.min(stats.maxHealth, hero.hp + stats.lifeRegen * dt);
+    tickRules(arena, dt);
     tickHeroAilments(arena, dt);
     // Shoot. Each strike sets its own cooldown; dual wielding alternates.
     hero.cooldown -= dt * slow;

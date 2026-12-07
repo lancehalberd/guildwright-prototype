@@ -1,5 +1,6 @@
 import {materialFound, materialHeld} from '../engine/codex';
 import {QUEST_PRESTIGE_STEP, questPrestigeScale, RAID_PRESTIGE_STEP, raidPrestigeScale} from '../engine/prestige';
+import {expeditionBlock, expeditionSeconds, recallExpedition, startExpedition} from '../engine/expeditions';
 import {canOpenNewWorld, childSlots, isRiftWalk, newWorldIndex, newWorldPrestige, worldList, type NewWorldOptions} from '../engine/worlds';
 import {statExplorerPanel, type StatExplorerState} from './statExplorer';
 import {raidPanel} from './raidPanel';
@@ -18,7 +19,7 @@ import {ACCURACY_GROWTH, classPassive, damageStats, questXpLevel, classes, encou
 import {kitHit, monsterKit, SPELL_DAMAGE} from '../engine/abilities';
 import {itemStatRound, craftItem, DECORATION_TIER_LEAD, maxDecorationPower, getBaseLimit, getDecorationLimit, isAccessory, getBaseStats, getCraftedItemStats, getDecorationStats, getSellValue, previewCraft, decorationScale, statScale} from '../engine/crafting';
 import {baseStatEntries, CAP_RULE, elements, resistStat, familyLabel, formatStat, formatStats, formatStatValue, roundStat, statDefs, statFamily, statOrder} from '../data/stats';
-import {assignQuest, challengeKeys, trialLevel, trialMax, encounterLineup, fightStats, pendingExtraFight, getAutoRecoverBudget, getEntryFee, getMonsterStats, getRecoverCost, typicalAttack, getRewardBonuses, recall, recoverInstantly, restSpeed, runOutcome, setStopAt, MONSTER_RESIST_CAP, REFLECT_SOURCE} from '../engine/runner';
+import {assignQuest, challengeKeys, trialLevel, trialMax, encounterLineup, fightStats, pendingExtraFight, getAutoRecoverBudget, getEntryFee, getMonsterStats, getRecoverCost, typicalAttack, getModifierDefs, getRewardBonuses, recall, recoverInstantly, restSpeed, runOutcome, setStopAt, MONSTER_RESIST_CAP, REFLECT_SOURCE} from '../engine/runner';
 import {canEquipInSlot, canHire, chooseStarter, equip, equipTrophy, itemLevelRequirement, levelForPower, retireAdventurer, getActiveModifiers, getQuestProgress, hireApplicant, isQuestCleared, isItemEquipped, isModifierUnlocked, isQuestUnlocked, modifierUnlockText, buySlot, expandGuild, nextExpansion, nextSlot, sellItem, setActiveModifiers, unequip} from '../engine/state';
 import {formatMod} from '../engine/mods';
 import {expansions, slotUnlocks, trackNames, unlockFame, type SlotTrack} from '../data/milestones';
@@ -376,6 +377,10 @@ export function activityText(state: GameState, adventurer: Adventurer): string {
     if (a.kind === 'traveling') {
         return `Traveling to ${quests[a.questKey].name} · ${Math.ceil(a.remaining)}s`;
     }
+    if (a.kind === 'expedition') {
+        const left = Math.max(0, a.total - a.elapsed);
+        return `Expedition to ${quests[a.questKey].name} · room ${Math.min(a.rooms + 1, quests[a.questKey].encounters.length)}/${quests[a.questKey].encounters.length} · ${fmtSeconds(left)}`;
+    }
     if (a.kind === 'resting') {
         const stats = getCachedStats(state, adventurer);
         const extra = pendingExtraFight(adventurer);
@@ -383,6 +388,11 @@ export function activityText(state: GameState, adventurer: Adventurer): string {
         return `${label} · ${Math.ceil(a.remaining / restSpeed(stats.maxHealth, stats.lifeRegen, adventurer.level))}s`;
     }
     return a.reason ?? (state.adventurers.length ? 'Idle at the guild' : '');
+}
+
+export function fmtSeconds(sec: number): string {
+    const s = Math.ceil(sec);
+    return s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`;
 }
 
 // ---------------- Adventurer ----------------
@@ -1802,7 +1812,9 @@ function questPanel(ctx: Ctx, questKey: string): HTMLElement {
     const picker = hero ? h('div', {class: 'forhero muted small'},
         `For ${hero.name}, level ${hero.level} ${classes[hero.classKey].name} · ${activityText(state, hero)}`) : null;
     const actions = h('div', {class: 'row'},
-        assigned
+        hero?.activity.kind === 'expedition'
+            ? h('button', {class: 'btn', onclick: () => { recallExpedition(hero); ctx.refresh(); }}, `Recall ${hero.name}`)
+        : assigned
             ? h('button', {class: 'btn', onclick: () => { recall(state, hero); ctx.refresh(); }}, `Recall ${hero.name}`)
             : inRaid(hero) ? recallFromRaid(ctx, hero!)
             : h('button', {class: 'btn primary', 'data-guide': 'send', disabled: !hero, onclick: () => sendOnQuest(ctx, hero, questKey)}, isRiftWalk(state) ? `Lead ${hero?.name ?? ''} in` : `Send ${hero?.name ?? ''}`),
@@ -1811,6 +1823,9 @@ function questPanel(ctx: Ctx, questKey: string): HTMLElement {
             elsewhere ? `${hero!.name} will leave ${elsewhere}` : '',
         ].filter(Boolean).join(' · ')),
     );
+
+    // Rift Walk: the selected hero's hand clears here, each one an Expedition they can repeat idle.
+    const expeditions = isRiftWalk(state) && hero ? expeditionRows(ctx, hero, questKey) : null;
 
     const record = h('div', {class: 'statgrid small'},
         statRow('Runs', progress.runs),
@@ -1829,7 +1844,7 @@ function questPanel(ctx: Ctx, questKey: string): HTMLElement {
         // Same title row as Normal (name, arrows, clear flag), so switching tabs doesn't move it.
         return questNav(ctx, questKey, withClearFlag(hero, questKey, shell(ctx, quest.name, `Endless: how deep can an adventurer get? No items, gold or XP: it only records depth.`, tabs, picker, ...endlessBody(ctx, quest, hero))));
     }
-    return questNav(ctx, questKey, withClearFlag(hero, questKey, shell(ctx, quest.name, quest.description, tabs, areaRules(quest, state), picker, actions, hero && (isQuestCleared(state, quest.key) || grantedModifiers(state, hero, quest.key).length) ? modifiersSection(ctx, quest, hero) : null, track, detail, pools, record,
+    return questNav(ctx, questKey, withClearFlag(hero, questKey, shell(ctx, quest.name, quest.description, tabs, areaRules(quest, state), picker, actions, expeditions, hero && (isQuestCleared(state, quest.key) || grantedModifiers(state, hero, quest.key).length) ? modifiersSection(ctx, quest, hero) : null, track, detail, pools, record,
         endlessOpen ? null : h('p', {class: 'muted small'}, `Endless opens after the first full clear of ${quest.name}.`), log)));
 }
 
@@ -2496,6 +2511,36 @@ function salvageBox(ctx: Ctx, itemId: string, salvaging: {itemId: string, picks:
 
 // The salvage yard on the map: build it, upgrade it, and how salvaging works.
 // Rift Walk worlds play quests by hand: main.ts hands the panels its launcher for the arena.
+// The hero's run book entries for this quest, each with a button to send them on it.
+function expeditionRows(ctx: Ctx, hero: Adventurer, questKey: string): HTMLElement | null {
+    const {state} = ctx;
+    const entries = (hero.runBook ?? []).filter(e => e.questKey === questKey);
+    const quest = quests[questKey];
+    const head = h('h3', null, 'Expeditions');
+    if (!entries.length) return h('div', null, head, h('div', {class: 'muted small'}, `Clear ${quest.name} by hand and ${hero.name} can repeat that clear while idle, at twice the time.`));
+    return h('div', null, head,
+        h('div', {class: 'muted small'}, `${hero.name} repeats a hand clear while idle: twice the time, the entry fee each run, each room's rewards as it goes. Needs at least the gear power worn for the clear.`),
+        ...entries.map(entry => {
+            const mods = getModifierDefs(quest, entry.modifiers).map(m => m.name);
+            const block = expeditionBlock(state, hero, entry);
+            const here = hero.activity.kind === 'expedition' && hero.activity.questKey === questKey && hero.activity.modifiers.join() === entry.modifiers.join();
+            return h('div', {class: 'row'},
+                h('button', {class: 'btn', disabled: !!block || here, title: block ?? '', onclick: () => {
+                    const why = startExpedition(state, hero, entry);
+                    if (why) ctx.toast(why);
+                    ctx.refresh();
+                }}, here ? 'On this expedition' : 'Send on expedition'),
+                h('span', {class: 'muted small grow'}, [
+                    mods.length ? mods.join(', ') : 'No modifiers',
+                    `${fmtSeconds(expeditionSeconds(entry))} a run (best ${fmtSeconds(entry.seconds)})`,
+                    `gear power ${entry.gearPower}`,
+                    block && !here ? block : '',
+                ].filter(Boolean).join(' · ')),
+            );
+        }),
+    );
+}
+
 let runLauncher: ((hero: Adventurer, questKey: string) => void) | null = null;
 export function setRunLauncher(fn: (hero: Adventurer, questKey: string) => void) {
     runLauncher = fn;

@@ -1258,6 +1258,7 @@ function mapSpotOf(hero: GameState['adventurers'][number]): MapSpot {
     // In a raid: at the raid's site, faded unless fighting.
     if (assigned && raidOfQuest(assigned)) return {place: assigned, travel: false, faded: a.kind !== 'fighting'};
     if (a.kind === 'fighting') return {place: a.questKey, travel: false, faded: false};
+    if (a.kind === 'expedition') return {place: a.questKey, travel: last !== a.questKey, faded: false};
     // Setting out again from where the token already stands: no walk from the guild.
     if (a.kind === 'traveling') return last === a.questKey ? {place: a.questKey, travel: false, faded: false} : {place: a.questKey, travel: true, faded: false};
     if (a.kind === 'resting') {

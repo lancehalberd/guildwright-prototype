@@ -426,6 +426,9 @@ export interface RaidHit {
 export type Activity =
     {kind: 'idle', reason?: string}
     | {kind: 'traveling', questKey: string, remaining: number, total: number}
+    // Rift Walk: repeating one of the hero's own hand clears from their run book (engine/expeditions.ts).
+    // Each room's rewards land at every 1/12 of the total.
+    | {kind: 'expedition', questKey: string, modifiers: string[], elapsed: number, total: number, rooms: number}
     | {kind: 'fighting', questKey: string, encounterIndex: number, monsters: MonsterState[], cooldown: number, bonus?: boolean,
         // Seconds left of the entrance pause before anyone acts.
         entrance?: number,
@@ -496,6 +499,8 @@ export interface Adventurer {
     activity: Activity
     // The current or most recent run, for the run panel.
     run?: RunRecord
+    // Rift Walk: the hero's most recent hand clears, newest first, one per quest and modifier set.
+    runBook?: RunBookEntry[]
     // The previous run's recap, for comparing against the current one.
     previousRunStats?: RunStats
     // Which run that was and how it ended, for showing its recap while the next one runs.
@@ -623,6 +628,15 @@ export interface RunRecord {
     // A full clear waiting on this run's extra fights (rite, ambition boss, bonus rare): it counts
     // for trophies, contracts and records only once those are won too.
     clearPending?: boolean
+}
+
+export interface RunBookEntry {
+    questKey: string
+    modifiers: string[]
+    // Fastest hand clear, in seconds.
+    seconds: number
+    // Sum of the item power the hero wore for it.
+    gearPower: number
 }
 
 export interface RunStats {

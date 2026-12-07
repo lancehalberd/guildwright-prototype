@@ -21,6 +21,7 @@ import {heroRaid, raidNow, tickRaidsAfter, tickRaidsBefore} from './raids';
 export const REFLECT_SOURCE = ':reflect';
 import {levelUpRestock} from './shop';
 import {isPortalQuest, openPortal, PORTAL_SECONDS} from './portal';
+import {tickExpedition} from './expeditions';
 import type {AbilityAilment, AbilityEffect, Adventurer, DamageMap, DamageType, Element, GameState, MonsterModStat, MonsterState, PoolEntry, QuestDef, QuestModifierDef, RewardBonuses, RunRecord, RunStats, StatKey, Tier} from './types';
 
 // Combat runs in fixed ticks; rendering runs on its own loop.
@@ -628,7 +629,7 @@ function rollCount(chance: number, rng: Rng): number {
 // Armor pieces an ambition can ask an adventurer to go without.
 const ARMOR_SLOTS = ['body', 'head', 'gloves', 'boots'] as const;
 
-function winBoss(state: GameState, adventurer: Adventurer, quest: QuestDef) {
+export function winBoss(state: GameState, adventurer: Adventurer, quest: QuestDef) {
     const boss = quest.boss!;
     const r = records(adventurer);
     if (!r.bosses.includes(quest.key)) r.bosses.push(quest.key);
@@ -688,7 +689,8 @@ export function drainContractEvents(): ContractEvent[] {
     return contractEvents.splice(0);
 }
 
-function winEncounter(state: GameState, adventurer: Adventurer, quest: QuestDef, index: number, rng: Rng, bonus = false, count = quest.encounters[index].monsters.length, boss?: string) {
+// An expedition pays each room the same way but never reveals extra fights or counts a full clear.
+export function winEncounter(state: GameState, adventurer: Adventurer, quest: QuestDef, index: number, rng: Rng, bonus = false, count = quest.encounters[index].monsters.length, boss?: string, expedition = false) {
     const progress = getQuestProgress(state, quest.key);
     const encounter = quest.encounters[index];
     const tier: Tier = bonus || boss ? 'R' : encounter.tier;
@@ -762,6 +764,7 @@ function winEncounter(state: GameState, adventurer: Adventurer, quest: QuestDef,
         addLog(state, quest.key, `${adventurer.name} reached level ${adventurer.level}`, 'info');
     }
     const last = quest.encounters.length - 1;
+    if (expedition) return;
     if (index === last && !bonus && !boss) {
         // An adventurer who dreams of this quest's boss meets it, if the right modifiers are on.
         const ambition = bossAmbitionFor(adventurer, quest.key);
@@ -1838,6 +1841,8 @@ export function tickAdventurer(state: GameState, adventurer: Adventurer, dt: num
     }
     if (activity.kind === 'fighting') {
         tickFight(state, adventurer, dt, rng);
+    } else if (activity.kind === 'expedition') {
+        tickExpedition(state, adventurer, dt, rng);
     } else if (activity.kind === 'traveling') {
         activity.remaining -= dt;
         if (activity.remaining <= 0) {
@@ -1927,7 +1932,7 @@ export function drainPortalEvents(): PortalEvent[] {
 }
 
 // The rite's boss falls: its drop, then the keys are used up to open (or extend) the portal.
-function winRite(state: GameState, adventurer: Adventurer, quest: QuestDef, rite: NonNullable<QuestModifierDef['rite']>, rng: Rng) {
+export function winRite(state: GameState, adventurer: Adventurer, quest: QuestDef, rite: NonNullable<QuestModifierDef['rite']>, rng: Rng) {
     const {entry} = rollPool(rite.pool, rng);
     const first = !((state.obtained[entry.material] ?? 0) > 0);
     addMaterial(state, entry.material, 1);
