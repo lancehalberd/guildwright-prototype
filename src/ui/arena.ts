@@ -10,10 +10,10 @@
 // nearest monster and fires on their own.
 import {monsters, quests} from '../data/quests';
 import {drainArenaEvents, GAP, gapCenter, gapRect, ROOM_SIZE, WALL, HERO_RADIUS, nearestMonster, TEST_WEAPONS, TICK, type Arena, type ArenaInput, type Bullet, type Shot, type TestWeapon} from '../action/sim';
-import {BAG_RADIUS, canRunForReal, createRun, drainRunNotes, EXTRA_NAME, lootAll, stepRun, type Haul, type RiftRun} from '../action/run';
+import {BAG_RADIUS, canRunForReal, createRun, drainRunNotes, EXTRA_NAME, jumpToRoom, lootAll, stepRun, type Haul, type RiftRun} from '../action/run';
 import {ruleInfo} from '../engine/rules';
 import {challengeKeys, getAutoRecoverBudget, getRecoverCost, recoverInstantly} from '../engine/runner';
-import {getActiveModifiers} from '../engine/state';
+import {getActiveModifiers, isDebugMode} from '../engine/state';
 import {requireMaterial} from '../data/materials';
 import type {Ailments} from '../engine/types';
 import type {Adventurer, GameState} from '../engine/types';
@@ -32,6 +32,7 @@ const STYLE = `
 .rwarena>.runstrip select{font:inherit;font-size:13px}
 .rwarena>.runstrip .rs-rules{color:#9c36b5}
 .rwarena>.runstrip .enc{cursor:default}
+.rwarena>.runstrip button.enc{cursor:pointer}
 .rwarena .aend .ar-auto{display:flex;gap:6px;align-items:center;justify-content:center;flex-wrap:wrap;margin-top:8px}
 .rwarena .aend .ar-auto button{font:inherit;font-size:12px;padding:2px 8px;border-radius:6px;border:1px solid #6b5a3a;background:#2a2418;color:#eee}
 .rwarena .aend .ar-auto button.on{background:#6b5a3a}
@@ -425,6 +426,13 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         return `After a defeat, recovers once the cost drops to ${getAutoRecoverBudget(hero)} gold (${share * 100}% of this run's gold).`;
     }
     let stripKey = '';
+    // Debug mode: a click on a room's chip starts that room now.
+    function jumpTo(i: number) {
+        jumpToRoom(run, i);
+        endBox.hidden = true;
+        paused = false; pauseBtn.textContent = 'Pause';
+        syncStrip(true);
+    }
     function syncStrip(force = false) {
         const last = quest.encounters.length - 1;
         const cleared = (i: number) => i < run.room || i === run.room && (run.extra !== null || arena.result === 'won');
@@ -432,14 +440,16 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         const got = run.earned.loot.reduce((n, l) => n + l.amount, 0);
         const mins = Math.floor(run.clock / 60), secs = Math.floor(run.clock % 60);
         const rules = [...arena.rules].map(r => `${ruleInfo[r].name}${r === 'corrosion' ? ` ${arena.stacks.corrosion}` : r === 'karma' ? ` ${arena.stacks.karma.toFixed(1)}` : ''}`).join(' · ');
-        const key = [quest.key, run.room, run.extra, run.extras.join(), arena.result, run.result, got, run.earned.gold, run.earned.xp, mins, secs, rules, detailsOpen, hero.autoRecover].join('|');
+        const debug = isDebugMode() && run.result === 'running';
+        const key = [debug, quest.key, run.room, run.extra, run.extras.join(), arena.result, run.result, got, run.earned.gold, run.earned.xp, mins, secs, rules, detailsOpen, hero.autoRecover].join('|');
         if (key === stripKey && !force) return;
         stripKey = key;
         track.style.gridTemplateColumns = `repeat(${quest.encounters.length + extras.length}, 1fr)`;
         track.replaceChildren(
-            ...quest.encounters.map((e, i) => h('span', {
+            ...quest.encounters.map((e, i) => h(debug ? 'button' : 'span', {
+                onclick: debug ? () => jumpTo(i) : undefined,
                 class: ['enc', e.tier, cleared(i) ? 'cleared' : '', i === run.room && !run.extra ? 'current' : '', i === run.room && run.result === 'lost' && !run.extra ? 'failed' : ''].filter(Boolean).join(' '),
-                title: `Room ${i + 1} · ${e.monsters.map(k => monsters[k]?.name ?? k).join(', ')}`,
+                title: `Room ${i + 1} · ${e.monsters.map(k => monsters[k]?.name ?? k).join(', ')}${debug ? ' · debug: click to jump here' : ''}`,
             }, e.tier)),
             ...extras.map((x, k) => h('span', {
                 class: ['enc', 'R', k === 0 && run.extra ? 'current' : '', k === 0 && run.extra && arena.result === 'won' ? 'cleared' : ''].filter(Boolean).join(' '),

@@ -10,7 +10,7 @@ import {CombatView, setCombatSpeed, timeScale, VICTORY_BANNER_AT} from './ui/com
 import {closePreview, openPreview, previewOpen} from './ui/preview';
 import {backgroundUrl} from './ui/backgrounds';
 import {clearSave, exportSave, importSave, loadGame, saveGame} from './engine/save';
-import {addMaterial, checkProgress, nextExpansion, createNewGame, getQuestProgress, isModifierUnlocked, isQuestCleared, isQuestUnlocked} from './engine/state';
+import {addMaterial, checkProgress, isDebugMode, nextExpansion, createNewGame, setDebugMode, getQuestProgress, isModifierUnlocked, isQuestCleared, isQuestUnlocked} from './engine/state';
 import {getCachedStats, invalidateStats, levelCap, totalXpForLevel} from './engine/stats';
 import type {Adventurer, GameState, QuestDef, RaidAttempt, Tier} from './engine/types';
 import {adoptHandlers, fontZoomFix, h, shortNumber, svg, type Listened} from './ui/dom';
@@ -112,6 +112,8 @@ const themeIcons: Record<Theme, string> = {
     dark: '<svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg>',
 };
 let devOpen = false;
+// Debug mode is a dev setting kept on this device, not in the save.
+try { setDebugMode(localStorage.getItem('gw-debug') === '1'); } catch { /* private mode */ }
 // Motion preference, kept per browser apart from the save (Chris, v410). Full is the default even
 // when the device asks for reduced motion: players met with that Windows setting on didn't know it
 // was. Reduced keeps the floating numbers drifting gently and stops lunges, shakes and pulses.
@@ -435,6 +437,11 @@ function devMenu(): HTMLElement {
             showToast(hideDropToasts ? 'Item drop toasts are hidden' : 'Item drop toasts are back');
         }}, hideDropToasts ? 'Show item drop toasts' : 'Hide item drop toasts'),
         h('strong', null, 'Testing tools'),
+        h('button', {class: 'btn', 'aria-pressed': String(isDebugMode()), title: 'Debug mode: guild upgrades ignore fame and cost no gold, and in Rift Walk any encounter on the run strip can be clicked to jump straight to it', onclick: () => {
+            setDebugMode(!isDebugMode());
+            try { localStorage.setItem('gw-debug', isDebugMode() ? '1' : '0'); } catch { /* private mode */ }
+            renderAll();
+        }}, isDebugMode() ? 'Debug mode: on' : 'Debug mode: off'),
         h('button', {class: 'btn', onclick: () => { state.gold += 1000000; renderAll(); }}, '+1M gold'),
         h('button', {class: 'btn', onclick: () => { state.fame += 1000; renderAll(); }}, '+1000 fame'),
         h('button', {class: 'btn', onclick: () => {

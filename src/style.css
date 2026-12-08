@@ -496,6 +496,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     box-sizing: border-box;
 }
 .devmenu > * { flex-shrink: 0; }
+/* The menu lives in the HUD, whose own layer sits under the Rift Walk room: lift it while open. */
+.hud:has(.devmenu) { z-index: 50; }
 .toast {
     position: absolute;
     left: 50%;

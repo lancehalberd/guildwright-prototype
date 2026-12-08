@@ -405,6 +405,16 @@ export function lootAll(run: RiftRun) {
     run.bags = [];
 }
 
+// Debug mode: straight into another of the quest's rooms (any bags left are looted), life as it is.
+export function jumpToRoom(run: RiftRun, room: number) {
+    if (run.result !== 'running') return;
+    lootAll(run);
+    run.room = Math.max(0, Math.min(quests[run.questKey].encounters.length - 1, room));
+    run.extras = [];
+    enterRoom(run, null, run.arena.hero.hp);
+    run.notes.push(`Room ${run.room + 1}`);
+}
+
 export function drainRunNotes(run: RiftRun): string[] {
     const out = run.notes;
     run.notes = [];

@@ -20,7 +20,7 @@ import {kitHit, monsterKit, SPELL_DAMAGE} from '../engine/abilities';
 import {itemStatRound, craftItem, DECORATION_TIER_LEAD, maxDecorationPower, getBaseLimit, getDecorationLimit, isAccessory, getBaseStats, getCraftedItemStats, getDecorationStats, getSellValue, previewCraft, decorationScale, statScale} from '../engine/crafting';
 import {baseStatEntries, CAP_RULE, elements, resistStat, familyLabel, formatStat, formatStats, formatStatValue, roundStat, statDefs, statFamily, statOrder} from '../data/stats';
 import {assignQuest, challengeKeys, trialLevel, trialMax, encounterLineup, fightStats, pendingExtraFight, getAutoRecoverBudget, getEntryFee, getMonsterStats, getRecoverCost, typicalAttack, getModifierDefs, getRewardBonuses, recall, recoverInstantly, restSpeed, runOutcome, setStopAt, MONSTER_RESIST_CAP, REFLECT_SOURCE} from '../engine/runner';
-import {canEquipInSlot, canHire, chooseStarter, equip, equipTrophy, itemLevelRequirement, levelForPower, retireAdventurer, getActiveModifiers, getQuestProgress, hireApplicant, isQuestCleared, isItemEquipped, isModifierUnlocked, isQuestUnlocked, modifierUnlockText, buySlot, expandGuild, nextExpansion, nextSlot, sellItem, setActiveModifiers, unequip} from '../engine/state';
+import {canEquipInSlot, canHire, chooseStarter, equip, equipTrophy, itemLevelRequirement, levelForPower, retireAdventurer, getActiveModifiers, getQuestProgress, hireApplicant, isQuestCleared, isItemEquipped, isModifierUnlocked, isQuestUnlocked, modifierUnlockText, buySlot, expandGuild, isDebugMode, nextExpansion, nextSlot, sellItem, setActiveModifiers, unequip} from '../engine/state';
 import {formatMod} from '../engine/mods';
 import {expansions, slotUnlocks, trackNames, unlockFame, type SlotTrack} from '../data/milestones';
 import {earnedText, equippedBonuses, MAX_TROPHY_SLOTS, tierFor, trophies, trophyList, trophyTierName, type TrophyDef} from '../data/trophies';
@@ -3372,7 +3372,7 @@ function expansionSection(ctx: Ctx): HTMLElement | null {
             return `${x.name} applicants from ${x.at} fame${newClasses.length ? ` (${newClasses.join(', ')})` : ''}`;
         });
     const afford = state.gold >= e.gold;
-    const can = ready && afford;
+    const can = ready && afford || isDebugMode();
     const level = Math.max(0, Math.min(guildHallSizes.length - 1, state.expansion ?? 0));
     const url = siteArtUrl(`guild-${level}`) ?? siteArtUrl('guild');
     const [w, hgt] = guildHallSizes[level];
