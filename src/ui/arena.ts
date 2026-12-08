@@ -11,7 +11,7 @@
 import {isSfxOn, setSfxOn, sfxGain} from './music';
 import {monsters, quests} from '../data/quests';
 import {drainArenaEvents, GAP, gapCenter, gapRect, ROOM_SIZE, WALL, HERO_RADIUS, nearestMonster, TEST_WEAPONS, TICK, type Arena, type ArenaInput, type Bullet, type Shot, type TestWeapon} from '../action/sim';
-import {BAG_RADIUS, canRunForReal, createRun, drainRunLoot, drainRunNotes, EXTRA_NAME, jumpToRoom, lootAll, stepRun, type Haul, type RiftRun} from '../action/run';
+import {BAG_RADIUS, canRunForReal, clearResume, createRun, drainRunLoot, drainRunNotes, EXTRA_NAME, jumpToRoom, lootAll, stepRun, type Haul, type RiftRun} from '../action/run';
 import {ruleInfo} from '../engine/rules';
 import {challengeKeys, getAutoRecoverBudget, getRecoverCost, recoverInstantly} from '../engine/runner';
 import {getActiveModifiers, isDebugMode} from '../engine/state';
@@ -290,7 +290,8 @@ function loadImage(url: string | undefined): HTMLImageElement | null {
 // `fixed`: a real quest run started from the quest panel (a Rift Walk world). The practice pickers
 // are hidden, there is no restart, and leaving before the end abandons the run (what was earned is kept).
 // `host`: the element the room fills (the map and battle area), so the side panels stay in view.
-export function openArena(state: GameState, hero: Adventurer, onClose?: () => void, fixed?: RiftRun, host: HTMLElement = document.body) {
+// `held`: start held until the player clicks the room (a run resumed after a reload).
+export function openArena(state: GameState, hero: Adventurer, onClose?: () => void, fixed?: RiftRun, host: HTMLElement = document.body, held0 = false) {
     open?.();
     if (!document.getElementById('arena-style')) document.head.append(h('style', {id: 'arena-style'}, STYLE));
     // Story quests in order (raids and endless runs have their own rules).
@@ -302,7 +303,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     let paused = false;
     // Held without the player asking: they clicked outside the room (a panel), a dialog is up, or a
     // panel covers the whole room (phones). A click or tap on the room lets go.
-    let away = false;
+    let away = held0;
     let held: '' | 'dialog' | 'covered' | 'away' | 'hidden' = '';
     runOpen = !!fixed; shown = true; runHero = fixed ? hero : null; runQuest = fixed?.questKey ?? '';
     let wasShown = true;
@@ -1034,7 +1035,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     };
     // Leaving a real run early: what was earned stays, the hero walks home unhurt.
     function abandon() {
-        if (run.result === 'running') { lootAll(run); run.result = 'returned'; }
+        if (run.result === 'running') { lootAll(run); run.result = 'returned'; clearResume(run); }
         close();
     }
     // The end of a run: what it earned, the recap of every room, and (after a defeat) the rest: pay to

@@ -171,6 +171,33 @@ export function createRun(state: GameState, hero: Adventurer, questKey: string, 
         earned: emptyHaul(), bags: [], roomDrops: 0, door: null, result: 'running', clock: 0, notes: [], looted: [], dropped: [], picked: [],
     };
     noteSeen(run);
+    noteResume(run);
+    return run;
+}
+
+// A real run notes the room it enters (life as it walks in), so a reload can start that room again.
+function noteResume(run: RiftRun) {
+    if (!run.real) return;
+    const modifiers = run.modifiers;
+    run.state.riftResume = {heroId: run.hero.id, questKey: run.questKey, room: run.room, extra: run.extra, extras: [...run.extras],
+        seed: run.seed, modifiers: [...modifiers], challenge: run.fightKeys.filter(k => !modifiers.includes(k)),
+        stacks: {...run.stacks}, hp: run.arena.hero.hp};
+}
+export function clearResume(run: RiftRun) {
+    if (run.real && run.state.riftResume?.heroId === run.hero.id) run.state.riftResume = undefined;
+}
+
+// The run a reload left behind, back at the start of its last room; null when there's none to resume.
+export function resumeRun(state: GameState): RiftRun | null {
+    const r = state.riftResume;
+    const hero = r && state.adventurers.find(a => a.id === r.heroId);
+    if (!r || !hero || !quests[r.questKey] || !canRunForReal(hero)) { state.riftResume = undefined; return null; }
+    hero.hp = Math.max(1, r.hp);
+    const run = createRun(state, hero, r.questKey, {real: true, room: r.room, seed: r.seed, modifiers: r.modifiers, challenge: r.challenge});
+    run.stacks.corrosion = r.stacks.corrosion; run.stacks.karma = r.stacks.karma;
+    run.extras = [...r.extras];
+    if (r.extra || r.stacks.corrosion || r.stacks.karma) enterRoom(run, r.extra, Math.max(1, r.hp));
+    noteResume(run);
     return run;
 }
 
@@ -311,6 +338,7 @@ function winExtra(run: RiftRun, extra: Extra) {
 
 function finish(run: RiftRun) {
     run.result = 'cleared';
+    clearResume(run);
     // A clear sends the hero home whole.
     const full = getCachedStats(run.state, run.hero);
     run.arena.hero.hp = full.maxHealth; run.arena.hero.ward = full.maxWard;
@@ -341,6 +369,7 @@ function enterRoom(run: RiftRun, extra: Extra | null, hp: number) {
     run.extra = extra;
     run.arena = createArena(state, hero, run.questKey, run.room, roomOptions(run, extra, hp, ward));
     noteSeen(run);
+    noteResume(run);
     run.bags = [];
     run.roomDrops = 0;
     run.door = null;
@@ -383,6 +412,7 @@ export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
     if (run.real) run.hero.hp = Math.max(0, run.arena.hero.hp);
     if (arena.result === 'lost') {
         run.result = 'lost';
+        clearResume(run);
         if (run.real) {
             run.hero.hp = 0;
             startRest(run.state, run.hero, run.questKey, true);

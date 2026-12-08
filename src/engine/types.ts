@@ -765,6 +765,10 @@ export interface GameState {
     // Rift Walk: quests are played by hand (src/action). Founded at the world gate; every world
     // founded from a Rift Walk world has it too.
     riftWalk?: boolean
+    // Rift Walk: the room a real run was last in, so a reload resumes it from that room's start
+    // (action/run.ts). Cleared when the run ends.
+    riftResume?: {heroId: string, questKey: string, room: number, extra: 'rite' | 'boss' | 'bonus' | null, extras: ('rite' | 'boss' | 'bonus')[],
+        seed: number, modifiers: string[], challenge: string[], stacks: {corrosion: number, karma: number}, hp: number}
     // Materials found in any world: informational (codex, material cards), never functional.
     knownMaterials?: string[]
     // Materials held without being found (bought from the peddler or salvaged): their uses are known,

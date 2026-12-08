@@ -3,7 +3,7 @@ import {getMusicVolume, getSfxVolume, isMusicOn, isMuted, isSfxOn, setMusicOn, s
 import {isPremium, materialOrder, premiumBonus, requireMaterial} from './data/materials';
 import {applyWorld, switchWorld, worldGateShown, worldIndex, type NewWorldOptions} from './engine/worlds';
 import {setRunLauncher, setWorldSwitcher} from './ui/panels';
-import {startQuestRun} from './action/run';
+import {resumeRun, startQuestRun} from './action/run';
 import {classes, endlessKey, questHiddenOnMap, questOrder, questShape, quests, unlockKeys, unlockMet, unlockQuestNames} from './data/quests';
 import {devDrop, devPremiumDrop, getAutoRecoverBudget, getRecoverCost, recoverInstantly, drainCombatEvents, drainPortalEvents, pendingExtraFight, drainContractEvents, drainDropEvents, hasPendingCombatEvents, setLeaveGate, tick, TICK_SECONDS} from './engine/runner';
 import {ensureGuildContracts, ensurePersonalContract} from './engine/contracts';
@@ -3057,6 +3057,16 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) { sav
 
 buildMap();
 restoreView();
+// A Rift Walk run cut off by a reload (a new build): back at the start of its last room, held until
+// the room is clicked. It shows if the battle view was up; otherwise it waits behind the map.
+if (state.riftWalk && state.riftResume) {
+    const run = resumeRun(state);
+    if (run) {
+        openArena(state, run.hero, () => { saveGame(state); renderAll(); }, run, world, true);
+        if (ui.view === 'battle') ui.hero = run.hero.id;
+        renderAll();
+    }
+}
 if (state.notices?.length) {
     // After the toasts that loading itself can raise, so this one isn't replaced right away.
     const text = state.notices.join('. ') + '.';
