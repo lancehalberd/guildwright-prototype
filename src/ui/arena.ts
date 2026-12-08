@@ -784,7 +784,13 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         const BAG_SIZE: Record<string, number> = {C: 30, U: 34, R: 38, M: 42};
         for (const b of [...run.bags].sort((p, q) => p.y - q.y)) {
             const bob = Math.sin(performance.now() / 250 + b.x) * 2;
-            const size = BAG_SIZE[b.tier] ?? 30;
+            const size = b.legendary ? 50 : BAG_SIZE[b.tier] ?? 30;
+            // A legendary bag glows.
+            if (b.legendary) {
+                const glow = ctx.createRadialGradient(b.x, b.y, 4, b.x, b.y, 46);
+                glow.addColorStop(0, `rgba(255,169,77,${0.55 + 0.2 * Math.sin(performance.now() / 200)})`); glow.addColorStop(1, 'rgba(255,169,77,0)');
+                ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(b.x, b.y, 46, 0, Math.PI * 2); ctx.fill();
+            }
             ctx.fillStyle = 'rgba(0,0,0,0.3)';
             ctx.beginPath(); ctx.ellipse(b.x, b.y + BAG_RADIUS - 2, size * 0.45, 4, 0, 0, Math.PI * 2); ctx.fill();
             if (b.loot.some(l => l.premium)) {

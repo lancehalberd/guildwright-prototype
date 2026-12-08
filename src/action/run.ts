@@ -40,6 +40,8 @@ export interface Bag {
     loot: Loot[]
     gold: number
     xp: number
+    // A boss's or rite's legendary bag: picking it up wins that fight's reward.
+    legendary?: Extra
 }
 
 export interface Haul {
@@ -337,7 +339,8 @@ function nextRoom(run: RiftRun) {
     const maxHealth = arena.stats.maxHealth;
     const hp = lifeless ? arena.hero.hp : arena.hero.hp + ROOM_HEAL * maxHealth;
     if (run.room >= quest.encounters.length - 1) {
-        if (run.extra) winExtra(run, run.extra);
+        // The boss's and rite's rewards come in their legendary bag (looted on the way out with the rest).
+        if (run.extra === 'bonus') winExtra(run, run.extra);
         const extra = run.extras.shift();
         if (!extra) { finish(run); return; }
         enterRoom(run, extra, hp);
@@ -370,10 +373,13 @@ export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
     // Bags can be picked up mid-fight.
     const {hero} = arena;
     for (const b of run.bags) if (Math.hypot(b.x - hero.x, b.y - hero.y) < BAG_RADIUS + HERO_RADIUS + 6) pickUp(run, b);
-    run.bags = run.bags.filter(b => b.loot.length || b.gold || b.xp);
+    run.bags = run.bags.filter(b => b.loot.length || b.gold || b.xp || b.legendary);
     if (arena.result !== 'won') return;
     if (!run.door) {
-        const bag = roomRewards(run);
+        const at = arena.lastKill ?? {x: arena.w / 2, y: arena.h / 2};
+        const bag: Bag | null = run.extra === 'boss' || run.extra === 'rite'
+            ? {x: at.x, y: at.y, tier: 'M', loot: [], gold: 0, xp: 0, legendary: run.extra}
+            : roomRewards(run);
         if (bag) { run.bags.push(bag); run.dropped.push({tier: bag.tier, premium: bag.loot.some(l => l.premium)}); }
         const quest = quests[run.questKey];
         const last = run.room === quest.encounters.length - 1;
@@ -393,6 +399,7 @@ export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
 }
 
 function pickUp(run: RiftRun, b: RiftRun['bags'][number]) {
+    if (b.legendary) { run.picked.push('M'); winExtra(run, b.legendary); b.legendary = undefined; return; }
     earn(run, b);
     run.picked.push(b.tier);
     run.notes.push(b.loot.map(l => `+${l.amount} ${requireMaterial(l.material).name}`).concat(b.gold ? [`+${b.gold} gold`] : []).join(', '));
