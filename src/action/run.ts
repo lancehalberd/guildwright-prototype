@@ -88,6 +88,8 @@ export interface RiftRun {
     clock: number
     // Messages for the view (picked up, level up, next room).
     notes: string[]
+    // What each bag picked up held, for the view to list with icons; drained with the notes.
+    looted: {material: string, amount: number}[][]
     // Bags that fell since the view last looked, by rarity (for their sound).
     dropped: {tier: Tier, premium: boolean}[]
     // Bags picked up since the view last looked, by rarity.
@@ -166,7 +168,7 @@ export function createRun(state: GameState, hero: Adventurer, questKey: string, 
         state, hero, questKey, room, danger, real, seed, weapon, gear, modifiers, fightKeys, stacks, extras: [], extra: null,
         bonuses: getRewardBonuses(quests[questKey], fightKeys),
         arena: createArena(state, hero, questKey, room, roomOptions(base, null, real ? Math.max(1, hero.hp) : undefined)),
-        earned: emptyHaul(), bags: [], roomDrops: 0, door: null, result: 'running', clock: 0, notes: [], dropped: [], picked: [],
+        earned: emptyHaul(), bags: [], roomDrops: 0, door: null, result: 'running', clock: 0, notes: [], looted: [], dropped: [], picked: [],
     };
     noteSeen(run);
     return run;
@@ -430,7 +432,8 @@ function pickUp(run: RiftRun, b: RiftRun['bags'][number]) {
     if (b.legendary) { run.picked.push('M'); winExtra(run, b.legendary); b.legendary = undefined; return; }
     earn(run, b);
     run.picked.push(b.tier);
-    run.notes.push(b.loot.map(l => `+${l.amount} ${requireMaterial(l.material).name}`).concat(b.gold ? [`+${b.gold} gold`] : []).join(', '));
+    run.looted.push(b.loot.map(l => ({material: l.material, amount: l.amount})));
+    if (b.gold) run.notes.push(`+${b.gold} gold`);
     b.loot = []; b.gold = 0; b.xp = 0;
 }
 
@@ -450,6 +453,11 @@ export function jumpToRoom(run: RiftRun, room: number) {
     run.notes.push(`Room ${run.room + 1}`);
 }
 
+export function drainRunLoot(run: RiftRun): RiftRun['looted'] {
+    const out = run.looted;
+    run.looted = [];
+    return out;
+}
 export function drainRunNotes(run: RiftRun): string[] {
     const out = run.notes;
     run.notes = [];

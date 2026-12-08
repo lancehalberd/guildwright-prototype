@@ -11,11 +11,12 @@
 import {isSfxOn, setSfxOn, sfxGain} from './music';
 import {monsters, quests} from '../data/quests';
 import {drainArenaEvents, GAP, gapCenter, gapRect, ROOM_SIZE, WALL, HERO_RADIUS, nearestMonster, TEST_WEAPONS, TICK, type Arena, type ArenaInput, type Bullet, type Shot, type TestWeapon} from '../action/sim';
-import {BAG_RADIUS, canRunForReal, createRun, drainRunNotes, EXTRA_NAME, jumpToRoom, lootAll, stepRun, type Haul, type RiftRun} from '../action/run';
+import {BAG_RADIUS, canRunForReal, createRun, drainRunLoot, drainRunNotes, EXTRA_NAME, jumpToRoom, lootAll, stepRun, type Haul, type RiftRun} from '../action/run';
 import {ruleInfo} from '../engine/rules';
 import {challengeKeys, getAutoRecoverBudget, getRecoverCost, recoverInstantly} from '../engine/runner';
 import {getActiveModifiers, isDebugMode} from '../engine/state';
 import {requireMaterial} from '../data/materials';
+import {materialArtUrl} from './icons';
 import type {Ailments} from '../engine/types';
 import type {Adventurer, GameState} from '../engine/types';
 import {h} from './dom';
@@ -58,6 +59,11 @@ function arenaArt(name: string): HTMLImageElement | null {
 // Loot bag sprites by tier, and the sound each tier's bag makes as it drops.
 const bagFiles = import.meta.glob('../assets/bags/*.webp', {eager: true, query: '?inline', import: 'default'}) as Record<string, string>;
 const bagImgs = new Map<string, HTMLImageElement | null>();
+const matImgs = new Map<string, HTMLImageElement | null>();
+function matImg(key: string): HTMLImageElement | null {
+    if (!matImgs.has(key)) matImgs.set(key, loadImage(materialArtUrl(key)));
+    return matImgs.get(key)!;
+}
 function bagArt(tier: string): HTMLImageElement | null {
     if (!bagImgs.has(tier)) bagImgs.set(tier, loadImage(Object.entries(bagFiles).find(([path]) => path.endsWith(`/bag-${tier}.webp`))?.[1]));
     return bagImgs.get(tier)!;
@@ -166,7 +172,7 @@ function buildRoomLayer(arena: Arena, questKey: string, seed: number): HTMLCanva
     return c;
 }
 
-interface Floater {x: number, y: number, text: string, color: string, size: number, life: number, max: number, alpha?: number}
+interface Floater {x: number, y: number, text: string, color: string, size: number, life: number, max: number, alpha?: number, icon?: HTMLImageElement | null}
 
 // Dev (Rift Walk worlds only): draw every body's, bullet's and zone's hit box.
 let hitboxes = (() => { try { return localStorage.getItem('rw-hitboxes') === '1'; } catch { return false; } })();
@@ -906,6 +912,11 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             ctx.fillText(f.text, f.x + 1, f.y - t * 30 + 1);
             ctx.fillStyle = f.color;
             ctx.fillText(f.text, f.x, f.y - t * 30);
+            // A material's icon just left of its line.
+            if (f.icon && f.icon.complete && f.icon.naturalWidth) {
+                const s = f.size + 5, w = ctx.measureText(f.text).width;
+                ctx.drawImage(f.icon, f.x - w / 2 - s - 3, f.y - t * 30 - s * 0.8, s, s);
+            }
         }
         // Monster bullets, over everything else in the room: a dark halo to lift them off any floor,
         // then a shape by element (dart, flame, shard, spark, orb) with a dark rim and a bright core.
@@ -1091,6 +1102,9 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             const rarest = (tiers: string[]) => tiers.reduce((a, t) => 'CURM'.indexOf(t) > 'CURM'.indexOf(a) ? t : a);
             if (run.dropped.length) { playSfx('drop', rarest(run.dropped.map(d => d.tier))); run.dropped.length = 0; }
             if (run.picked.length) { playSfx('pickup', rarest(run.picked)); run.picked.length = 0; }
+            // Each bag's contents, a line per material with its icon, stacked up from the hero.
+            for (const bag of drainRunLoot(run)) bag.forEach((l, i) => floaters.push({x: arena.hero.x, y: arena.hero.y - 40 - i * 18,
+                text: `+${l.amount} ${requireMaterial(l.material).name}`, color: '#d3f9d8', size: 13, life: 1.8, max: 1.8, icon: matImg(l.material)}));
             for (const note of drainRunNotes(run)) if (!note.startsWith('Room')) floaters.push({x: arena.hero.x, y: arena.hero.y - 40, text: note, color: note.startsWith('Level') ? '#ffd43b' : '#d3f9d8', size: 13, life: 1.6, max: 1.6});
             if (banner && (banner.life -= dt) <= 0) banner = null;
             addFloaters();

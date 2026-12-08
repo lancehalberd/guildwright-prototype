@@ -196,6 +196,8 @@ for (const [path, url] of Object.entries(import.meta.glob('../assets/materials/*
     const m = /\/(\w+)\.webp$/.exec(path);
     if (m) materialArt[m[1]] = url;
 }
+// The material's pixel art, if it has some (for canvas drawing).
+export function materialArtUrl(key: string): string | undefined { return materialArt[plainKey(key)]; }
 export function materialIcon(key: string, className = ''): Element {
     const [shape, color] = materialLooks[plainKey(key)] ?? ['gem', 'stone'];
     const cls = `c-${color}${isPremium(key) ? ' premium' : ''}${className ? ' ' + className : ''}`;
