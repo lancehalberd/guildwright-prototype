@@ -30,7 +30,8 @@ steady = rms > med * 0.6
 # Smooth steady over 1s.
 k = int(fps)
 sm = np.convolve(steady.astype(float), np.ones(k) / k, 'same') > 0.9
-PRE = int(2 * fps)
+# --pre=SECONDS also matches that much before each seam point (default 0: only after).
+PRE = int(float(next((a.split('=')[1] for a in sys.argv if a.startswith('--pre=')), '0')) * fps)
 W = int(4 * fps) + PRE
 best = (-1, 0, 0)
 s_lo, s_hi = int(2 * fps), int(50 * fps)
@@ -88,7 +89,7 @@ ref = mono[s_smp:s_smp + L]
 cc = [np.dot(ref, mono[e_smp + d:e_smp + d + L]) / (np.linalg.norm(mono[e_smp + d:e_smp + d + L]) + 1e-9) for d in range(-R, R)]
 if not exact: e_smp += int(np.argmax(cc)) - R
 # A short crossfade: a clean edit on matched material, not a long blend of two passages.
-X = int(float(next((a.split('=')[1] for a in sys.argv if a.startswith('--fade=')), '0.12')) * SR)
+X = int(float(next((a.split('=')[1] for a in sys.argv if a.startswith('--fade=')), '1')) * SR)
 assert s_smp >= X
 loop = st[s_smp:e_smp].copy()
 t = np.linspace(0, 1, X)[:, None]

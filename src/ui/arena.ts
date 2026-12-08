@@ -276,6 +276,9 @@ export function arenaRunOpen(): boolean { return !!open && runOpen; }
 // The hero and quest of the run that's open, if any.
 export function arenaRun(): {hero: Adventurer, questKey: string} | null { return arenaRunOpen() && runHero ? {hero: runHero, questKey: runQuest} : null; }
 export function setArenaShown(on: boolean) { shown = on; }
+// Whether the open run's room holds a boss (for the music).
+let bossRoom = false;
+export const arenaBossRoom = () => arenaRunOpen() && bossRoom;
 
 function loadImage(url: string | undefined): HTMLImageElement | null {
     if (!url) return null;
@@ -1081,6 +1084,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         // Back from the map: carry straight on (the click that brought the room back was outside it).
         if (shown && !wasShown) { away = false; fit(); }
         wasShown = shown;
+        bossRoom = arena.monsters.some(m => m.boss);
         held = !shown ? 'hidden' : dialogUp() ? 'dialog' : covered() ? 'covered' : away ? 'away' : '';
         if (held) { releaseKeys(); stick = null; }
         // The map in the room's place; on a phone an open panel fills the screen over the (paused) room.

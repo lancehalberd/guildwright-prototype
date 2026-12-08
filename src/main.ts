@@ -32,7 +32,7 @@ import {installTextures} from './ui/textures';
 import {guildHallSizes} from './ui/guildSizes';
 import {decoUrl, GROUND, mapGroundUrl, MOUNTAINS, BUSHES, ROCKS, SEA_X, siteArtUrl, SMALL, TREES} from './ui/mapArt';
 import {openCodex} from './ui/codex';
-import {arenaOpen, arenaRun, arenaRunOpen, openArena, setArenaShown, setShowHitboxes, showHitboxes} from './ui/arena';
+import {arenaBossRoom, arenaOpen, arenaRun, arenaRunOpen, openArena, setArenaShown, setShowHitboxes, showHitboxes} from './ui/arena';
 import {revealCodex, syncCodex} from './engine/codex';
 import {activityText, clearFlag, heroCleared, clock, contractsOpen, selectHero, openGuildSection, renderBenchCompare, renderBenchPanel, renderGearPanel, renderPanel, renderPickerPanel, renderRecapPanel, renderRunPanel, renderRunStrip, renderStarterPick, type Ctx, type UiState} from './ui/panels';
 
@@ -1904,8 +1904,26 @@ function renderAll() {
     renderGuide();
     // A quest's fight in view (battle view, Rift Walk room, or the run panel's small viewer over the
     // map) plays the quest track; anything else the map track.
-    setMusicScene(battleActive() || arenaRunOpen() && ui.view === 'battle' || !!runEl?.querySelector('.arena-slot') ? 'quest' : 'map');
+    syncMusicScene();
 }
+// The quest track while a quest's fight is in view (battle view, Rift Walk room, or the run panel's
+// small viewer over the map), the boss track when that fight is a boss's, else the map track.
+// Checked on every render and twice a second (fights move on without a render).
+function syncMusicScene() {
+    const rift = arenaRunOpen() && ui.view === 'battle';
+    const watched = battleActive() || !!runEl?.querySelector('.arena-slot');
+    if (!rift && !watched) { setMusicScene('map'); return; }
+    let boss = rift && arenaBossRoom();
+    if (!rift) {
+        const a = (state.adventurers.find(x => x.id === ui.hero) ?? state.adventurers[0])?.activity;
+        if (a?.kind === 'fighting') {
+            const q = quests[a.questKey];
+            boss = q?.encounters[a.encounterIndex]?.tier === 'R' || a.monsters.some(m => m.key === q?.boss?.monster);
+        }
+    }
+    setMusicScene(boss ? 'boss' : 'quest');
+}
+setInterval(syncMusicScene, 500);
 
 // ---------------- Opening guidance ----------------
 // The map site (or hero card) the current guidance card points to pulses.

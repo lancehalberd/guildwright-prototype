@@ -47,10 +47,11 @@ export function setSfxVolume(v: number) { sfxVol = v; write('gw-sfx-vol', v === 
 // leaves a gap at the loop). A track plays from its start, then loops the `samples` after its
 // `intro` (exact counts at 44.1 kHz): the intro plays once each time the track starts. If a browser
 // keeps the mp3 encoder's padding, the counts skip it. Switching scenes crossfades over FADE seconds.
-export type MusicScene = 'map' | 'quest';
+export type MusicScene = 'map' | 'quest' | 'boss';
 export const TRACKS: Record<MusicScene, {file: string, intro?: number, samples?: number}> = {
     map: {file: MAP_TRACK},
-    quest: {file: 'music/quest-bramble.mp3', intro: 1610267, samples: 2605693},
+    quest: {file: 'music/quest-bramble.mp3', intro: 1682432, samples: 2931635},
+    boss: {file: 'music/boss.mp3', intro: 1968128, samples: 2752781},
 };
 // The track files' own rate. A browser decodes at its own rate (often 48 kHz), so sample counts are
 // turned into seconds at this rate, never the decoded buffer's.

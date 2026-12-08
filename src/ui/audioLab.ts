@@ -11,10 +11,10 @@ const sfxFiles = import.meta.glob('../assets/sfx/*.mp3', {eager: true, query: '?
 interface LabTrack {label: string, file: string, intro?: number, samples?: number, fade: number}
 const LAB_TRACKS: LabTrack[] = [
     {label: 'Map', ...TRACKS.map, fade: 0},
-    {label: 'Quest (in game: cut between phrases)', ...TRACKS.quest, fade: 0.03},
+    {label: 'Quest (in game: 1 s blend)', ...TRACKS.quest, fade: 1},
+    {label: 'Boss', ...TRACKS.boss, fade: 1},
+    {label: 'Quest, cut between phrases', file: 'music/lab/quest-phrase-cut.mp3', intro: 1610267, samples: 2605693, fade: 0.03},
     {label: 'Quest v2 (0.12 s cut)', file: 'music/lab/quest-v2-cut.mp3', intro: 1682401, samples: 2930614, fade: 0.12},
-    {label: 'Quest v1 (1 s blend)', file: 'music/lab/quest-v1-blend.mp3', intro: 1682432, samples: 2931635, fade: 1},
-    {label: 'Quest, other seam (0.12 s cut)', file: 'music/lab/quest-alt-seam.mp3', intro: 1733632, samples: 2920574, fade: 0.12},
 ];
 const W = 900, H = 140;
 
