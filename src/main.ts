@@ -1,4 +1,5 @@
 import './style.css';
+import {isMusicOn, setMusicOn, syncMusic} from './ui/music';
 import {isPremium, materialOrder, premiumBonus, requireMaterial} from './data/materials';
 import {applyWorld, switchWorld, worldGateShown, worldIndex, type NewWorldOptions} from './engine/worlds';
 import {setRunLauncher, setWorldSwitcher} from './ui/panels';
@@ -442,6 +443,10 @@ function devMenu(): HTMLElement {
             try { localStorage.setItem('gw-debug', isDebugMode() ? '1' : '0'); } catch { /* private mode */ }
             renderAll();
         }}, isDebugMode() ? 'Debug mode: on' : 'Debug mode: off'),
+        h('button', {class: 'btn', 'aria-pressed': String(isMusicOn()), title: 'Background music on the map (an early test track). Kept on this device.', onclick: () => {
+            setMusicOn(!isMusicOn());
+            renderAll();
+        }}, isMusicOn() ? 'Map music: on' : 'Map music: off'),
         h('button', {class: 'btn', onclick: () => { state.gold += 1000000; renderAll(); }}, '+1M gold'),
         h('button', {class: 'btn', onclick: () => { state.fame += 1000; renderAll(); }}, '+1000 fame'),
         h('button', {class: 'btn', onclick: () => {
@@ -1878,6 +1883,7 @@ function renderAll() {
     updateMap();
     renderPanelNow();
     renderGuide();
+    syncMusic(ui.view !== 'battle');
 }
 
 // ---------------- Opening guidance ----------------
