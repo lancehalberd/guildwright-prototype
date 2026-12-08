@@ -6,7 +6,7 @@
 // The tracks are separate files (public/music/), each fetched only once it is first played.
 const MAP_TRACK = 'music/map-theme.mp3';
 // The music's loudest volume (slider at 100): music sits under the effects.
-const MUSIC_MAX = 0.5, FADE = 1.5;
+const MUSIC_MAX = 0.5, FADE = 0.5;
 export const MUSIC_VOL_DEFAULT = 70, SFX_VOL_DEFAULT = 100;
 
 const read = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
@@ -39,12 +39,13 @@ export function setMusicVolume(v: number) { musicVol = v; write('gw-music-vol', 
 export function setSfxVolume(v: number) { sfxVol = v; write('gw-sfx-vol', v === SFX_VOL_DEFAULT ? null : String(v)); }
 
 // Each track is decoded once into Web Audio and looped there, which is gapless (an <audio> element
-// leaves a gap at the loop). `samples` is the loop's exact length at 44.1 kHz: if a browser keeps
-// the mp3 encoder's padding, the loop skips it. Switching scenes crossfades over FADE seconds.
+// leaves a gap at the loop). A track plays from its start, then loops the `samples` after its
+// `intro` (exact counts at 44.1 kHz): the intro plays once each time the track starts. If a browser
+// keeps the mp3 encoder's padding, the counts skip it. Switching scenes crossfades over FADE seconds.
 export type MusicScene = 'map' | 'quest';
-const TRACKS: Record<MusicScene, {file: string, samples?: number}> = {
+const TRACKS: Record<MusicScene, {file: string, intro?: number, samples?: number}> = {
     map: {file: MAP_TRACK},
-    quest: {file: 'music/quest-bramble.mp3', samples: 2931635},
+    quest: {file: 'music/quest-bramble.mp3', intro: 1682432, samples: 2931635},
 };
 const MP3_DELAY = 1105;
 let scene: MusicScene = 'map';
@@ -96,13 +97,14 @@ function apply(now = false) {
         const src = ctx.createBufferSource();
         src.buffer = buf;
         src.loop = true;
-        const n = TRACKS[key].samples;
-        if (n && buf.length > n) {
-            src.loopStart = (buf.length - n >= MP3_DELAY ? MP3_DELAY : 0) / buf.sampleRate;
-            src.loopEnd = src.loopStart + n / buf.sampleRate;
+        const {intro = 0, samples} = TRACKS[key];
+        const pad = samples && buf.length - intro - samples >= MP3_DELAY ? MP3_DELAY : 0;
+        if (samples) {
+            src.loopStart = (pad + intro) / buf.sampleRate;
+            src.loopEnd = src.loopStart + samples / buf.sampleRate;
         }
         src.connect(gain);
-        src.start(0, src.loopStart);
+        src.start(0, pad / buf.sampleRate);
         v.source = src;
         const now = ctx.currentTime;
         gain.gain.cancelScheduledValues(now);

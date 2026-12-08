@@ -1,10 +1,12 @@
 # Tool used to cut public/music/quest-bramble.mp3 from a generated track: python3 scripts/audio/makeloop.py in.wav out.wav [minLoopSeconds].
 # Needs ffmpeg and numpy. Prints the loop points; the loop length in samples goes in src/ui/music.ts TRACKS.
 # Finds the best seamless loop in a music track and writes it.
-# usage: makeloop.py in.wav out.wav [minLoopSeconds]
+# usage: makeloop.py in.wav out.wav [minLoopSeconds] [--intro]
 import sys, subprocess, numpy as np
 src, dst = sys.argv[1], sys.argv[2]
-min_len = float(sys.argv[3]) if len(sys.argv) > 3 else 60
+args = [a for a in sys.argv[1:] if not a.startswith('--')]
+src, dst = args[0], args[1]
+min_len = float(args[2]) if len(args) > 2 else 60
 SR = 44100
 raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', src, '-ac', '2', '-ar', str(SR), '-f', 'f32le', '-'], capture_output=True).stdout
 st = np.frombuffer(raw, np.float32).reshape(-1, 2).copy()
@@ -82,5 +84,9 @@ loop = st[s_smp:e_smp].copy()
 t = np.linspace(0, 1, X)[:, None]
 fo, fi = np.cos(t * np.pi / 2), np.sin(t * np.pi / 2)
 loop[-X:] = st[e_smp - X:e_smp] * fo + st[s_smp - X:s_smp] * fi
+# With --intro, keep everything before the loop: play from the start, then loop [intro, end).
+if '--intro' in sys.argv:
+    loop = np.concatenate([st[:s_smp], loop])
+    print(f'intro samples {s_smp}, total samples {len(loop)}')
 print(f'loop {s_smp / SR:.2f}s -> {e_smp / SR:.2f}s, length {(e_smp - s_smp) / SR:.2f}s, similarity {score:.3f}')
 subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(SR), '-ac', '2', '-i', '-', dst], input=loop.astype(np.float32).tobytes(), check=True)
