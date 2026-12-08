@@ -469,6 +469,22 @@ function pushOut(arena: Arena, body: {x: number, y: number}, radius: number) {
 export function blocked(arena: Arena, x: number, y: number): boolean {
     return arena.solid.some(r => inRect(r, x, y));
 }
+// Nothing that stops bullets lies on the straight line between two points (area hits need this,
+// so a sweep or a blast never reaches through a wall).
+export function sightClear(arena: Arena, x1: number, y1: number, x2: number, y2: number): boolean {
+    const dx = x2 - x1, dy = y2 - y1;
+    return !arena.solid.some(r => {
+        // Liang-Barsky: clip the segment to the rectangle; any part left inside means it's crossed.
+        let t0 = 0, t1 = 1;
+        for (const [p, q] of [[-dx, x1 - r.x], [dx, r.x + r.w - x1], [-dy, y1 - r.y], [dy, r.y + r.h - y1]]) {
+            if (p === 0) { if (q < 0) return false; continue; }
+            const t = q / p;
+            if (p < 0) { if (t > t1) return false; if (t > t0) t0 = t; }
+            else { if (t < t0) return false; if (t < t1) t1 = t; }
+        }
+        return t0 < t1;
+    });
+}
 // Opens a gap: its gate stops blocking.
 export function openGap(arena: Arena, g: Gap) {
     const r = gapRect(g, arena.w, arena.h);
@@ -615,7 +631,7 @@ function fire(arena: Arena) {
             if (m.hp <= 0) continue;
             const d = dist(m.x, m.y, hero.x, hero.y);
             const off = Math.abs(Math.atan2(Math.sin(angleTo(hero.x, hero.y, m.x, m.y) - aim), Math.cos(angleTo(hero.x, hero.y, m.x, m.y) - aim)));
-            if (d - m.radius <= w.range && (off <= w.arc || d < m.radius + HERO_RADIUS + 6)) shotLands(arena, m, strike, w.share);
+            if (d - m.radius <= w.range && (off <= w.arc || d < m.radius + HERO_RADIUS + 6) && sightClear(arena, hero.x, hero.y, m.x, m.y)) shotLands(arena, m, strike, w.share);
         }
         return;
     }
@@ -1372,7 +1388,7 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
         // Staff orbs burst on contact or at the end of their flight.
         if (w.explode && s.range <= 0) {
             arena.flashes.push({kind: 'burst', x: s.x, y: s.y, radius: w.explode, color: 'rgba(200,170,255,0.7)', t: 0.2, max: 0.2});
-            for (const m of arena.monsters) if (m.hp > 0 && dist(m.x, m.y, s.x, s.y) < w.explode + m.radius) shotLands(arena, m, s.strike, s.share);
+            for (const m of arena.monsters) if (m.hp > 0 && dist(m.x, m.y, s.x, s.y) < w.explode + m.radius && sightClear(arena, s.x, s.y, m.x, m.y)) shotLands(arena, m, s.strike, s.share);
         }
     }
     arena.shots = arena.shots.filter(s => s.range > 0);
