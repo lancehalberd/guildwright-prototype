@@ -2057,3 +2057,8 @@ body.reduce-motion .expandcard.can .xarrows svg path { animation: none; }
     .cx-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
     .cx-tab { flex: none; }
 }
+/* Dev menu sound preferences: an on/off button with its volume slider. */
+.soundrow { display: flex; align-items: center; gap: 8px; }
+.soundrow .btn { flex: 0 0 auto; min-width: 92px; }
+.soundrow input[type=range] { flex: 1 1 auto; min-width: 80px; accent-color: currentColor; }
+.soundrow input[type=range]:disabled { opacity: 0.4; }

@@ -22,7 +22,7 @@ import {monsters} from '../data/quests';
 import {addMaterial, getActiveModifiers, getQuestProgress} from '../engine/state';
 import {getCachedStats} from '../engine/stats';
 import type {Adventurer, GameState, PoolEntry, RewardBonuses, Tier} from '../engine/types';
-import {createArena, gapCenter, heroStrikes, openGap, HERO_RADIUS, stepArena, TICK, type Arena, type ArenaInput, type ArenaOptions, type RuleStacks, type TestWeapon} from './sim';
+import {createArena, gapCenter, gapRect, type Gap, type Rect, heroStrikes, openGap, HERO_RADIUS, stepArena, TICK, type Arena, type ArenaInput, type ArenaOptions, type RuleStacks, type TestWeapon} from './sim';
 
 export interface Loot {
     material: string
@@ -67,7 +67,8 @@ export interface RiftRun {
     roomDrops: number
     // Doors sit in the room's gaps. One only works once the hero has been clear of it, so a door
     // that opens under them doesn't take them through.
-    door: {x: number, y: number, armed: boolean} | null
+    // The door's zone spans the whole opening (its gap, reaching DOOR_DEPTH into the room).
+    door: {x: number, y: number, armed: boolean, zone: Rect} | null
     result: 'running' | 'cleared' | 'returned' | 'lost'
     // Practice loadout (never on a real run).
     weapon?: TestWeapon
@@ -93,7 +94,7 @@ export interface RiftRun {
     picked: Tier[]
 }
 
-export const DOOR_RADIUS = 26;
+export const DOOR_RADIUS = 26, DOOR_DEPTH = 6;
 export const BAG_RADIUS = 14;
 // Share of max life restored walking through an ordinary door.
 export const ROOM_HEAL = 0.25;
@@ -308,6 +309,10 @@ function winExtra(run: RiftRun, extra: Extra) {
 
 function finish(run: RiftRun) {
     run.result = 'cleared';
+    // A clear sends the hero home whole.
+    const full = getCachedStats(run.state, run.hero);
+    run.arena.hero.hp = full.maxHealth; run.arena.hero.ward = full.maxWard;
+    if (run.real) run.hero.hp = full.maxHealth;
     // A real clear counts as the auto-battle's does: clear trophy, records and contracts.
     if (run.real) {
         if (run.hero.run?.questKey === run.questKey) run.hero.run.cleared = run.room;
@@ -403,11 +408,22 @@ export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
         // The exit gap opens with its door.
         const way = arena.layout.exits[0];
         openGap(arena, way);
-        run.door = {...gapCenter(way, arena.w, arena.h), armed: false};
+        run.door = {...gapCenter(way, arena.w, arena.h), armed: false, zone: doorZone(way, arena.w, arena.h)};
     }
     const d = run.door;
-    if (!d.armed && Math.hypot(d.x - hero.x, d.y - hero.y) > DOOR_RADIUS + HERO_RADIUS + 8) d.armed = true;
-    if (d.armed && Math.hypot(d.x - hero.x, d.y - hero.y) < DOOR_RADIUS + HERO_RADIUS) nextRoom(run);
+    // How far the hero is from the zone (0 inside it).
+    const z = d.zone, gapOff = Math.hypot(Math.max(z.x - hero.x, 0, hero.x - z.x - z.w), Math.max(z.y - hero.y, 0, hero.y - z.y - z.h));
+    if (!d.armed && gapOff > HERO_RADIUS + 8) d.armed = true;
+    if (d.armed && gapOff < HERO_RADIUS) nextRoom(run);
+}
+
+// A gap's whole opening, from wall end to wall end, reaching DOOR_DEPTH in from the wall's face.
+function doorZone(g: Gap, w: number, h: number): Rect {
+    const r = gapRect(g, w, h);
+    if (g.side === 'left') return {...r, w: r.w + DOOR_DEPTH};
+    if (g.side === 'right') return {...r, x: r.x - DOOR_DEPTH, w: r.w + DOOR_DEPTH};
+    if (g.side === 'top') return {...r, h: r.h + DOOR_DEPTH};
+    return {...r, y: r.y - DOOR_DEPTH, h: r.h + DOOR_DEPTH};
 }
 
 function pickUp(run: RiftRun, b: RiftRun['bags'][number]) {

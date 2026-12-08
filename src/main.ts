@@ -1,5 +1,5 @@
 import './style.css';
-import {isMusicOn, setMusicOn, syncMusic} from './ui/music';
+import {getMusicVolume, getSfxVolume, isMusicOn, isMuted, isSfxOn, setMusicOn, setMusicVolume, setMuted, setSfxOn, setSfxVolume, startMusic} from './ui/music';
 import {isPremium, materialOrder, premiumBonus, requireMaterial} from './data/materials';
 import {applyWorld, switchWorld, worldGateShown, worldIndex, type NewWorldOptions} from './engine/worlds';
 import {setRunLauncher, setWorldSwitcher} from './ui/panels';
@@ -112,6 +112,10 @@ const themeIcons: Record<Theme, string> = {
     light: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>',
     dark: '<svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg>',
 };
+const soundIcons = {
+    on: '<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>',
+    off: '<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l5 6M22 9l-5 6"/></svg>',
+};
 let devOpen = false;
 // Debug mode is a dev setting kept on this device, not in the save.
 try { setDebugMode(localStorage.getItem('gw-debug') === '1'); } catch { /* private mode */ }
@@ -125,6 +129,7 @@ let motionPref: MotionPref = (() => { try { const v = localStorage.getItem(MOTIO
 const reducedMotion = () => motionPref === 'reduced' || (motionPref === 'device' && deviceReducedMotion.matches);
 function applyMotion() { document.body.classList.toggle('reduce-motion', reducedMotion()); }
 applyMotion();
+startMusic();
 deviceReducedMotion.addEventListener('change', applyMotion);
 function setMotionPref(pref: MotionPref) {
     motionPref = pref;
@@ -198,10 +203,11 @@ function renderHud() {
         ),
         h('button', {
             class: 'btn themebtn',
-            title: `Theme: ${theme === 'auto' ? 'follows your device' : theme}. Click to change.`,
-            'aria-label': `Theme: ${theme}. Change theme`,
-            onclick: () => { theme = theme === 'auto' ? 'light' : theme === 'light' ? 'dark' : 'auto'; applyTheme(); renderHud(); saveView(); },
-        }, svg(themeIcons[theme]), h('span', {class: 'themelabel'}, theme === 'auto' ? 'Auto' : theme === 'light' ? 'Light' : 'Dark')),
+            title: isMuted() ? 'Sound is muted. Click to unmute.' : 'Click to mute all sound. Music and effects settings are under Dev, Preferences.',
+            'aria-label': isMuted() ? 'Unmute sound' : 'Mute all sound',
+            'aria-pressed': String(isMuted()),
+            onclick: () => { setMuted(!isMuted()); renderHud(); },
+        }, svg(isMuted() ? soundIcons.off : soundIcons.on), h('span', {class: 'themelabel'}, isMuted() ? 'Muted' : 'Sound')),
         h('button', {class: 'btn devbtn', onclick: () => { devOpen = !devOpen; renderHud(); }}, 'Dev'),
         ...(devOpen ? [devMenu()] : []),
     );
@@ -402,6 +408,16 @@ function saveTools(): HTMLElement {
     );
 }
 
+// A sound preference: an on/off button and a volume slider (dimmed while off or muted).
+function soundRow(label: string, title: string, isOn: () => boolean, setOn: (on: boolean) => void, getVol: () => number, setVol: (v: number) => void) {
+    const slider = h('input', {type: 'range', min: '0', max: '100', step: '5', value: String(getVol()), 'aria-label': `${label} volume`,
+        oninput: (e: Event) => setVol(Number((e.target as HTMLInputElement).value))}) as HTMLInputElement;
+    slider.disabled = !isOn();
+    return h('div', {class: 'soundrow', title},
+        h('button', {class: 'btn', 'aria-pressed': String(isOn()), onclick: () => { setOn(!isOn()); renderHud(); }}, `${label}: ${isOn() ? 'on' : 'off'}`),
+        slider,
+    );
+}
 function devMenu(): HTMLElement {
     const confirmReset = h('button', {class: 'btn danger', onclick: () => {
         clearSave();
@@ -426,6 +442,11 @@ function devMenu(): HTMLElement {
         // Player preferences sit first. Add any new preference here, with the others, not among the
         // testing tools below.
         h('strong', null, 'Preferences'),
+        h('button', {class: 'btn themebtn', title: `Theme: ${theme === 'auto' ? 'follows your device' : theme}. Click to change.`, onclick: () => {
+            theme = theme === 'auto' ? 'light' : theme === 'light' ? 'dark' : 'auto'; applyTheme(); renderHud(); saveView();
+        }}, svg(themeIcons[theme]), `Theme: ${theme === 'auto' ? 'Auto' : theme === 'light' ? 'Light' : 'Dark'}`),
+        soundRow('Music', 'Background music. Off by default.', isMusicOn, setMusicOn, getMusicVolume, setMusicVolume),
+        soundRow('Effects', 'Rift Walk sound effects: hits, damage and loot.', isSfxOn, setSfxOn, getSfxVolume, setSfxVolume),
         h('button', {class: 'btn', title: 'Animation in battles and on the map. Full by default; Reduced keeps damage numbers drifting gently and stops lunges, shakes and pulses; Follow device uses the device\'s reduced motion setting.', onclick: () => {
             const order: MotionPref[] = ['full', 'reduced', 'device'];
             setMotionPref(order[(order.indexOf(motionPref) + 1) % order.length]);
@@ -443,10 +464,6 @@ function devMenu(): HTMLElement {
             try { localStorage.setItem('gw-debug', isDebugMode() ? '1' : '0'); } catch { /* private mode */ }
             renderAll();
         }}, isDebugMode() ? 'Debug mode: on' : 'Debug mode: off'),
-        h('button', {class: 'btn', 'aria-pressed': String(isMusicOn()), title: 'Background music on the map (an early test track). Kept on this device.', onclick: () => {
-            setMusicOn(!isMusicOn());
-            renderAll();
-        }}, isMusicOn() ? 'Map music: on' : 'Map music: off'),
         h('button', {class: 'btn', onclick: () => { state.gold += 1000000; renderAll(); }}, '+1M gold'),
         h('button', {class: 'btn', onclick: () => { state.fame += 1000; renderAll(); }}, '+1000 fame'),
         h('button', {class: 'btn', onclick: () => {
@@ -1883,7 +1900,6 @@ function renderAll() {
     updateMap();
     renderPanelNow();
     renderGuide();
-    syncMusic(ui.view !== 'battle');
 }
 
 // ---------------- Opening guidance ----------------

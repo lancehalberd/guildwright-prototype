@@ -36,6 +36,8 @@ export const PACK = {C: 3, U: 2, R: 1};
 // Rooms last longer than auto-battle encounters, since dodging takes time away from shooting.
 // Monster life is the curve's times this.
 export const LIFE_SCALE = 4;
+// A lone monster (a boss room) takes every hit itself, with no pack to share them: half the scale.
+export const SOLO_LIFE_SCALE = 2;
 export const HERO_RADIUS = 9;
 export const HERO_SPEED = 252;
 // +1% movement speed per this much Dex.
@@ -230,8 +232,12 @@ export interface Hazard {
     damage: number
     attack: Attack
     from: number
-    // Bullets thrown out when it goes off.
+    // Bullets thrown out when it goes off, and the angle of the first (so the warning can show them).
     ring?: number
+    ringOff?: number
+    // Whether going off hurts whoever stands in it. A bullet nova's zone only marks where the
+    // bullets start; it does not hurt by itself.
+    strike?: boolean
 }
 
 // Effects with no rules, for the view: cleaves, bursts, zone flashes, casts.
@@ -258,6 +264,8 @@ const BOULDER_SPEED = 95;
 // ground as area denial: how far out they stop, and seconds resting. Novas fired from the boss
 // itself keep their speed.
 const AREA_DENIAL = new Set(['troll']);
+// The mark a ground nova shows where its bullets will start.
+const GROUND_MARK = 30;
 const DENIAL_REACH = 120, DENIAL_LINGER = 2;
 function denial(b: Bullet, reach: number) {
     const speed = Math.hypot(b.vx, b.vy), stop = 2 * reach / speed;
@@ -386,7 +394,7 @@ export const PACK_LOCK = [0.5, 1];
 // A monster's arena stats for this room: life and damage split over the pack.
 function monsterInfo(questKey: string, encounterIndex: number, key: string, pack: number, danger: number, modifiers: string[] = []): MonsterInfo {
     const base = getMonsterStats(quests[questKey], encounterIndex, key, modifiers);
-    const hp = base.hp / pack * LIFE_SCALE;
+    const hp = base.hp / pack * (pack === 1 ? SOLO_LIFE_SCALE : LIFE_SCALE);
     // The monster's share of the curve's DPS, as the auto-battle deals it, split over the pack.
     const dps = base.damage * base.attacksPerSecond * kitDamageFactor(key) / pack * DANGER * danger;
     return {...base, hp, plan: monsterPlan(key, dps, base.attacksPerSecond, pack)};
@@ -927,7 +935,7 @@ function emit(arena: Arena, m: MonsterBody, attack: Attack, count: number, every
 }
 
 function hazard(arena: Arena, m: MonsterBody, attack: Attack, h: Partial<Hazard> & {kind: Hazard['kind'], x: number, y: number, radius: number, warn: number}) {
-    arena.hazards.push({x2: h.x, y2: h.y, linger: 0, tick: 0, damage: attack.bulletDamage, attack, from: m.id, maxWarn: h.warn, ...h});
+    arena.hazards.push({x2: h.x, y2: h.y, linger: 0, tick: 0, damage: attack.bulletDamage, attack, from: m.id, maxWarn: h.warn, ...(h.ring ? {ringOff: arena.rng() * Math.PI} : {}), ...h});
 }
 
 // A line zone from the monster through a point, to the edge of the room.
@@ -938,10 +946,17 @@ function lineZone(arena: Arena, m: MonsterBody, attack: Attack, angle: number, w
 
 // Where the hero will be when a bullet of this speed gets there, if they keep moving: `lead` 0 aims
 // at the hero, 1 at the full prediction.
+const LEAD_MAX = 1.2, LEAD_REACH = 0.6;
 function leadPoint(arena: Arena, m: {x: number, y: number}, speed: number, lead: number): {x: number, y: number} {
     const {hero} = arena;
-    const t = dist(m.x, m.y, hero.x, hero.y) / (speed * BULLET_SPEED) * lead;
-    return {x: Math.max(0, Math.min(arena.w, hero.x + hero.vx * t)), y: Math.max(0, Math.min(arena.h, hero.y + hero.vy * t))};
+    // Lead at most LEAD_MAX seconds, and never further than LEAD_REACH of the way to the hero: a slow
+    // shot at a hero running toward the shooter would otherwise aim past the shooter, behind it.
+    const d = dist(m.x, m.y, hero.x, hero.y);
+    const t = Math.min(LEAD_MAX, d / (speed * BULLET_SPEED) * lead);
+    let ox = hero.vx * t, oy = hero.vy * t;
+    const off = Math.hypot(ox, oy), cap = d * LEAD_REACH;
+    if (off > cap) { ox *= cap / off; oy *= cap / off; }
+    return {x: Math.max(0, Math.min(arena.w, hero.x + ox)), y: Math.max(0, Math.min(arena.h, hero.y + oy))};
 }
 function leadAngle(arena: Arena, m: {x: number, y: number}, speed: number, lead: number): number {
     const p = leadPoint(arena, m, speed, lead);
@@ -971,6 +986,12 @@ function firePattern(arena: Arena, m: MonsterBody, attack: Attack) {
         case 'cone': {
             const la = leadAngle(arena, m, 200, 0.5);
             for (let i = 0; i < 10; i++) shoot(arena, m, attack, la + (rng() - 0.5) * 0.9, 160 + rng() * 110, 6, 1.7);
+            break;
+        }
+        case 'triple': {
+            // A tight cone of three: the middle one led at the hero, one either side.
+            const la = leadAngle(arena, m, 260, 0.8);
+            for (const off of [-0.2, 0, 0.2]) shoot(arena, m, attack, la + off, 260, 7, 3);
             break;
         }
         case 'fan': {
@@ -1013,8 +1034,13 @@ function firePattern(arena: Arena, m: MonsterBody, attack: Attack) {
             for (let k = 0; k < 4; k++) lineZone(arena, m, attack, a + k * Math.PI / 2, 0.75);
             break;
         case 'ground': {
-            const r = heavy || m.radius > 20 ? 78 : 58;
-            hazard(arena, m, attack, {kind: 'circle', x: hero.x, y: hero.y, radius: r, warn: heavy ? 0.9 : 0.75, ring: heavy || m.radius > 20 ? 12 : 8});
+            // A bullet nova called down on the hero: the small mark is where it starts; the bullets do the harm.
+            hazard(arena, m, attack, {kind: 'circle', x: hero.x, y: hero.y, radius: GROUND_MARK, warn: heavy ? 0.9 : 0.75, ring: heavy || m.radius > 20 ? 12 : 8, strike: false});
+            break;
+        }
+        case 'smash': {
+            // A wide slam on where the hero stands: the area itself hurts, no bullets.
+            hazard(arena, m, attack, {kind: 'circle', x: hero.x, y: hero.y, radius: m.radius > 20 ? 115 : 85, warn: 1.1});
             break;
         }
         case 'rain':
@@ -1281,12 +1307,12 @@ function tickHazards(arena: Arena, dt: number) {
             if (h.warn > 0) continue;
             // Goes off.
             if (h.linger > 0) continue;
-            if (inside) heroStruck(arena, h.attack, h.damage, h.x, h.y, h.from);
-            arena.flashes.push(h.kind === 'circle'
+            if (inside && h.strike !== false) heroStruck(arena, h.attack, h.damage, h.x, h.y, h.from);
+            if (h.strike !== false) arena.flashes.push(h.kind === 'circle'
                 ? {kind: 'zone', x: h.x, y: h.y, radius: h.radius, color: h.attack.color, t: 0.25, max: 0.25}
                 : {kind: 'line', x: h.x, y: h.y, x2: h.x2, y2: h.y2, radius: h.radius, color: h.attack.color, t: 0.25, max: 0.25});
             if (h.ring) {
-                const off = arena.rng() * Math.PI;
+                const off = h.ringOff ?? 0;
                 const deny = AREA_DENIAL.has(arena.monsters.find(m => m.id === h.from)?.key ?? '');
                 for (let i = 0; i < h.ring; i++) {
                     const b = shoot(arena, {x: h.x, y: h.y, id: h.from}, h.attack, off + i * Math.PI * 2 / h.ring, 120, 6, 3.5);

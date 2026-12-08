@@ -8,6 +8,7 @@
 // fire, Space toggles auto-fire, Escape closes. Touch: the hero walks to where the finger is (or, with
 // the stick scheme, drag anywhere: the stick starts where the finger lands); the hero aims at the
 // nearest monster and fires on their own.
+import {isSfxOn, setSfxOn, sfxGain} from './music';
 import {monsters, quests} from '../data/quests';
 import {drainArenaEvents, GAP, gapCenter, gapRect, ROOM_SIZE, WALL, HERO_RADIUS, nearestMonster, TEST_WEAPONS, TICK, type Arena, type ArenaInput, type Bullet, type Shot, type TestWeapon} from '../action/sim';
 import {BAG_RADIUS, canRunForReal, createRun, drainRunNotes, EXTRA_NAME, jumpToRoom, lootAll, stepRun, type Haul, type RiftRun} from '../action/run';
@@ -63,28 +64,23 @@ function bagArt(tier: string): HTMLImageElement | null {
 }
 const sfxFiles = import.meta.glob('../assets/sfx/*.mp3', {eager: true, query: '?inline', import: 'default'}) as Record<string, string>;
 const SFX_VOLUME: Record<string, number> = {C: 0.45, U: 0.55, R: 0.65, M: 0.75};
-let soundOn = (() => { try { return localStorage.getItem('rw-sound') !== '0'; } catch { return true; } })();
-function setSoundOn(on: boolean) {
-    soundOn = on;
-    try { localStorage.setItem('rw-sound', on ? '1' : '0'); } catch { /* private mode */ }
-}
 // Sounds shared between uses, and how much quieter the borrowed one plays: a common bag drops with
 // its own pickup sound, 30% softer.
 const SFX_ALIAS: Record<string, [string, number]> = {'drop-C': ['pickup-C', 0.7]};
 function playSfx(name: string, tier: string) {
-    if (!soundOn) return;
+    if (!sfxGain()) return;
     const [file, scale] = SFX_ALIAS[`${name}-${tier}`] ?? [`${name}-${tier}`, 1];
     const url = Object.entries(sfxFiles).find(([path]) => path.endsWith(`/${file}.mp3`))?.[1];
     if (!url) return;
     const a = new Audio(url);
-    a.volume = (SFX_VOLUME[tier] ?? 0.5) * scale;
+    a.volume = Math.min(1, (SFX_VOLUME[tier] ?? 0.5) * scale * sfxGain());
     a.play().catch(() => { /* blocked until the player interacts */ });
 }
 // Combat sounds, by file and volume, at most one per kind every `gap` seconds so a spray of hits
 // reads as a rhythm rather than a roar.
 const lastSfx = new Map<string, number>();
 function playCombat(file: string, volume: number, gap: number) {
-    if (!soundOn) return;
+    if (!sfxGain()) return;
     const now = performance.now() / 1000;
     const kind = file.split('-')[0];
     if (now - (lastSfx.get(kind) ?? -1) < gap) return;
@@ -92,7 +88,7 @@ function playCombat(file: string, volume: number, gap: number) {
     if (!url) return;
     lastSfx.set(kind, now);
     const a = new Audio(url);
-    a.volume = Math.max(0, Math.min(1, volume));
+    a.volume = Math.max(0, Math.min(1, volume * sfxGain()));
     a.play().catch(() => { /* blocked until the player interacts */ });
 }
 // How hard a hit on the hero lands, as a share of life plus ward: under 5% it whispers, from 5% it
@@ -368,7 +364,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     realBox.addEventListener('change', () => { real = realBox.checked; restart(); });
     const realLabel = h('label', {title: 'Loot, gold and XP go into your save as you earn them, and a defeat sends the hero home wounded. Only for a hero idle at the guild, at Danger 100%.'}, realBox, ' Real run');
     realBox.disabled = !canRunForReal(hero);
-    const soundBtn = h('button', {title: 'Sounds', onclick: () => { setSoundOn(!soundOn); soundBtn.textContent = soundOn ? 'Sound: on' : 'Sound: off'; }}, soundOn ? 'Sound: on' : 'Sound: off');
+    const soundBtn = h('button', {title: 'Sound effects (more sound settings are under Dev, Preferences)', onclick: () => { setSfxOn(!isSfxOn()); soundBtn.textContent = isSfxOn() ? 'Sound: on' : 'Sound: off'; }}, isSfxOn() ? 'Sound: on' : 'Sound: off');
     const schemeBtn = h('button', {title: 'How touch moves the hero', onclick: () => {
         touchScheme = touchScheme === 'follow' ? 'stick' : 'follow';
         try { localStorage.setItem('rw-touch', touchScheme); } catch { /* private mode */ }
@@ -727,7 +723,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         // World layer: arena units, scrolled by the camera.
-        const sk = shake > 0 ? shakeMag * Math.min(1, shake / 0.15) : 0;
+        const sk = shake > 0 && !document.body.classList.contains('reduce-motion') ? shakeMag * Math.min(1, shake / 0.15) : 0;
         const sx = (Math.random() * 2 - 1) * sk, sy = (Math.random() * 2 - 1) * sk;
         ctx.setTransform(scale * dpr, 0, 0, scale * dpr, (-cam.x * scale + sx) * dpr, (-cam.y * scale + sy) * dpr);
         // The zone's painted floor for this kind of room, dimmed a little so bullets stand out; else a
@@ -765,11 +761,28 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
                 const p = 1 - z.warn / Math.max(0.01, z.maxWarn);
                 ctx.globalAlpha = 0.1 + 0.25 * p;
                 ctx.fillStyle = c; ctx.strokeStyle = c; ctx.lineWidth = 2;
-                if (z.kind === 'circle') {
+                if (z.kind === 'circle' && z.strike !== false) {
+                    // The area itself hurts: a filled zone with a solid edge, filling as it comes due.
                     ctx.beginPath(); ctx.arc(z.x, z.y, z.radius * p, 0, Math.PI * 2); ctx.fill();
-                    ctx.globalAlpha = 0.8;
+                    ctx.globalAlpha = 0.85; ctx.lineWidth = 2.5;
                     ctx.beginPath(); ctx.arc(z.x, z.y, z.radius, 0, Math.PI * 2); ctx.stroke();
-                } else {
+                }
+                if (z.kind === 'circle' && z.ring) {
+                    // Bullets will start here: no fill, a turning dashed ring, and an arrow out along each
+                    // bullet's path, drawn longer as it comes due.
+                    ctx.globalAlpha = 0.9; ctx.lineWidth = 2;
+                    ctx.setLineDash([5, 5]); ctx.lineDashOffset = -arena.clock * 30;
+                    if (z.strike === false) { ctx.beginPath(); ctx.arc(z.x, z.y, z.radius, 0, Math.PI * 2); ctx.stroke(); }
+                    ctx.setLineDash([]); ctx.lineDashOffset = 0;
+                    const r0 = z.radius + 4, len = 8 + 14 * p;
+                    for (let i = 0; i < z.ring; i++) {
+                        const ang = (z.ringOff ?? 0) + i * Math.PI * 2 / z.ring, cx = Math.cos(ang), cy = Math.sin(ang);
+                        const tx = z.x + cx * (r0 + len), ty = z.y + cy * (r0 + len);
+                        ctx.beginPath(); ctx.moveTo(z.x + cx * r0, z.y + cy * r0); ctx.lineTo(tx, ty); ctx.stroke();
+                        ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(tx - cx * 5 - cy * 4, ty - cy * 5 + cx * 4); ctx.lineTo(tx - cx * 5 + cy * 4, ty - cy * 5 - cx * 4); ctx.closePath(); ctx.fill();
+                    }
+                    ctx.beginPath(); ctx.arc(z.x, z.y, 3 + 5 * p, 0, Math.PI * 2); ctx.fill();
+                } else if (z.kind !== 'circle') {
                     ctx.lineWidth = z.radius * 2 * (0.3 + 0.7 * p); ctx.lineCap = 'round';
                     ctx.beginPath(); ctx.moveTo(z.x, z.y); ctx.lineTo(z.x2, z.y2); ctx.stroke();
                     ctx.globalAlpha = 0.6; ctx.lineWidth = 1;
@@ -1085,6 +1098,8 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             shake = Math.max(0, shake - dt); if (!shake) shakeMag = 0;
             flash = Math.max(0, flash - dt * 2.2);
             floaters = floaters.filter(f => f.life > 0);
+            // A clear goes straight back to the guild; a defeat or a return shows the end box.
+            if (wasRunning && run.result === 'cleared') { close(); return; }
             if (wasRunning && run.result !== 'running') showEnd();
         }
         draw();
