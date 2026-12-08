@@ -2062,3 +2062,7 @@ body.reduce-motion .expandcard.can .xarrows svg path { animation: none; }
 .soundrow .btn { flex: 0 0 auto; min-width: 92px; }
 .soundrow input[type=range] { flex: 1 1 auto; min-width: 80px; accent-color: currentColor; }
 .soundrow input[type=range]:disabled { opacity: 0.4; }
+/* Dev audio lab: a panel over everything. */
+.audiolab { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.audiolab-box { background: var(--surface); color: var(--text, inherit); border-radius: 10px; padding: 16px; width: min(960px, 100%); max-height: 100%; overflow: auto; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 10px 40px rgba(0,0,0,0.4); }
+.audiolab .row { display: flex; align-items: center; gap: 8px; }

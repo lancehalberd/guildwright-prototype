@@ -7,6 +7,7 @@
 const MAP_TRACK = 'music/map-theme.mp3';
 // The music's loudest volume (slider at 100): music sits under the effects.
 const MUSIC_MAX = 0.5, FADE = 0.5;
+export const MP3_PAD = 1105;
 export const MUSIC_VOL_DEFAULT = 70, SFX_VOL_DEFAULT = 100;
 
 const read = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
@@ -32,6 +33,10 @@ export const getSfxVolume = () => sfxVol;
 // What a sound effect's own volume is multiplied by: 0 while muted or off.
 export const sfxGain = () => muted || !sfxOn ? 0 : sfxVol / 100;
 
+// The audio lab (Dev menu) silences the game's music while it is open.
+let held = false;
+export function holdMusic(on: boolean) { held = on; apply(); }
+
 export function setMuted(on: boolean) { muted = on; write('gw-mute', on ? '1' : null); apply(); }
 export function setMusicOn(on: boolean) { musicOn = on; write('gw-music', on ? '1' : null); apply(); }
 export function setSfxOn(on: boolean) { sfxOn = on; write('rw-sound', on ? null : '0'); }
@@ -43,11 +48,11 @@ export function setSfxVolume(v: number) { sfxVol = v; write('gw-sfx-vol', v === 
 // `intro` (exact counts at 44.1 kHz): the intro plays once each time the track starts. If a browser
 // keeps the mp3 encoder's padding, the counts skip it. Switching scenes crossfades over FADE seconds.
 export type MusicScene = 'map' | 'quest';
-const TRACKS: Record<MusicScene, {file: string, intro?: number, samples?: number}> = {
+export const TRACKS: Record<MusicScene, {file: string, intro?: number, samples?: number}> = {
     map: {file: MAP_TRACK},
     quest: {file: 'music/quest-bramble.mp3', intro: 1682432, samples: 2931635},
 };
-const MP3_DELAY = 1105;
+const MP3_DELAY = MP3_PAD;
 let scene: MusicScene = 'map';
 let ctx: AudioContext | null = null;
 const buffers = new Map<MusicScene, Promise<AudioBuffer | null>>();
@@ -69,7 +74,7 @@ function load(key: MusicScene): Promise<AudioBuffer | null> {
 // Fades the current scene's track in at the music volume and every other playing track out (each
 // stops once silent). A track fading back in starts afresh. `now` skips the fade (a slider drag).
 function apply(now = false) {
-    const play = musicOn && !muted;
+    const play = musicOn && !muted && !held;
     if (!play && !ctx) return;
     ctx ??= new AudioContext();
     if (play && ctx.state === 'suspended') ctx.resume().catch(() => { /* waits for a gesture */ });

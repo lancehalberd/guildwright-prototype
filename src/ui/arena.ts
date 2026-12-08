@@ -891,7 +891,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         if (hb.hurt < 0.12) { ctx.fillStyle = 'rgba(255,60,60,0.35)'; ctx.beginPath(); ctx.arc(hb.x, hb.y - 14, 20, 0, Math.PI * 2); ctx.fill(); }
         ctx.strokeStyle = 'rgba(165,216,255,0.8)';
         ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(hb.x, hb.y - 10, 26, hb.aim - 0.25, hb.aim + 0.25); ctx.stroke();
+        ctx.beginPath(); ctx.arc(hb.x, hb.y, 26, hb.aim - 0.25, hb.aim + 0.25); ctx.stroke();
         // Hitbox, so dodging is fair to read.
         ctx.fillStyle = 'rgba(255,255,255,0.85)';
         ctx.beginPath(); ctx.arc(hb.x, hb.y, 3, 0, Math.PI * 2); ctx.fill();

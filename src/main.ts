@@ -9,6 +9,7 @@ import {devDrop, devPremiumDrop, getAutoRecoverBudget, getRecoverCost, recoverIn
 import {ensureGuildContracts, ensurePersonalContract} from './engine/contracts';
 import {CombatView, setCombatSpeed, timeScale, VICTORY_BANNER_AT} from './ui/combatView';
 import {closePreview, openPreview, previewOpen} from './ui/preview';
+import {openAudioLab} from './ui/audioLab';
 import {backgroundUrl} from './ui/backgrounds';
 import {clearSave, exportSave, importSave, loadGame, saveGame} from './engine/save';
 import {addMaterial, checkProgress, isDebugMode, nextExpansion, createNewGame, setDebugMode, getQuestProgress, isModifierUnlocked, isQuestCleared, isQuestUnlocked} from './engine/state';
@@ -485,6 +486,7 @@ function devMenu(): HTMLElement {
         // Later slots need a guild expansion, which needs fame.
         h('button', {class: 'btn', title: 'Raise fame to the next expansion and add its gold cost to your gold', onclick: () => { const next = nextExpansion(state); if (next) { state.fame = Math.max(state.fame, next.fame); state.gold += next.gold; } renderAll(); }}, 'Fame + gold to next expansion'),
         h('button', {class: 'btn', title: 'Step through every encounter as the battle view lays it out, and every class portrait and battle sprite', onclick: () => { devOpen = false; renderAll(); openPreview(document.body); }}, 'Art preview'),
+        h('button', {class: 'btn', title: 'Music tracks with their loop points (seek, hear the loop seam) and every sound effect', onclick: () => { devOpen = false; renderAll(); openAudioLab(document.body); }}, 'Audio lab'),
         h('button', {class: 'btn', title: 'Rift Walk: pilot the selected hero through any quest room in real time. Practice only; nothing is saved.', onclick: () => {
             const hero = state.adventurers.find(a => a.id === ui.hero) ?? state.adventurers[0];
             if (!hero) { showToast('Hire a hero first'); return; }
