@@ -30,7 +30,7 @@ import {installTextures} from './ui/textures';
 import {guildHallSizes} from './ui/guildSizes';
 import {decoUrl, GROUND, mapGroundUrl, MOUNTAINS, BUSHES, ROCKS, SEA_X, siteArtUrl, SMALL, TREES} from './ui/mapArt';
 import {openCodex} from './ui/codex';
-import {arenaOpen, arenaRunOpen, openArena, setArenaShown, setShowHitboxes, showHitboxes} from './ui/arena';
+import {arenaOpen, arenaRun, arenaRunOpen, openArena, setArenaShown, setShowHitboxes, showHitboxes} from './ui/arena';
 import {revealCodex, syncCodex} from './engine/codex';
 import {activityText, clearFlag, heroCleared, clock, contractsOpen, selectHero, openGuildSection, renderBenchCompare, renderBenchPanel, renderGearPanel, renderPanel, renderPickerPanel, renderRecapPanel, renderRunPanel, renderRunStrip, renderStarterPick, type Ctx, type UiState} from './ui/panels';
 
@@ -771,11 +771,22 @@ function togglePanel(kind: 'guild' | 'peddler' | 'salvage') {
 setWorldSwitcher((target, options) => crossToWorld(target, options));
 // Rift Walk worlds: sending a hero on a quest opens the run, played by hand.
 setRunLauncher((hero, questKey) => {
+    // One run at a time, and there's no small view for one: back to it, with a word on why.
+    const current = arenaRun();
+    if (current) {
+        if (current.hero.id !== hero.id) showToast(`${current.hero.name} is in ${quests[current.questKey].name}. Finish or abandon that run first.`);
+        else if (current.questKey !== questKey) showToast(`${hero.name} is already in ${quests[current.questKey].name}. Abandon that run first.`);
+        ui.panel = null;
+        ui.view = 'battle';
+        renderAll();
+        return;
+    }
     const run = startQuestRun(state, hero, questKey);
     if (typeof run === 'string') { showToast(run); return; }
     ui.panel = null;
-    ui.view = 'battle';
     openArena(state, hero, () => { saveGame(state); renderAll(); }, run, world);
+    // The run is the battle view: always show it, even when sent from the map.
+    ui.view = 'battle';
     renderAll();
 });
 function crossToWorld(target: number, options?: NewWorldOptions) {

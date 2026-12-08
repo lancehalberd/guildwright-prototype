@@ -251,8 +251,10 @@ function paintBullet(ctx: CanvasRenderingContext2D, b: Bullet, now: number) {
 let open: (() => void) | null = null;
 export function arenaOpen(): boolean { return !!open; }
 // A quest run (not the test room) is open: the game's map can be shown in its place, which pauses it.
-let runOpen = false, shown = true;
+let runOpen = false, shown = true, runHero: Adventurer | null = null, runQuest = '';
 export function arenaRunOpen(): boolean { return !!open && runOpen; }
+// The hero and quest of the run that's open, if any.
+export function arenaRun(): {hero: Adventurer, questKey: string} | null { return arenaRunOpen() && runHero ? {hero: runHero, questKey: runQuest} : null; }
 export function setArenaShown(on: boolean) { shown = on; }
 
 function loadImage(url: string | undefined): HTMLImageElement | null {
@@ -279,7 +281,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     // panel covers the whole room (phones). A click or tap on the room lets go.
     let away = false;
     let held: '' | 'dialog' | 'covered' | 'away' | 'hidden' = '';
-    runOpen = !!fixed; shown = true;
+    runOpen = !!fixed; shown = true; runHero = fixed ? hero : null; runQuest = fixed?.questKey ?? '';
     let wasShown = true;
     let weapon: TestWeapon | undefined;
     let gear = 1;
@@ -797,7 +799,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
                 ctx.strokeStyle = `rgba(255,212,59,${0.6 + 0.3 * Math.sin(performance.now() / 180)})`; ctx.lineWidth = 3;
                 ctx.beginPath(); ctx.ellipse(b.x, b.y + BAG_RADIUS - 2, size * 0.6, 7, 0, 0, Math.PI * 2); ctx.stroke();
             }
-            const img = bagArt(b.tier);
+            const img = bagArt(b.legendary ? 'L' : b.tier);
             if (ready(img)) ctx.drawImage(img, b.x - size / 2, b.y + BAG_RADIUS - size + bob, size, size);
             else {
                 ctx.fillStyle = {C: '#ced4da', U: '#69db7c', R: '#4dabf7', M: '#e599f7'}[b.tier] ?? '#ced4da';
@@ -1066,7 +1068,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     function close() {
         if (!open) return;
         open = null;
-        runOpen = false; shown = true;
+        runOpen = false; shown = true; runHero = null;
         cancelAnimationFrame(frame);
         window.removeEventListener('keydown', onKey, true);
         window.removeEventListener('keyup', onKey, true);
