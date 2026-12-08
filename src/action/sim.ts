@@ -190,6 +190,8 @@ export interface Shot {
     strike: number
     share: number
     hit: number[]
+    // A Follow-through fork: it seeks this monster and never forks again.
+    seek?: number
 }
 
 export interface Bullet {
@@ -325,6 +327,8 @@ export interface Arena {
     hero: HeroBody
     monsters: MonsterBody[]
     shots: Shot[]
+    // Follow-through forks made this step, joined to the shots after it.
+    forks: Shot[]
     bullets: Bullet[]
     hazards: Hazard[]
     flashes: Flash[]
@@ -350,7 +354,7 @@ export interface Arena {
     ailmentBonus: AilmentBonus
     nextId: number
     // Tallies for the end card.
-    tally: {shots: number, hits: number, crits: number, dealt: number, taken: number, dodged: number, blocked: number, bulletsFired: number, bulletsTaken: number, ailments: number, takenBy: Record<string, number>}
+    tally: {shots: number, hits: number, crits: number, dealt: number, taken: number, dodged: number, blocked: number, bulletsFired: number, bulletsTaken: number, ailments: number, takenBy: Record<string, number>, forks?: number}
 }
 
 export interface ArenaInput {
@@ -608,7 +612,7 @@ export function createArena(state: GameState, hero: Adventurer, questKey = 'bram
     return {
         rng, seed, w, h, pack, danger, modifiers, clock: 0, questKey, encounterIndex, heroId: hero.id, stats, strikes,
         hero: {x: WALL + 60, y: h / 2, hp: Math.min(stats.maxHealth, options.hp ?? stats.maxHealth), ward: Math.min(stats.maxWard, options.ward ?? stats.maxWard), cooldown: 0, aim: 0, exposed: 0, ailments: {}, strike: 0, hurt: 9, vx: 0, vy: 0},
-        monsters, shots: [], bullets: [], hazards: [], flashes: [], emitters: [], events: [], result: 'fighting', monsterStats, locks: {}, kills: [],
+        monsters, shots: [], forks: [], bullets: [], hazards: [], flashes: [], emitters: [], events: [], result: 'fighting', monsterStats, locks: {}, kills: [],
         rules: new Set(options.rules ?? []), stacks, ritePhases: options.ritePhases, baseStats: unCorroded, layout, solid,
         ailmentThreshold: monsterBaseline.hp * encounterPower(quest, encounterIndex),
         ailmentBonus: {chance: {burn: g('igniteChance'), chill: g('chillChance'), shock: g('shockChance')}, effect: g('ailmentEffect')},
@@ -723,6 +727,30 @@ function spawnNear(arena: Arena, m: MonsterBody, key: string, count: number, hpS
     }
     arena.events.push({kind: 'ailment', x: m.x, y: m.y - m.radius - 30, text, color: '#ffa8a8'});
     arena.flashes.push({kind: 'buff', x: m.x, y: m.y, radius: m.radius + 40, color: '#ffa8a8', t: 0.6, max: 0.6});
+}
+
+// Follow-through in Rift Walk: a hit may fork into two half-damage arrows that seek the nearest other
+// monsters (one each; both at the one if only one is left). Its chance grows with the passive's
+// effect and isn't capped: past 100% the whole hundreds always fork and the rest is the chance of
+// one more pair. Forks don't fork again.
+export const FORK_CHANCE = 1, FORK_SHARE = 0.5, FORK_TURN = 9, FORK_RANGE = 420;
+function fork(arena: Arena, s: Shot, from: MonsterBody) {
+    const scale = arena.stats.passiveScale.followThrough ?? 0;
+    if (!scale) return;
+    const chance = FORK_CHANCE * scale;
+    const pairs = Math.floor(chance) + (arena.rng() < chance % 1 ? 1 : 0);
+    if (!pairs) return;
+    const others = arena.monsters.filter(m => m.hp > 0 && m.id !== from.id).sort((a, b) => dist(a.x, a.y, from.x, from.y) - dist(b.x, b.y, from.x, from.y));
+    if (!others.length) return;
+    const speed = Math.hypot(s.vx, s.vy);
+    for (let p = 0; p < pairs; p++) for (const side of [-1, 1]) {
+        const t = others[Math.min(others.length - 1, (side + 1) / 2)];
+        // Leave at an angle off the arrow's path, then curve in.
+        const a = Math.atan2(s.vy, s.vx) + side * (0.6 + p * 0.2);
+        arena.forks.push({x: from.x, y: from.y, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, range: FORK_RANGE, radius: s.radius,
+            kind: s.kind, strike: s.strike, share: s.share * FORK_SHARE, hit: [from.id], seek: t.id});
+    }
+    arena.tally.forks = (arena.tally.forks ?? 0) + pairs;
 }
 
 function shotLands(arena: Arena, monster: MonsterBody, strike: number, share: number) {
@@ -1063,7 +1091,8 @@ function firePattern(arena: Arena, m: MonsterBody, attack: Attack) {
             m.timer = 0.7;
             m.tx = hero.x; m.ty = hero.y;
             m.dx = m.x; m.dy = m.y;
-            hazard(arena, m, attack, {kind: 'circle', x: hero.x, y: hero.y, radius: 60, warn: 0.7, ring: 10});
+            // The landing hurts: a filled zone, no bullets (a zone that throws bullets shows its arrows).
+            hazard(arena, m, attack, {kind: 'circle', x: hero.x, y: hero.y, radius: 60, warn: 0.7});
             break;
         case 'buff':
             useBuff(arena, m, attack);
@@ -1398,12 +1427,14 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
     // Hero shots.
     for (const s of arena.shots) {
         const w = WEAPONS[s.kind];
-        if (w.homing) {
-            const t = nearestMonster(arena, s.x, s.y);
+        if (w.homing || s.seek !== undefined) {
+            const sought = s.seek !== undefined ? arena.monsters.find(m => m.id === s.seek && m.hp > 0) : undefined;
+            const t = sought ?? nearestMonster(arena, s.x, s.y);
+            const rate = s.seek !== undefined ? FORK_TURN : w.homing!;
             if (t) {
                 const cur = Math.atan2(s.vy, s.vx), want = angleTo(s.x, s.y, t.x, t.y);
                 const diff = Math.atan2(Math.sin(want - cur), Math.cos(want - cur));
-                const turn = Math.max(-w.homing * dt, Math.min(w.homing * dt, diff));
+                const turn = Math.max(-rate * dt, Math.min(rate * dt, diff));
                 const sp = Math.hypot(s.vx, s.vy);
                 s.vx = Math.cos(cur + turn) * sp; s.vy = Math.sin(cur + turn) * sp;
             }
@@ -1417,7 +1448,8 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
             if (w.explode) { s.range = 0; break; }
             shotLands(arena, m, s.strike, s.share);
             s.hit.push(m.id);
-            if (!w.pierce) { s.range = 0; break; }
+            if (s.seek === undefined) fork(arena, s, m);
+            if (!w.pierce || s.seek !== undefined) { s.range = 0; break; }
         }
         // Staff orbs burst on contact or at the end of their flight.
         if (w.explode && s.range <= 0) {
@@ -1426,6 +1458,7 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
         }
     }
     arena.shots = arena.shots.filter(s => s.range > 0);
+    if (arena.forks.length) { arena.shots.push(...arena.forks); arena.forks = []; }
     arena.monsters = arena.monsters.filter(m => m.hp > 0);
     for (const m of arena.monsters) tickMonster(arena, m, dt);
     arena.monsters = arena.monsters.filter(m => m.hp > 0);
@@ -1479,7 +1512,7 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
     else if (!arena.monsters.length) {
         arena.result = 'won';
         // The room falls quiet, and the hero's own shots fade.
-        arena.bullets = []; arena.hazards = []; arena.emitters = []; arena.shots = [];
+        arena.bullets = []; arena.hazards = []; arena.emitters = []; arena.shots = []; arena.forks = [];
         arena.hero.ailments = {};
     }
 }

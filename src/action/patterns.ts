@@ -94,6 +94,8 @@ export const BOSS_SIGNATURE: Record<string, [PatternKind, PatternKind]> = {
     ashenWyrm: ['spiral', 'rain'], wyrmqueen: ['cross', 'spiral'],
     bogHag: ['puddle', 'spiral'], mireMother: ['gapRing', 'puddle'],
     thunderbird: ['cross', 'rain'], tempestRoc: ['spiral', 'cross'],
+    riftWarden: ['cross', 'gapRing'], hiveQueen: ['rain', 'spiral'], paleLich: ['spiral', 'puddle'],
+    forgeTitan: ['ring', 'rain'], skySovereign: ['spiral', 'rain'], shatteredKing: ['gapRing', 'cross'],
 };
 export const DEFAULT_SIGNATURE: [PatternKind, PatternKind] = ['gapRing', 'spiral'];
 export const HOLD_DISTANCE: Record<MoveStyle, number> = {chase: 110, skirmish: 180, kite: 260, brute: 80};
