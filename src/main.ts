@@ -1,5 +1,5 @@
 import './style.css';
-import {getMusicVolume, getSfxVolume, isMusicOn, isMuted, isSfxOn, setMusicOn, setMusicVolume, setMuted, setSfxOn, setSfxVolume, startMusic} from './ui/music';
+import {getMusicVolume, getSfxVolume, isMusicOn, isMuted, isSfxOn, setMusicOn, setMusicScene, setMusicVolume, setMuted, setSfxOn, setSfxVolume, startMusic} from './ui/music';
 import {isPremium, materialOrder, premiumBonus, requireMaterial} from './data/materials';
 import {applyWorld, switchWorld, worldGateShown, worldIndex, type NewWorldOptions} from './engine/worlds';
 import {setRunLauncher, setWorldSwitcher} from './ui/panels';
@@ -1900,6 +1900,9 @@ function renderAll() {
     updateMap();
     renderPanelNow();
     renderGuide();
+    // A quest's fight in view (battle view, Rift Walk room, or the run panel's small viewer over the
+    // map) plays the quest track; anything else the map track.
+    setMusicScene(battleActive() || arenaRunOpen() && ui.view === 'battle' || !!runEl?.querySelector('.arena-slot') ? 'quest' : 'map');
 }
 
 // ---------------- Opening guidance ----------------

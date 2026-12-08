@@ -3,10 +3,10 @@
 //   gw-music      '1' while music is on (off by default); cleared when turned off.
 //   rw-sound      '0' while sound effects are off (on by default).
 //   gw-music-vol, gw-sfx-vol   slider values, 0 to 100; cleared at their defaults.
-// The music is a separate file (public/music/), fetched only once music is on, looping in every view.
+// The tracks are separate files (public/music/), each fetched only once it is first played.
 const MAP_TRACK = 'music/map-theme.mp3';
 // The music's loudest volume (slider at 100): music sits under the effects.
-const MUSIC_MAX = 0.5, FADE = 0.8;
+const MUSIC_MAX = 0.5, FADE = 1.5;
 export const MUSIC_VOL_DEFAULT = 70, SFX_VOL_DEFAULT = 100;
 
 const read = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
@@ -38,37 +38,83 @@ export function setSfxOn(on: boolean) { sfxOn = on; write('rw-sound', on ? null 
 export function setMusicVolume(v: number) { musicVol = v; write('gw-music-vol', v === MUSIC_VOL_DEFAULT ? null : String(v)); apply(true); }
 export function setSfxVolume(v: number) { sfxVol = v; write('gw-sfx-vol', v === SFX_VOL_DEFAULT ? null : String(v)); }
 
-let audio: HTMLAudioElement | null = null;
-let fade = 0;
+// Each track is decoded once into Web Audio and looped there, which is gapless (an <audio> element
+// leaves a gap at the loop). `samples` is the loop's exact length at 44.1 kHz: if a browser keeps
+// the mp3 encoder's padding, the loop skips it. Switching scenes crossfades over FADE seconds.
+export type MusicScene = 'map' | 'quest';
+const TRACKS: Record<MusicScene, {file: string, samples?: number}> = {
+    map: {file: MAP_TRACK},
+    quest: {file: 'music/quest-bramble.mp3', samples: 2931635},
+};
+const MP3_DELAY = 1105;
+let scene: MusicScene = 'map';
+let ctx: AudioContext | null = null;
+const buffers = new Map<MusicScene, Promise<AudioBuffer | null>>();
+const voices = new Map<MusicScene, {gain: GainNode, source: AudioBufferSourceNode | null}>();
 
-// Starts, fades or stops the music to match the settings. `now` skips the fade (a slider drag).
+// The quest track plays while a quest's fight is in view, the map track otherwise.
+export function setMusicScene(next: MusicScene) {
+    if (next === scene) return;
+    scene = next;
+    apply();
+}
+
+function load(key: MusicScene): Promise<AudioBuffer | null> {
+    if (!buffers.has(key)) buffers.set(key, fetch(new URL(TRACKS[key].file, document.baseURI).href)
+        .then(r => r.arrayBuffer()).then(data => ctx!.decodeAudioData(data)).catch(() => null));
+    return buffers.get(key)!;
+}
+
+// Fades the current scene's track in at the music volume and every other playing track out (each
+// stops once silent). A track fading back in starts afresh. `now` skips the fade (a slider drag).
 function apply(now = false) {
     const play = musicOn && !muted;
-    if (play && !audio) {
-        audio = new Audio(new URL(MAP_TRACK, document.baseURI).href);
-        audio.loop = true;
-        audio.volume = 0;
-    }
-    if (!audio) return;
-    if (play && audio.paused) audio.play().catch(() => { /* blocked until the player interacts */ });
-    cancelAnimationFrame(fade);
-    const target = play ? MUSIC_MAX * musicVol / 100 : 0;
-    if (now) { audio.volume = target; return; }
-    const start = audio.volume, t0 = performance.now();
-    const step = () => {
-        if (!audio) return;
-        const k = Math.min(1, (performance.now() - t0) / 1000 / FADE);
-        audio.volume = start + (target - start) * k;
-        if (k < 1) fade = requestAnimationFrame(step);
-        else if (!play) audio.pause();
+    if (!play && !ctx) return;
+    ctx ??= new AudioContext();
+    if (play && ctx.state === 'suspended') ctx.resume().catch(() => { /* waits for a gesture */ });
+    const t = ctx.currentTime, fade = now ? 0.02 : FADE;
+    const level = MUSIC_MAX * musicVol / 100;
+    const ramp = (g: GainNode, to: number) => {
+        g.gain.cancelScheduledValues(t);
+        g.gain.setValueAtTime(g.gain.value, t);
+        g.gain.linearRampToValueAtTime(to, t + fade);
     };
-    fade = requestAnimationFrame(step);
+    for (const [key, v] of [...voices]) {
+        if (play && key === scene) { ramp(v.gain, level); continue; }
+        ramp(v.gain, 0);
+        v.source?.stop(t + fade + 0.05);
+        voices.delete(key);
+    }
+    if (!play || voices.has(scene)) return;
+    const key = scene, gain = ctx.createGain();
+    gain.gain.value = 0;
+    gain.connect(ctx.destination);
+    const v = {gain, source: null as AudioBufferSourceNode | null};
+    voices.set(key, v);
+    load(key).then(buf => {
+        if (!buf || !ctx || voices.get(key) !== v) return;
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        const n = TRACKS[key].samples;
+        if (n && buf.length > n) {
+            src.loopStart = (buf.length - n >= MP3_DELAY ? MP3_DELAY : 0) / buf.sampleRate;
+            src.loopEnd = src.loopStart + n / buf.sampleRate;
+        }
+        src.connect(gain);
+        src.start(0, src.loopStart);
+        v.source = src;
+        const now = ctx.currentTime;
+        gain.gain.cancelScheduledValues(now);
+        gain.gain.setValueAtTime(0, now);
+        gain.gain.linearRampToValueAtTime(MUSIC_MAX * musicVol / 100, now + FADE);
+    });
 }
 
 // Called once at start. Browsers block sound until the player interacts: retry on the first input.
 export function startMusic() {
     apply();
     for (const type of ['pointerdown', 'keydown'] as const) {
-        addEventListener(type, () => { if (musicOn && !muted && (!audio || audio.paused)) apply(); }, {capture: true});
+        addEventListener(type, () => { if (musicOn && !muted && ctx?.state !== 'running') apply(); }, {capture: true});
     }
 }
