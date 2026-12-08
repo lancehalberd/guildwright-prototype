@@ -1,5 +1,5 @@
 // Rift Walk content audit: every story quest's rooms and bosses, checked without playing them.
-//   npx tsx scripts/riftAudit.ts [attacks|art|bots|all=all] [botRuns=2]
+//   npx tsx scripts/riftAudit.ts [attacks|art|bots|all=all] [botRuns=2] [quest]   (RIFT_GEAR=file.json pins bot gear between builds)
 // attacks: attacks that can't hurt (no damage and no working ailment), NaN numbers, and warning
 //          zones that both strike and throw bullets.
 // art:     monsters without a sprite, quests without a floor kit.
@@ -7,7 +7,7 @@
 //          time to clear and the damage taken as a share of a fresh hero's life, so rooms that are
 //          far harder or slower than their neighbours stand out. Gear is the class's starter gear, so
 //          read the numbers against each other, not as real difficulty.
-import {readdirSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {createNewGame, createAdventurer} from '../src/engine/state';
 import {invalidateStats} from '../src/engine/stats';
 import {encounterLevel, quests, questXpLevel, monsters} from '../src/data/quests';
@@ -102,14 +102,22 @@ if (mode === 'bots' || mode === 'all') {
     for (const q of story) {
         // Calibrate on room 2: the gear multiplier at which the warrior clears it 8 s slower than with
         // overwhelming gear (the rest of a clear is walking and chasing, which gear doesn't shorten).
-        const floor = botRoom(q.key, 1, 'warrior', encounterLevel(q, 1), 1e5, 900)?.t ?? 0;
-        let lo = 0.25, hi = 4096;
-        for (let k = 0; k < 14; k++) {
-            const mid = Math.sqrt(lo * hi);
-            const r = botRoom(q.key, 1, 'warrior', encounterLevel(q, 1), mid, 900);
-            if (r && r.t <= floor + 8) hi = mid; else lo = mid;
+        // RIFT_GEAR names a JSON file of gear by quest: read when the quest is in it, written
+        // otherwise, so two builds can be compared at the same gear.
+        const gearFile = process.env.RIFT_GEAR;
+        const saved: Record<string, number> = gearFile && existsSync(gearFile) ? JSON.parse(readFileSync(gearFile, 'utf8')) : {};
+        let gear = saved[q.key];
+        if (gear === undefined) {
+            const floor = botRoom(q.key, 1, 'warrior', encounterLevel(q, 1), 1e5, 900)?.t ?? 0;
+            let lo = 0.25, hi = 4096;
+            for (let k = 0; k < 14; k++) {
+                const mid = Math.sqrt(lo * hi);
+                const r = botRoom(q.key, 1, 'warrior', encounterLevel(q, 1), mid, 900);
+                if (r && r.t <= floor + 8) hi = mid; else lo = mid;
+            }
+            gear = hi;
+            if (gearFile) { saved[q.key] = gear; writeFileSync(gearFile, JSON.stringify(saved)); }
         }
-        const gear = hi;
         console.log(`-- ${q.name} (gear x${gear.toFixed(1)})   room | warrior | ranger | priest`);
         for (let i = 0; i < q.encounters.length; i++) {
             const level = encounterLevel(q, i);

@@ -32,7 +32,7 @@ export const ROOM_SIZE: Record<'C' | 'U' | 'R', {w: number, h: number}> = {C: {w
 export const DANGER = 0.7;
 // Each listed monster spawns as a pack this big; life and damage are divided so the room's totals
 // still match the encounter's curve.
-export const PACK = {C: 3, U: 2, R: 1};
+export const PACK = {C: 2, U: 2, R: 1};
 // Rooms last longer than auto-battle encounters, since dodging takes time away from shooting.
 // Monster life is the curve's times this.
 export const LIFE_SCALE = 4;
@@ -593,6 +593,8 @@ export function createArena(state: GameState, hero: Adventurer, questKey = 'bram
     let id = 1;
     const big = tier === 'R';
     lineup.forEach((key, i) => {
+        // A pack opens on one shared beat.
+        const beat = attackTimers(monsterStats[key].plan, rng).regular;
         for (let p = 0; p < pack; p++) {
             // Spread down the far side of the room, a little jittered.
             const n = lineup.length * pack, k = i * pack + p;
@@ -603,7 +605,7 @@ export function createArena(state: GameState, hero: Adventurer, questKey = 'bram
                 hp: monsterStats[key].hp, maxHp: monsterStats[key].hp,
                 radius: big ? 26 : 15, phase: 'move', timer: 0, dx: 0, dy: 0, tx: 0, ty: 0,
                 struck: false, hurt: 9, strafe: rng() < 0.5 ? 1 : -1, ailments: {}, ward: 0, age: 0, thresholds: 0,
-                ...attackTimers(monsterStats[key].plan, rng),
+                ...attackTimers(monsterStats[key].plan, rng), regular: beat,
                 ...(big ? {boss: true, rage: 0} : {}),
             });
         }
@@ -790,7 +792,8 @@ function shotLands(arena: Arena, monster: MonsterBody, strike: number, share: nu
         const type = monsterDefs[monster.key].thornsType ?? 'physical';
         const attack: Attack = {name: 'Thorns', key: monster.key, pattern: 'aimed', spell: false, types: {[type]: 1}, turnDamage: thorns, bulletDamage: thorns * arena.danger,
             volleys: 1, accuracy: 1, heavy: false, color: '#c0eb75'};
-        for (let i = 0; i < hits; i++) shoot(arena, monster, attack, angleTo(monster.x, monster.y, hero.x, hero.y) + (arena.rng() - 0.5) * 0.3, 280, 4, 2.5);
+        const ta = angleTo(monster.x, monster.y, hero.x, hero.y);
+        for (let i = 0; i < hits; i++) shoot(arena, monster, attack, ta + (i - (hits - 1) / 2) * 0.12, 280, 4, 2.5);
     }
     if (monster.hp <= 0) arena.events.push({kind: 'kill', x: monster.x, y: monster.y});
 }
@@ -991,6 +994,35 @@ function leadAngle(arena: Arena, m: {x: number, y: number}, speed: number, lead:
     return angleTo(m.x, m.y, p.x, p.y);
 }
 
+// A pack fires its regular attack together, on one beat, with quiet gaps between: each frame
+// every monster's beat timer is pulled toward its pack's average phase. Only the phase moves, so
+// the rate (and a chilled monster falling behind for a while) is kept.
+const PACK_SYNC = 2.5;
+function syncPacks(arena: Arena, dt: number) {
+    const packs = new Map<string, MonsterBody[]>();
+    for (const m of arena.monsters) {
+        if (m.hp <= 0 || m.phase !== 'move') continue;
+        const list = packs.get(m.key);
+        if (list) list.push(m); else packs.set(m.key, [m]);
+    }
+    const pull = Math.min(1, dt * PACK_SYNC);
+    for (const [key, list] of packs) {
+        if (list.length < 2) continue;
+        const every = arena.monsterStats[key]?.plan.regularEvery;
+        if (!every) continue;
+        // The circular mean of the timers' phases, so 0.05 s and every - 0.05 s count as close.
+        let sx = 0, sy = 0;
+        for (const m of list) { const p = m.regular / every * Math.PI * 2; sx += Math.cos(p); sy += Math.sin(p); }
+        if (Math.hypot(sx, sy) < 1e-6) continue;
+        const mean = Math.atan2(sy, sx);
+        for (const m of list) {
+            const p = m.regular / every * Math.PI * 2;
+            const off = Math.atan2(Math.sin(mean - p), Math.cos(mean - p));
+            m.regular += off / (Math.PI * 2) * every * pull;
+        }
+    }
+}
+
 // Starts one volley of an attack's pattern.
 function firePattern(arena: Arena, m: MonsterBody, attack: Attack) {
     const {hero, rng} = arena;
@@ -999,32 +1031,29 @@ function firePattern(arena: Arena, m: MonsterBody, attack: Attack) {
     switch (attack.pattern) {
         case 'lunge': {
             // The arc after a lunge (the lunge itself is a phase).
-            const n = m.radius > 20 ? 7 : 5;
-            const la = leadAngle(arena, m, 230, 0.5);
-            for (let i = 0; i < n; i++) shoot(arena, m, attack, la + (i - (n - 1) / 2) * 0.22, 230, heavy ? 7 : 5, 2.2);
+            const n = m.radius > 20 ? 5 : 3;
+            for (let i = 0; i < n; i++) shoot(arena, m, attack, a + (i - (n - 1) / 2) * 0.26, 230, heavy ? 8 : 6, 2.2);
             break;
         }
         case 'aimed':
-            shoot(arena, m, attack, leadAngle(arena, m, heavy ? 230 : 260, 1), heavy ? 230 : 260, heavy ? 10 : 7, 3.2);
+            shoot(arena, m, attack, a, heavy ? 230 : 260, heavy ? 10 : 7, 3.2);
             break;
         case 'burst':
             // Alternates aiming at the hero and where they're heading.
             emit(arena, m, attack, 3, 0.09, (ar, mm, i) => shoot(ar, mm, attack, leadAngle(ar, mm, 330, i % 2), 330, 4, 2.4));
             break;
         case 'cone': {
-            const la = leadAngle(arena, m, 200, 0.5);
-            for (let i = 0; i < 10; i++) shoot(arena, m, attack, la + (rng() - 0.5) * 0.9, 160 + rng() * 110, 6, 1.7);
+            // Two rows of three: a fast row and a slow one behind it, at fixed angles.
+            for (const speed of [180, 250]) for (const off of [-0.3, 0, 0.3]) shoot(arena, m, attack, a + off, speed, 7, 1.7);
             break;
         }
         case 'triple': {
-            // A tight cone of three: the middle one led at the hero, one either side.
-            const la = leadAngle(arena, m, 260, 0.8);
-            for (const off of [-0.2, 0, 0.2]) shoot(arena, m, attack, la + off, 260, 7, 3);
+            // A tight cone of three: the middle one at the hero, one either side.
+            for (const off of [-0.2, 0, 0.2]) shoot(arena, m, attack, a + off, 260, 7, 3);
             break;
         }
         case 'fan': {
-            const la = leadAngle(arena, m, 290, 0.5);
-            for (let i = 0; i < 7; i++) shoot(arena, m, attack, la + (i - 3) * 0.3, 290, 5, 2.6);
+            for (let i = 0; i < 5; i++) shoot(arena, m, attack, a + (i - 2) * 0.36, 290, 6, 2.6);
             break;
         }
         case 'sweep': {
@@ -1033,8 +1062,8 @@ function firePattern(arena: Arena, m: MonsterBody, attack: Attack) {
             break;
         }
         case 'ring': {
-            const off = rng() * Math.PI;
-            for (let i = 0; i < 16; i++) shoot(arena, m, attack, off + i * Math.PI / 8, 125, 7, 5);
+            // One bullet straight at the hero, the rest evenly round.
+            for (let i = 0; i < 12; i++) shoot(arena, m, attack, a + i * Math.PI / 6, 125, 8, 5);
             break;
         }
         case 'gapRing': {
@@ -1073,7 +1102,9 @@ function firePattern(arena: Arena, m: MonsterBody, attack: Attack) {
         }
         case 'rain':
             for (let k = 0; k < 5; k++) {
-                const x = k ? hero.x + (rng() - 0.5) * 220 : hero.x, y = k ? hero.y + (rng() - 0.5) * 220 : hero.y;
+                // One on the hero, four round it in a fixed square.
+                const ang = Math.PI / 4 + k * Math.PI / 2;
+                const x = k ? hero.x + Math.cos(ang) * 95 : hero.x, y = k ? hero.y + Math.sin(ang) * 95 : hero.y;
                 hazard(arena, m, attack, {kind: 'circle', x, y, radius: 42, warn: 0.8 + k * 0.12});
             }
             break;
@@ -1099,8 +1130,8 @@ function firePattern(arena: Arena, m: MonsterBody, attack: Attack) {
             break;
         // Secondary attacks.
         case 'scatter': {
-            const la = leadAngle(arena, m, 260, 0.6);
-            for (let i = 0; i < 5; i++) shoot(arena, m, attack, la + (rng() - 0.5) * 1, 220 + rng() * 90, 4, 2.6);
+            // A loose fan: alternate bullets slower, so it reads as two staggered lines.
+            for (let i = 0; i < 5; i++) shoot(arena, m, attack, a + (i - 2) * 0.22, i % 2 ? 230 : 290, 5, 2.6);
             break;
         }
         case 'shot':
@@ -1116,18 +1147,15 @@ function firePattern(arena: Arena, m: MonsterBody, attack: Attack) {
         }
         case 'stream':
             // A rapid line, each shot re-aimed ahead of the hero.
-            emit(arena, m, attack, 5, 0.07, (ar, mm) => shoot(ar, mm, attack, leadAngle(ar, mm, 320, 0.9), 320, 4, 2.4));
+            emit(arena, m, attack, 5, 0.07, (ar, mm) => shoot(ar, mm, attack, angleTo(mm.x, mm.y, ar.hero.x, ar.hero.y), 320, 4, 2.4));
             break;
         case 'shockwave': {
-            const off = rng() * Math.PI;
-            for (let i = 0; i < 14; i++) {
-                shoot(arena, m, attack, off + i * Math.PI / 7, 200, 6, 3);
-            }
+            for (let i = 0; i < 10; i++) shoot(arena, m, attack, a + Math.PI / 10 + i * Math.PI / 5, 200, 7, 3);
             break;
         }
         case 'boulder': {
-            // Lobbed at where the hero is heading; it breaks into a ring there.
-            const p = leadPoint(arena, m, BOULDER_SPEED, 1);
+            // Lobbed at where the hero stands; it breaks into a ring there.
+            const p = {x: hero.x, y: hero.y};
             const d = dist(m.x, m.y, p.x, p.y);
             shoot(arena, m, attack, angleTo(m.x, m.y, p.x, p.y), BOULDER_SPEED, 13, Math.min(4.8, d / BOULDER_SPEED), {burst: 8, spiral: {every: SPIRAL_EVERY, t: SPIRAL_EVERY, angle: arena.rng() * Math.PI}});
             break;
@@ -1461,6 +1489,7 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
     if (arena.forks.length) { arena.shots.push(...arena.forks); arena.forks = []; }
     arena.monsters = arena.monsters.filter(m => m.hp > 0);
     for (const m of arena.monsters) tickMonster(arena, m, dt);
+    syncPacks(arena, dt);
     arena.monsters = arena.monsters.filter(m => m.hp > 0);
     separate(arena);
     tickEmitters(arena, dt);
