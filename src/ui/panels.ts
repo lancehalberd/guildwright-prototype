@@ -355,7 +355,8 @@ export function baseStatsText(base: BaseStats, itemType: ItemTypeKey): string {
     return baseStatEntries(base, stat => statScale(itemType, stat), (stat, v) => itemStatRound(stat, v, itemType)).map(e => e.text).join(', ');
 }
 
-export function activityText(state: GameState, adventurer: Adventurer): string {
+// `here`: the quest the text sits beside (a quest panel), whose name it can leave out.
+export function activityText(state: GameState, adventurer: Adventurer, here?: string): string {
     const a = adventurer.activity;
     const inRaid = heroRaid(state, adventurer.id);
     if (inRaid) {
@@ -375,11 +376,11 @@ export function activityText(state: GameState, adventurer: Adventurer): string {
         return `${where} · ${front ? monsters[front.key].name : 'cleared'}`;
     }
     if (a.kind === 'traveling') {
-        return `Traveling to ${quests[a.questKey].name} · ${Math.ceil(a.remaining)}s`;
+        return `Traveling${a.questKey === here ? '' : ` to ${quests[a.questKey].name}`} · ${Math.ceil(a.remaining)}s`;
     }
     if (a.kind === 'expedition') {
         const left = Math.max(0, a.total - a.elapsed);
-        return `Expedition to ${quests[a.questKey].name} · room ${Math.min(a.rooms + 1, quests[a.questKey].encounters.length)}/${quests[a.questKey].encounters.length} · ${fmtSeconds(left)}`;
+        return `Expedition${a.questKey === here ? '' : ` to ${quests[a.questKey].name}`} · room ${Math.min(a.rooms + 1, quests[a.questKey].encounters.length)}/${quests[a.questKey].encounters.length} · ${fmtSeconds(left)}`;
     }
     if (a.kind === 'resting') {
         const stats = getCachedStats(state, adventurer);
@@ -1729,7 +1730,7 @@ function questPanel(ctx: Ctx, questKey: string): HTMLElement {
     if (!unlocked && endlessOpen) {
         // A portal area whose portal is closed: its Endless mode stays open.
         return questNav(ctx, questKey, shell(ctx, quest.name, 'The portal is closed, but Endless stays open: it gives no items, gold or XP, and only records depth. Complete the Oracle\'s Rite in the Sundered Sanctum to reopen the portal for normal runs.',
-            hero ? h('div', {class: 'forhero muted small'}, `For ${hero.name}, level ${hero.level} ${classes[hero.classKey].name} · ${activityText(state, hero)}`) : null,
+            hero ? h('div', {class: 'forhero muted small'}, `${hero.name}, Lv ${hero.level} ${classes[hero.classKey].name} · ${activityText(state, hero, questKey)}`) : null,
             ...endlessBody(ctx, quest, hero)));
     }
     if (!unlocked) {
@@ -1810,7 +1811,7 @@ function questPanel(ctx: Ctx, questKey: string): HTMLElement {
     const elsewhere = hero?.assignment && !assigned ? quests[hero.assignment.questKey].name : null;
     // The selected hero (picked in the HUD) is who this panel plans for. Each keeps their own modifiers.
     const picker = hero ? h('div', {class: 'forhero muted small'},
-        `For ${hero.name}, level ${hero.level} ${classes[hero.classKey].name} · ${activityText(state, hero)}`) : null;
+        `${hero.name}, Lv ${hero.level} ${classes[hero.classKey].name} · ${activityText(state, hero, questKey)}`) : null;
     const actions = h('div', {class: 'row'},
         hero?.activity.kind === 'expedition'
             ? h('button', {class: 'btn', onclick: () => { recallExpedition(hero); ctx.refresh(); }}, `Recall ${hero.name}`)
