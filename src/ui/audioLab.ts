@@ -3,7 +3,7 @@
 // marked. Click the waveform to seek; the buttons jump to just before the seam to hear it. Also lists
 // every sound effect with a play button. The game's own music is held silent while the lab is open.
 import {h} from './dom';
-import {MP3_PAD, TRACKS, holdMusic} from './music';
+import {TRACKS, holdMusic, loopPoints} from './music';
 
 const sfxFiles = import.meta.glob('../assets/sfx/*.mp3', {eager: true, query: '?inline', import: 'default'}) as Record<string, string>;
 // The game's tracks, then lab-only versions kept to compare against. `fade`: the seam's crossfade
@@ -13,6 +13,8 @@ const LAB_TRACKS: LabTrack[] = [
     {label: 'Map', ...TRACKS.map, fade: 0},
     {label: 'Quest (in game: cut between phrases)', ...TRACKS.quest, fade: 0.03},
     {label: 'Quest v2 (0.12 s cut)', file: 'music/lab/quest-v2-cut.mp3', intro: 1682401, samples: 2930614, fade: 0.12},
+    {label: 'Quest v1 (1 s blend)', file: 'music/lab/quest-v1-blend.mp3', intro: 1682432, samples: 2931635, fade: 1},
+    {label: 'Quest, other seam (0.12 s cut)', file: 'music/lab/quest-alt-seam.mp3', intro: 1733632, samples: 2920574, fade: 0.12},
 ];
 const W = 900, H = 140;
 
@@ -78,9 +80,7 @@ export function openAudioLab(parent: HTMLElement) {
         const t = LAB_TRACKS[key];
         buf = await decode(new URL(t.file, document.baseURI).href);
         if (key !== next) return;
-        const pad = t.samples && buf.length - (t.intro ?? 0) - t.samples >= MP3_PAD ? MP3_PAD : 0;
-        loopStart = t.samples ? (pad + (t.intro ?? 0)) / buf.sampleRate : 0;
-        loopEnd = t.samples ? loopStart + t.samples / buf.sampleRate : 0;
+        ({loopStart, loopEnd} = loopPoints(t, buf));
         // Min and max per pixel column, for the waveform.
         const data = buf.getChannelData(0), cols = W * 2;
         peaks = new Float32Array(cols * 2);

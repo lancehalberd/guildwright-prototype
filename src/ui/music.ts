@@ -52,7 +52,17 @@ export const TRACKS: Record<MusicScene, {file: string, intro?: number, samples?:
     map: {file: MAP_TRACK},
     quest: {file: 'music/quest-bramble.mp3', intro: 1610267, samples: 2605693},
 };
-const MP3_DELAY = MP3_PAD;
+// The track files' own rate. A browser decodes at its own rate (often 48 kHz), so sample counts are
+// turned into seconds at this rate, never the decoded buffer's.
+const FILE_RATE = 44100;
+// Where a track starts and loops, in seconds of the decoded buffer.
+export function loopPoints(t: {intro?: number, samples?: number}, buf: AudioBuffer): {start: number, loopStart: number, loopEnd: number} {
+    if (!t.samples) return {start: 0, loopStart: 0, loopEnd: 0};
+    const intro = (t.intro ?? 0) / FILE_RATE, loop = t.samples / FILE_RATE, pad = MP3_PAD / FILE_RATE;
+    // A browser that keeps the encoder's padding has it at the front.
+    const start = buf.duration - (intro + loop) >= pad * 0.9 ? pad : 0;
+    return {start, loopStart: start + intro, loopEnd: start + intro + loop};
+}
 let scene: MusicScene = 'map';
 let ctx: AudioContext | null = null;
 const buffers = new Map<MusicScene, Promise<AudioBuffer | null>>();
@@ -102,14 +112,10 @@ function apply(now = false) {
         const src = ctx.createBufferSource();
         src.buffer = buf;
         src.loop = true;
-        const {intro = 0, samples} = TRACKS[key];
-        const pad = samples && buf.length - intro - samples >= MP3_DELAY ? MP3_DELAY : 0;
-        if (samples) {
-            src.loopStart = (pad + intro) / buf.sampleRate;
-            src.loopEnd = src.loopStart + samples / buf.sampleRate;
-        }
+        const at = loopPoints(TRACKS[key], buf);
+        if (at.loopEnd) { src.loopStart = at.loopStart; src.loopEnd = at.loopEnd; }
         src.connect(gain);
-        src.start(0, pad / buf.sampleRate);
+        src.start(0, at.start);
         v.source = src;
         const now = ctx.currentTime;
         gain.gain.cancelScheduledValues(now);
