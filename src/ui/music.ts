@@ -50,7 +50,7 @@ export function setSfxVolume(v: number) { sfxVol = v; write('gw-sfx-vol', v === 
 export type MusicScene = 'map' | 'quest';
 export const TRACKS: Record<MusicScene, {file: string, intro?: number, samples?: number}> = {
     map: {file: MAP_TRACK},
-    quest: {file: 'music/quest-bramble.mp3', intro: 1682432, samples: 2931635},
+    quest: {file: 'music/quest-bramble.mp3', intro: 1682401, samples: 2930614},
 };
 const MP3_DELAY = MP3_PAD;
 let scene: MusicScene = 'map';

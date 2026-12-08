@@ -3,11 +3,18 @@
 // marked. Click the waveform to seek; the buttons jump to just before the seam to hear it. Also lists
 // every sound effect with a play button. The game's own music is held silent while the lab is open.
 import {h} from './dom';
-import {MP3_PAD, TRACKS, holdMusic, type MusicScene} from './music';
+import {MP3_PAD, TRACKS, holdMusic} from './music';
 
 const sfxFiles = import.meta.glob('../assets/sfx/*.mp3', {eager: true, query: '?inline', import: 'default'}) as Record<string, string>;
-// The seam's crossfade length (scripts/audio/makeloop.py).
-const SEAM_FADE = 1;
+// The game's tracks, then lab-only versions kept to compare against. `fade`: the seam's crossfade
+// in seconds (scripts/audio/makeloop.py --fade).
+interface LabTrack {label: string, file: string, intro?: number, samples?: number, fade: number}
+const LAB_TRACKS: LabTrack[] = [
+    {label: 'Map', ...TRACKS.map, fade: 0},
+    {label: 'Quest (in game: 0.12 s cut)', ...TRACKS.quest, fade: 0.12},
+    {label: 'Quest v1 (1 s blend)', file: 'music/lab/quest-v1-blend.mp3', intro: 1682432, samples: 2931635, fade: 1},
+    {label: 'Quest, other seam (0.12 s cut)', file: 'music/lab/quest-alt-seam.mp3', intro: 1733632, samples: 2920574, fade: 0.12},
+];
 const W = 900, H = 140;
 
 let close: (() => void) | null = null;
@@ -27,7 +34,7 @@ export function openAudioLab(parent: HTMLElement) {
     };
 
     // The track being looked at and where it plays.
-    let key: MusicScene = 'quest';
+    let key = 1;
     let buf: AudioBuffer | null = null;
     let src: AudioBufferSourceNode | null = null;
     let startedAt = 0, startOffset = 0, paused = 0;
@@ -38,7 +45,7 @@ export function openAudioLab(parent: HTMLElement) {
     const g = canvas.getContext('2d')!;
     const timeEl = h('div', {class: 'mono small'}, '');
     const playBtn = h('button', {class: 'btn'}, 'Play') as HTMLButtonElement;
-    const trackRow = h('div', {class: 'row'});
+    const trackRow = h('div', {class: 'row', style: 'flex-wrap:wrap;gap:6px'});
 
     // Where the track is now: past the loop's end it wraps back to the loop's start, as the game does.
     function position(): number {
@@ -63,12 +70,12 @@ export function openAudioLab(parent: HTMLElement) {
     }
     function seek(at: number) { if (src) playFrom(at); else paused = Math.max(0, at); draw(); }
 
-    async function pick(next: MusicScene) {
+    async function pick(next: number) {
         stop();
         key = next; paused = 0; buf = null; peaks = null;
         renderTracks();
         draw();
-        const t = TRACKS[key];
+        const t = LAB_TRACKS[key];
         buf = await decode(new URL(t.file, document.baseURI).href);
         if (key !== next) return;
         const pad = t.samples && buf.length - (t.intro ?? 0) - t.samples >= MP3_PAD ? MP3_PAD : 0;
@@ -96,7 +103,7 @@ export function openAudioLab(parent: HTMLElement) {
             // Intro (dim), loop (bright), the seam's crossfade (orange) just before the loop's end.
             g.fillStyle = 'rgba(120,120,120,0.15)'; g.fillRect(0, 0, x(loopStart), ch);
             g.fillStyle = 'rgba(80,160,255,0.12)'; g.fillRect(x(loopStart), 0, x(loopEnd) - x(loopStart), ch);
-            g.fillStyle = 'rgba(255,146,43,0.35)'; g.fillRect(x(loopEnd - SEAM_FADE), 0, x(loopEnd) - x(loopEnd - SEAM_FADE), ch);
+            g.fillStyle = 'rgba(255,146,43,0.35)'; g.fillRect(x(loopEnd - LAB_TRACKS[key].fade), 0, Math.max(2, x(loopEnd) - x(loopEnd - LAB_TRACKS[key].fade)), ch);
         }
         g.fillStyle = '#8ce99a';
         for (let c = 0; c < peaks.length / 2; c++) {
@@ -125,8 +132,8 @@ export function openAudioLab(parent: HTMLElement) {
     playBtn.addEventListener('click', () => { if (src) { stop(); playBtn.textContent = 'Play'; } else playFrom(paused); });
 
     function renderTracks() {
-        trackRow.replaceChildren(...(Object.keys(TRACKS) as MusicScene[]).map(k =>
-            h('button', {class: 'btn', 'aria-pressed': String(k === key), onclick: () => pick(k)}, `${k} (${TRACKS[k].file.split('/').pop()})`)));
+        trackRow.replaceChildren(...LAB_TRACKS.map((t, k) =>
+            h('button', {class: 'btn', 'aria-pressed': String(k === key), onclick: () => pick(k)}, t.label)));
     }
 
     const sfxRow = h('div', {class: 'row', style: 'flex-wrap:wrap;gap:6px'},
@@ -141,7 +148,7 @@ export function openAudioLab(parent: HTMLElement) {
     const root = h('div', {class: 'audiolab'},
         h('div', {class: 'audiolab-box'},
             h('div', {class: 'row', style: 'justify-content:space-between'}, h('strong', null, 'Audio lab'), h('button', {class: 'btn', onclick: () => close?.()}, 'Close')),
-            h('p', {class: 'small muted'}, 'Music plays here as in the game: the intro once, then the loop section, gapless. Click the waveform to seek. The game\'s music is paused while this is open.'),
+            h('p', {class: 'small muted'}, 'Music plays here as in the game: the intro once, then the loop section, gapless. The seam\'s crossfade is baked into the file: the orange band holds the loop\'s end mixed with the music just before the loop start, so the jump back continues from there. Click the waveform to seek. The game\'s music is paused while this is open.'),
             trackRow,
             canvas,
             timeEl,

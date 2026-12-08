@@ -30,7 +30,8 @@ steady = rms > med * 0.6
 # Smooth steady over 1s.
 k = int(fps)
 sm = np.convolve(steady.astype(float), np.ones(k) / k, 'same') > 0.9
-W = int(4 * fps)
+PRE = int(2 * fps)
+W = int(4 * fps) + PRE
 best = (-1, 0, 0)
 s_lo, s_hi = int(2 * fps), int(50 * fps)
 for s in range(s_lo, s_hi, 3):
@@ -54,7 +55,13 @@ for s in range(s_lo, s_hi, 3):
     score = cand.max() + 0.0005 * (e - s) / fps
     if score > best[0]: best = (score, s, e)
 score, s, e = best
+# The window started PRE before the seam.
+s += PRE; e += PRE
 s_smp, e_smp = s * hop * 2, e * hop * 2
+# --at=START,END (seconds) uses those loop points instead (still rhythm- and phase-aligned).
+at = next((a.split('=')[1] for a in sys.argv if a.startswith('--at=')), None)
+if at:
+    s_smp, e_smp = (int(float(v) * SR) for v in at.split(','))
 # Rhythm alignment: shift the end within +-0.3 s so the onsets after it line up with those after
 # the start (beats land on beats across the seam).
 oh = 128; on_n = 1024
@@ -78,7 +85,8 @@ L = int(0.05 * SR); R = int(0.015 * SR)
 ref = mono[s_smp:s_smp + L]
 cc = [np.dot(ref, mono[e_smp + d:e_smp + d + L]) / (np.linalg.norm(mono[e_smp + d:e_smp + d + L]) + 1e-9) for d in range(-R, R)]
 e_smp += int(np.argmax(cc)) - R
-X = int(1.0 * SR)
+# A short crossfade: a clean edit on matched material, not a long blend of two passages.
+X = int(float(next((a.split('=')[1] for a in sys.argv if a.startswith('--fade=')), '0.12')) * SR)
 assert s_smp >= X
 loop = st[s_smp:e_smp].copy()
 t = np.linspace(0, 1, X)[:, None]
