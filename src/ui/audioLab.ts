@@ -140,8 +140,15 @@ export function openAudioLab(parent: HTMLElement) {
         ...Object.entries(sfxFiles).sort().map(([path, url]) => {
             const name = path.split('/').pop()!.replace('.mp3', '');
             return h('button', {class: 'btn small', onclick: async () => {
-                const b = await decode(url);
-                const s = ctx.createBufferSource(); s.buffer = b; s.connect(out); s.start(); ctx.resume();
+                // Resume while still in the tap: phones only let audio start inside the gesture.
+                ctx.resume();
+                try {
+                    const b = await decode(url);
+                    const s = ctx.createBufferSource(); s.buffer = b; s.connect(out); s.start();
+                } catch {
+                    // Some browsers can't fetch an inline sound: play it as the game does instead.
+                    new Audio(url).play().catch(() => { /* blocked */ });
+                }
             }}, name);
         }));
 
