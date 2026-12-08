@@ -75,7 +75,9 @@ def onsets(start, secs):
     return o / (np.linalg.norm(o) + 1e-9)
 ref_on = onsets(s_smp, 6)
 best_d, best_c = 0, -1
-for d in range(-int(0.3 * SR), int(0.3 * SR), oh):
+# --exact keeps --at's points as given (for example two near-silent moments between phrases).
+exact = '--exact' in sys.argv
+for d in ([] if exact else range(-int(0.3 * SR), int(0.3 * SR), oh)):
     c = float(np.dot(ref_on, onsets(e_smp + d, 6)[:len(ref_on)]))
     if c > best_c: best_c, best_d = c, d
 e_smp += best_d
@@ -84,7 +86,7 @@ print(f'rhythm shift {best_d / SR * 1000:.0f} ms, onset match {best_c:.2f}')
 L = int(0.05 * SR); R = int(0.015 * SR)
 ref = mono[s_smp:s_smp + L]
 cc = [np.dot(ref, mono[e_smp + d:e_smp + d + L]) / (np.linalg.norm(mono[e_smp + d:e_smp + d + L]) + 1e-9) for d in range(-R, R)]
-e_smp += int(np.argmax(cc)) - R
+if not exact: e_smp += int(np.argmax(cc)) - R
 # A short crossfade: a clean edit on matched material, not a long blend of two passages.
 X = int(float(next((a.split('=')[1] for a in sys.argv if a.startswith('--fade=')), '0.12')) * SR)
 assert s_smp >= X
