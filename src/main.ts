@@ -592,7 +592,7 @@ function heroBar(): HTMLElement {
             onclick: () => {
                 // In the battle view a card switches the battle to that hero, or back to the map when
                 // they aren't on a quest.
-                if (ui.view === 'battle' && !(hero.run && hero.assignment)) ui.view = 'map';
+                if (ui.view === 'battle' && !onQuest(hero)) ui.view = 'map';
                 const selected = (ui.hero ?? state.adventurers[0]?.id) === hero.id;
                 // Another hero's card only selects them: every open panel stays, and the ones that
                 // show the selected hero (character, run, bench) follow along.
@@ -1894,6 +1894,11 @@ function restoreView() {
     });
 }
 
+// On a quest: an auto-battle run, or the Rift Walk run that's open.
+function onQuest(hero: Adventurer): boolean {
+    return !!(hero.run && hero.assignment) || arenaRun()?.hero.id === hero.id;
+}
+
 function renderAll() {
     document.body.classList.toggle('no-item-icons', !!ui.hideItemIcons);
     // A Rift Walk run stands in for the battle view: the map in its place pauses it.
@@ -3007,7 +3012,7 @@ document.addEventListener('keydown', event => {
         const next = list[(at + (event.key === 'ArrowRight' ? 1 : list.length - 1)) % list.length];
         selectHero(ui, next.id);
         // In the battle view, a hero who isn't fighting has no battle to show.
-        if (ui.view === 'battle' && !(next.run && next.assignment)) ui.view = 'map';
+        if (ui.view === 'battle' && !onQuest(next)) ui.view = 'map';
         renderAll();
         event.preventDefault();
         return;
