@@ -80,6 +80,24 @@ function playSfx(name: string, tier: string) {
     a.volume = (SFX_VOLUME[tier] ?? 0.5) * scale;
     a.play().catch(() => { /* blocked until the player interacts */ });
 }
+// Combat sounds, by file and volume, at most one per kind every `gap` seconds so a spray of hits
+// reads as a rhythm rather than a roar.
+const lastSfx = new Map<string, number>();
+function playCombat(file: string, volume: number, gap: number) {
+    if (!soundOn) return;
+    const now = performance.now() / 1000;
+    const kind = file.split('-')[0];
+    if (now - (lastSfx.get(kind) ?? -1) < gap) return;
+    const url = Object.entries(sfxFiles).find(([path]) => path.endsWith(`/${file}.mp3`))?.[1];
+    if (!url) return;
+    lastSfx.set(kind, now);
+    const a = new Audio(url);
+    a.volume = Math.max(0, Math.min(1, volume));
+    a.play().catch(() => { /* blocked until the player interacts */ });
+}
+// How hard a hit on the hero lands, as a share of life plus ward: under 5% it whispers, from 5% it
+// shows, from 20% it shakes the screen.
+const HURT_MID = 0.05, HURT_BIG = 0.2;
 const kit = (questKey: string, piece: string) => arenaArt(`kit-${questKey}-${piece}`);
 const ready = (img: HTMLImageElement | null): img is HTMLImageElement => !!img && img.complete && img.naturalWidth > 0;
 
@@ -152,7 +170,7 @@ function buildRoomLayer(arena: Arena, questKey: string, seed: number): HTMLCanva
     return c;
 }
 
-interface Floater {x: number, y: number, text: string, color: string, size: number, life: number, max: number}
+interface Floater {x: number, y: number, text: string, color: string, size: number, life: number, max: number, alpha?: number}
 
 // Dev (Rift Walk worlds only): draw every body's, bullet's and zone's hit box.
 let hitboxes = (() => { try { return localStorage.getItem('rw-hitboxes') === '1'; } catch { return false; } })();
@@ -294,6 +312,8 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     let roomLayer: HTMLCanvasElement | null = null, layerFor: Arena | null = null;
     let banner: {text: string, life: number} | null = null;
     let floaters: Floater[] = [];
+    // Screen shake and the red edge flash after a heavy hit: each decays to nothing.
+    let shake = 0, shakeMag = 0, flash = 0;
     let autoFire = true;
     let touchMode = matchMedia('(pointer: coarse)').matches;
     const keys = new Set<string>();
@@ -348,7 +368,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     realBox.addEventListener('change', () => { real = realBox.checked; restart(); });
     const realLabel = h('label', {title: 'Loot, gold and XP go into your save as you earn them, and a defeat sends the hero home wounded. Only for a hero idle at the guild, at Danger 100%.'}, realBox, ' Real run');
     realBox.disabled = !canRunForReal(hero);
-    const soundBtn = h('button', {title: 'Loot sounds', onclick: () => { setSoundOn(!soundOn); soundBtn.textContent = soundOn ? 'Sound: on' : 'Sound: off'; }}, soundOn ? 'Sound: on' : 'Sound: off');
+    const soundBtn = h('button', {title: 'Sounds', onclick: () => { setSoundOn(!soundOn); soundBtn.textContent = soundOn ? 'Sound: on' : 'Sound: off'; }}, soundOn ? 'Sound: on' : 'Sound: off');
     const schemeBtn = h('button', {title: 'How touch moves the hero', onclick: () => {
         touchScheme = touchScheme === 'follow' ? 'stick' : 'follow';
         try { localStorage.setItem('rw-touch', touchScheme); } catch { /* private mode */ }
@@ -494,7 +514,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         paused = false; pauseBtn.textContent = 'Pause';
         run = createRun(state, hero, quest.key, {room, danger, real, weapon, gear, ...fightSetup()});
         arena = run.arena;
-        floaters = [];
+        floaters = []; shake = 0; flash = 0;
         banner = {text: `${quest.name} · room ${room + 1}${run.real ? ' · real run' : ''}`, life: 2};
         endBox.hidden = true;
         runTally = null;
@@ -627,9 +647,22 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
                 const colors = ['#fff', '#ffe066', '#ffa94d', '#ff6b6b', '#e599f7'];
                 const text = `${Math.round(e.amount ?? 0)}${lv ? '!'.repeat(Math.min(lv, 5)) : ''}${(e.hits ?? 1) > 1 ? ` ×${e.hits}` : ''}`;
                 floaters.push({x: e.x + jitter, y: e.y, text, color: colors[Math.min(lv, colors.length - 1)], size: 13 + Math.min(lv, 5) * 4, life: 0.8, max: 0.8});
+                if ((e.amount ?? 0) > 0) playCombat('hit-C', 0.22 + Math.min(0.25, lv * 0.06) + Math.min(0.2, (e.frac ?? 0) * 0.8), 0.07);
             } else if (e.kind === 'heroHit') {
                 if ((e.amount ?? 0) < 0.5) continue;
-                floaters.push({x: e.x + jitter, y: e.y, text: `-${Math.max(0, Math.round(e.amount ?? 0))}`, color: '#ff8787', size: 14, life: 0.8, max: 0.8});
+                const frac = e.frac ?? 0, text = `-${Math.max(0, Math.round(e.amount ?? 0))}`;
+                if (frac >= HURT_BIG) {
+                    floaters.push({x: e.x + jitter, y: e.y - 6, text: `${text}!`, color: '#ff2b2b', size: 26, life: 1.2, max: 1.2});
+                    shake = Math.max(shake, 0.35); shakeMag = Math.max(shakeMag, 9); flash = Math.max(flash, 1);
+                    playCombat('hurt-M', 0.8, 0.12);
+                } else if (frac >= HURT_MID) {
+                    floaters.push({x: e.x + jitter, y: e.y, text, color: '#ff5252', size: 18, life: 0.95, max: 0.95});
+                    shake = Math.max(shake, 0.18); shakeMag = Math.max(shakeMag, 3.5); flash = Math.max(flash, 0.45);
+                    playCombat('hurt-C', 0.6, 0.09);
+                } else {
+                    floaters.push({x: e.x + jitter, y: e.y, text, color: '#ff9e9e', size: 11, life: 0.6, max: 0.6, alpha: 0.6});
+                    playCombat('hurt-C', 0.28, 0.12);
+                }
             } else if (e.kind === 'ailment') {
                 floaters.push({x: e.x + jitter, y: e.y, text: e.text ?? '', color: e.color ?? '#fff', size: 12, life: 0.9, max: 0.9});
             } else if (e.kind === 'heal') {
@@ -694,7 +727,9 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         // World layer: arena units, scrolled by the camera.
-        ctx.setTransform(scale * dpr, 0, 0, scale * dpr, -cam.x * scale * dpr, -cam.y * scale * dpr);
+        const sk = shake > 0 ? shakeMag * Math.min(1, shake / 0.15) : 0;
+        const sx = (Math.random() * 2 - 1) * sk, sy = (Math.random() * 2 - 1) * sk;
+        ctx.setTransform(scale * dpr, 0, 0, scale * dpr, (-cam.x * scale + sx) * dpr, (-cam.y * scale + sy) * dpr);
         // The zone's painted floor for this kind of room, dimmed a little so bullets stand out; else a
         // plain floor with a faint grid, so movement reads.
         if (layerFor !== arena) { roomLayer = buildRoomLayer(arena, run.questKey, run.seed + run.room * 31); if (roomLayer) layerFor = arena; }
@@ -852,7 +887,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         ctx.textAlign = 'center';
         for (const f of floaters) {
             const t = 1 - f.life / f.max;
-            ctx.globalAlpha = Math.min(1, f.life / f.max * 2);
+            ctx.globalAlpha = Math.min(1, f.life / f.max * 2) * (f.alpha ?? 1);
             ctx.font = `bold ${f.size}px system-ui,sans-serif`;
             ctx.fillStyle = '#000';
             ctx.fillText(f.text, f.x + 1, f.y - t * 30 + 1);
@@ -891,6 +926,14 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         const hudK = Math.max(0.75, Math.min(1.3, viewW / 900));
         ctx.setTransform(hudK * dpr, 0, 0, hudK * dpr, 0, 0);
         const HW = viewW / hudK, HH = viewH / hudK;
+        // Heavy hits: a red glow in from the edges, fading out.
+        if (flash > 0) {
+            const g = ctx.createRadialGradient(HW / 2, HH / 2, Math.min(HW, HH) * 0.35, HW / 2, HH / 2, Math.hypot(HW, HH) / 2);
+            g.addColorStop(0, 'rgba(255,0,0,0)');
+            g.addColorStop(1, `rgba(220,20,20,${0.55 * Math.min(1, flash)})`);
+            ctx.fillStyle = g;
+            ctx.fillRect(0, 0, HW, HH);
+        }
         // Monsters out of view: an arrow at the edge, pointing at them.
         {
             const vw = viewW / scale, vh = viewH / scale;
@@ -1027,7 +1070,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
                 // Into the next room.
                 runTally = runTally ? addTally(runTally, arena.tally) : {...arena.tally};
                 arena = run.arena;
-                floaters = [];
+                floaters = []; shake = 0; flash = 0;
                 banner = {text: `Room ${run.room + 1}${quest.encounters[run.room].tier === 'C' ? '' : quest.encounters[run.room].tier === 'U' ? ' · uncommon' : ' · boss'}`, life: 2};
                 fit();
             }
@@ -1039,6 +1082,8 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             if (banner && (banner.life -= dt) <= 0) banner = null;
             addFloaters();
             for (const f of floaters) f.life -= dt;
+            shake = Math.max(0, shake - dt); if (!shake) shakeMag = 0;
+            flash = Math.max(0, flash - dt * 2.2);
             floaters = floaters.filter(f => f.life > 0);
             if (wasRunning && run.result !== 'running') showEnd();
         }

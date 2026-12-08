@@ -251,14 +251,17 @@ export interface Flash {
 
 // The boulder's spiral: a four-way nova every SPIRAL_EVERY seconds, turning SPIRAL_TURN radians each time,
 // each bullet dealing SPIRAL_DAMAGE of the boulder's own hit.
-const SPIRAL_EVERY = 0.16, SPIRAL_TURN = 1.1, SPIRAL_DAMAGE = 0.3;
+const SPIRAL_EVERY = 0.16, SPIRAL_TURN = 0.55, SPIRAL_DAMAGE = 0.3;
 // The boulder flies at half the usual bullet pace, so its spiral lasts.
 const BOULDER_SPEED = 95;
-// Bosses whose novas slow to a stop and rest on the ground as area denial: seconds to stop, seconds resting.
+// Bosses whose remote, telegraphed novas (a ground strike's ring) slow to a stop and rest on the
+// ground as area denial: how far out they stop, and seconds resting. Novas fired from the boss
+// itself keep their speed.
 const AREA_DENIAL = new Set(['troll']);
-const DENIAL_STOP = 0.96, DENIAL_LINGER = 2;
-function denial(b: Bullet, stop: number) {
-    b.decel = Math.hypot(b.vx, b.vy) / stop;
+const DENIAL_REACH = 120, DENIAL_LINGER = 2;
+function denial(b: Bullet, reach: number) {
+    const speed = Math.hypot(b.vx, b.vy), stop = 2 * reach / speed;
+    b.decel = speed / stop;
     b.linger = DENIAL_LINGER;
     b.life = stop + 1;
 }
@@ -282,6 +285,8 @@ export interface ArenaEvent {
     amount?: number
     critLevels?: number
     hits?: number
+    // Share of the target's pool the hit took: the monster's max life, or the hero's life plus ward.
+    frac?: number
     text?: string
     color?: string
 }
@@ -738,7 +743,7 @@ function shotLands(arena: Arena, monster: MonsterBody, strike: number, share: nu
     if (!arena.rules.has('noRecovery')) hero.hp = Math.min(stats.maxHealth, hero.hp + total * stats.lifeLeech + stats.lifeOnHit * hits);
     if (arena.rules.has('karma')) arena.stacks.karma += hits * RULE_HIT_SCALE;
     if (arena.rules.has('reflect') && total > 0) reflectHit(arena, dealtByType, total);
-    arena.events.push({kind: 'hit', x: monster.x, y: monster.y - monster.radius, amount: total, critLevels: topCrit, hits});
+    arena.events.push({kind: 'hit', x: monster.x, y: monster.y - monster.radius, amount: total, critLevels: topCrit, hits, frac: total / Math.max(1, monster.maxHp)});
     for (const k of ['burns', 'chill', 'shock'] as const) if (monster.ailments[k] && !before.has(k)) {
         const name = {burns: 'Burning', chill: 'Chilled', shock: 'Shocked'}[k];
         arena.events.push({kind: 'ailment', x: monster.x, y: monster.y - monster.radius - 14, text: name, color: {burns: '#ff922b', chill: '#74c0fc', shock: '#ffe066'}[k]});
@@ -837,7 +842,7 @@ function heroStruck(arena: Arena, attack: Attack, damage: number, fromX: number,
         corrodeOnHit(arena);
         const by = `${attack.key} ${attack.name} (${attack.pattern})`;
         arena.tally.takenBy[by] = (arena.tally.takenBy[by] ?? 0) + taken;
-        arena.events.push({kind: 'heroHit', x: hero.x, y: hero.y - 16, amount: taken});
+        arena.events.push({kind: 'heroHit', x: hero.x, y: hero.y - 16, amount: taken, frac: taken / Math.max(1, stats.maxHealth + stats.maxWard)});
         // Elemental damage taken rolls burn, chill and shock against the hero's max life.
         const had = {burns: !!hero.ailments.burns, chill: !!hero.ailments.chill, shock: !!hero.ailments.shock};
         if (typed.fire || typed.cold || typed.lightning) {
@@ -1061,8 +1066,7 @@ function firePattern(arena: Arena, m: MonsterBody, attack: Attack) {
         case 'shockwave': {
             const off = rng() * Math.PI;
             for (let i = 0; i < 14; i++) {
-                const b = shoot(arena, m, attack, off + i * Math.PI / 7, 200, 6, 3);
-                if (AREA_DENIAL.has(m.key)) denial(b, DENIAL_STOP);
+                shoot(arena, m, attack, off + i * Math.PI / 7, 200, 6, 3);
             }
             break;
         }
@@ -1283,7 +1287,11 @@ function tickHazards(arena: Arena, dt: number) {
                 : {kind: 'line', x: h.x, y: h.y, x2: h.x2, y2: h.y2, radius: h.radius, color: h.attack.color, t: 0.25, max: 0.25});
             if (h.ring) {
                 const off = arena.rng() * Math.PI;
-                for (let i = 0; i < h.ring; i++) shoot(arena, {x: h.x, y: h.y, id: h.from}, h.attack, off + i * Math.PI * 2 / h.ring, 120, 6, 3.5);
+                const deny = AREA_DENIAL.has(arena.monsters.find(m => m.id === h.from)?.key ?? '');
+                for (let i = 0; i < h.ring; i++) {
+                    const b = shoot(arena, {x: h.x, y: h.y, id: h.from}, h.attack, off + i * Math.PI * 2 / h.ring, 120, 6, 3.5);
+                    if (deny) denial(b, DENIAL_REACH);
+                }
             }
             continue;
         }
@@ -1431,7 +1439,7 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
             heroStruck(arena, b.attack, b.damage, b.x - b.vx, b.y - b.vy, b.from);
         } else if (b.burst && b.life <= 0) {
             const off = arena.rng() * Math.PI;
-            for (let i = 0; i < b.burst; i++) denial(shoot(arena, {x: b.x, y: b.y, id: b.from}, b.attack, off + i * Math.PI * 2 / b.burst, 150, 6, 3), DENIAL_STOP);
+            for (let i = 0; i < b.burst; i++) shoot(arena, {x: b.x, y: b.y, id: b.from}, b.attack, off + i * Math.PI * 2 / b.burst, 150, 6, 3);
             arena.flashes.push({kind: 'burst', x: b.x, y: b.y, radius: 26, color: b.attack.color, t: 0.2, max: 0.2});
         } else if (b.puddle && b.life <= 0) {
             // Lands and spreads.

@@ -161,12 +161,14 @@ export function createRun(state: GameState, hero: Adventurer, questKey: string, 
     const fightKeys = [...modifiers, ...(options.challenge ?? [])];
     const stacks = {corrosion: 0, karma: 0};
     const base = {seed, room, danger, weapon, gear, fightKeys, stacks, questKey, modifiers};
-    return {
+    const run: RiftRun = {
         state, hero, questKey, room, danger, real, seed, weapon, gear, modifiers, fightKeys, stacks, extras: [], extra: null,
         bonuses: getRewardBonuses(quests[questKey], fightKeys),
         arena: createArena(state, hero, questKey, room, roomOptions(base, null, real ? Math.max(1, hero.hp) : undefined)),
         earned: emptyHaul(), bags: [], roomDrops: 0, door: null, result: 'running', clock: 0, notes: [], dropped: [], picked: [],
     };
+    noteSeen(run);
+    return run;
 }
 
 function rollPool(pool: PoolEntry[], rng: () => number): {entry: PoolEntry, amount: number} {
@@ -315,6 +317,15 @@ function finish(run: RiftRun) {
     }
 }
 
+// A real run reveals what it meets, as the auto-battle does: the encounter's stats on the quest
+// panel, and the ambition boss once it's fought.
+function noteSeen(run: RiftRun) {
+    if (!run.real) return;
+    const progress = getQuestProgress(run.state, run.questKey);
+    if (!run.extra && !progress.seen.includes(run.room)) progress.seen.push(run.room);
+    if (run.extra === 'boss') progress.bossFought = true;
+}
+
 function enterRoom(run: RiftRun, extra: Extra | null, hp: number) {
     const {state, hero} = run;
     const stats = getCachedStats(state, hero);
@@ -322,6 +333,7 @@ function enterRoom(run: RiftRun, extra: Extra | null, hp: number) {
     const ward = run.arena.rules.has('noRecovery') ? run.arena.hero.ward : stats.maxWard * (run.gear ?? 1);
     run.extra = extra;
     run.arena = createArena(state, hero, run.questKey, run.room, roomOptions(run, extra, hp, ward));
+    noteSeen(run);
     run.bags = [];
     run.roomDrops = 0;
     run.door = null;
