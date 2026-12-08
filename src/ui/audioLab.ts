@@ -13,6 +13,10 @@ const LAB_TRACKS: LabTrack[] = [
     {label: 'Map', ...TRACKS.map, fade: 0},
     {label: 'Quest (in game: 1 s blend)', ...TRACKS.quest, fade: 1},
     {label: 'Boss', ...TRACKS.boss, fade: 1},
+    {label: 'Sample 1: 16-bit orchestra', file: 'music/lab/samples/1-retro-16bit-orchestra.mp3', fade: 0},
+    {label: 'Sample 2: gothic baroque', file: 'music/lab/samples/2-gothic-baroque.mp3', fade: 0},
+    {label: 'Sample 3: symphonic rock', file: 'music/lab/samples/3-symphonic-rock.mp3', fade: 0},
+    {label: 'Sample 4: JRPG orchestral', file: 'music/lab/samples/4-jrpg-orchestral.mp3', fade: 0},
     {label: 'Quest, cut between phrases', file: 'music/lab/quest-phrase-cut.mp3', intro: 1610267, samples: 2605693, fade: 0.03},
     {label: 'Quest v2 (0.12 s cut)', file: 'music/lab/quest-v2-cut.mp3', intro: 1682401, samples: 2930614, fade: 0.12},
 ];
