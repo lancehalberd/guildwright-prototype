@@ -356,6 +356,15 @@ export function baseStatsText(base: BaseStats, itemType: ItemTypeKey): string {
 }
 
 // `here`: the quest the text sits beside (a quest panel), whose name it can leave out.
+// The encounter a hero is in on this quest, whichever way they're playing it (auto-battle,
+// Expedition or Rift Walk), or -1.
+export function currentRoom(a: Adventurer['activity'], questKey: string): number {
+    if (a.kind === 'fighting' && a.questKey === questKey) return a.encounterIndex;
+    if (a.kind === 'rift' && a.questKey === questKey) return a.room;
+    if (a.kind === 'expedition' && a.questKey === questKey) return Math.min(a.rooms, quests[questKey].encounters.length - 1);
+    return -1;
+}
+
 export function activityText(state: GameState, adventurer: Adventurer, here?: string): string {
     const a = adventurer.activity;
     const inRaid = heroRaid(state, adventurer.id);
@@ -381,6 +390,10 @@ export function activityText(state: GameState, adventurer: Adventurer, here?: st
     if (a.kind === 'expedition') {
         const left = Math.max(0, a.total - a.elapsed);
         return `Expedition${a.questKey === here ? '' : ` to ${quests[a.questKey].name}`} · room ${Math.min(a.rooms + 1, quests[a.questKey].encounters.length)}/${quests[a.questKey].encounters.length} · ${fmtSeconds(left)}`;
+    }
+    if (a.kind === 'rift') {
+        const n = quests[a.questKey].encounters.length;
+        return `Rift Walk${a.questKey === here ? '' : ` in ${quests[a.questKey].name}`} · room ${Math.min(a.room + 1, n)}/${n}`;
     }
     if (a.kind === 'resting') {
         const stats = getCachedStats(state, adventurer);
@@ -729,7 +742,7 @@ export function runTrack(ctx: Ctx, adventurer: Adventurer): HTMLElement {
     const quest = quests[run.questKey];
     if (quest.raid) return raidTrack(ctx, adventurer, quest.raid);
     const activity = adventurer.activity;
-    const fighting = activity.kind === 'fighting' && activity.questKey === run.questKey ? activity.encounterIndex : -1;
+    const fighting = currentRoom(activity, run.questKey);
     const last = quest.encounters.length - 1;
     // Endless runs show the current stretch of the pattern; there is no stopping point to set.
     const endlessAt = Math.max(0, fighting >= 0 ? fighting : run.defeatedAt ?? run.cleared + 1);
@@ -1013,7 +1026,7 @@ export function renderRunPanel(ctx: Ctx): HTMLElement | null {
     }
     const quest = quests[run.questKey];
     const activity = adventurer.activity;
-    const fighting = activity.kind === 'fighting' && activity.questKey === run.questKey ? activity.encounterIndex : -1;
+    const fighting = currentRoom(activity, run.questKey);
     const last = quest.encounters.length - 1;
     const recoverCost = getRecoverCost(state, adventurer);
 
@@ -1815,6 +1828,8 @@ function questPanel(ctx: Ctx, questKey: string): HTMLElement {
     const actions = h('div', {class: 'row'},
         hero?.activity.kind === 'expedition'
             ? h('button', {class: 'btn', onclick: () => { recallExpedition(hero); ctx.refresh(); }}, `Recall ${hero.name}`)
+        : hero?.activity.kind === 'rift'
+            ? h('button', {class: 'btn primary', onclick: () => sendOnQuest(ctx, hero, (hero.activity as {questKey: string}).questKey)}, `Back to ${hero.name}'s run`)
         : assigned
             ? h('button', {class: 'btn', onclick: () => { recall(state, hero); ctx.refresh(); }}, `Recall ${hero.name}`)
             : inRaid(hero) ? recallFromRaid(ctx, hero!)

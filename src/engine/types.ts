@@ -429,6 +429,8 @@ export type Activity =
     // Rift Walk: repeating one of the hero's own hand clears from their run book (engine/expeditions.ts).
     // Each room's rewards land at every 1/12 of the total.
     | {kind: 'expedition', questKey: string, modifiers: string[], elapsed: number, total: number, rooms: number}
+    // Rift Walk by hand (action/run.ts): on a real run, in this room (0-based), until it ends.
+    | {kind: 'rift', questKey: string, room: number}
     | {kind: 'fighting', questKey: string, encounterIndex: number, monsters: MonsterState[], cooldown: number, bonus?: boolean,
         // Seconds left of the entrance pause before anyone acts.
         entrance?: number,

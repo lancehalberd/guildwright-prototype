@@ -17,9 +17,9 @@ import {trophyGoldXp} from '../data/trophies';
 import {bossAmbitionFor} from '../engine/ambitions';
 import {activeRules, corrode} from '../engine/rules';
 import {recordHandClear} from '../engine/expeditions';
-import {challengeKeys, completeClear, gainXp, getEntryFee, getModifierDefs, getRewardBonuses, startRest, winBoss, winRite} from '../engine/runner';
+import {challengeKeys, completeClear, gainXp, getEntryFee, getModifierDefs, getRewardBonuses, runOutcome, startRest, winBoss, winRite} from '../engine/runner';
 import {monsters} from '../data/quests';
-import {addMaterial, getActiveModifiers, getQuestProgress} from '../engine/state';
+import {addLog, addMaterial, getActiveModifiers, getQuestProgress} from '../engine/state';
 import {getCachedStats} from '../engine/stats';
 import type {Adventurer, GameState, PoolEntry, RewardBonuses, Tier} from '../engine/types';
 import {createArena, gapCenter, gapRect, type Gap, type Rect, heroStrikes, openGap, HERO_RADIUS, stepArena, TICK, type Arena, type ArenaInput, type ArenaOptions, type RuleStacks, type TestWeapon} from './sim';
@@ -110,6 +110,8 @@ const emptyHaul = (): Haul => ({loot: [], gold: 0, xp: 0});
 export function canRunForReal(hero: Adventurer): boolean {
     return hero.activity.kind === 'idle';
 }
+// A real run can also pick up where the hero already is: a run a reload left behind.
+const canEnterRun = (hero: Adventurer) => hero.activity.kind === 'idle' || hero.activity.kind === 'rift';
 
 export interface RunOptions {danger?: number, real?: boolean, room?: number, seed?: number, weapon?: TestWeapon, gear?: number, modifiers?: string[], challenge?: string[]}
 
@@ -145,6 +147,11 @@ export function startQuestRun(state: GameState, hero: Adventurer, questKey: stri
     state.gold -= fee;
     getQuestProgress(state, questKey).runs++;
     // The run record the auto-battle keeps, so contracts, records and the run panel see this run.
+    // The last run's stats and outcome stay on show, as when an auto-battle run starts.
+    if (hero.run?.stats) {
+        hero.previousRunStats = hero.run.stats;
+        hero.previousRun = {questKey: hero.run.questKey, number: hero.run.number, outcome: runOutcome(hero.run)};
+    }
     const previous = hero.run?.questKey === questKey ? hero.run.number : 0;
     hero.run = {questKey, number: previous + 1, cleared: -1, stopAt: quest.encounters.length - 1, loot: {}, gold: 0, xp: 0, fee, modifiers};
     const challenge = challengeKeys(state, hero, quest);
@@ -156,7 +163,7 @@ export function startQuestRun(state: GameState, hero: Adventurer, questKey: stri
 export function createRun(state: GameState, hero: Adventurer, questKey: string, options: RunOptions = {}): RiftRun {
     const seed = options.seed ?? Date.now() % 1e9;
     const room = options.room ?? 0;
-    const real = !!options.real && canRunForReal(hero);
+    const real = !!options.real && canEnterRun(hero);
     // A real run is the hero as they are.
     const danger = real ? 1 : options.danger ?? 1;
     const weapon = real ? undefined : options.weapon, gear = real ? 1 : options.gear ?? 1;
@@ -175,9 +182,15 @@ export function createRun(state: GameState, hero: Adventurer, questKey: string, 
     return run;
 }
 
+// While a real run goes on, the hero is on it, as on any quest: busy, and on the map at the quest.
+function noteActivity(run: RiftRun) {
+    if (run.real) run.hero.activity = {kind: 'rift', questKey: run.questKey, room: run.room};
+}
+
 // A real run notes the room it enters (life as it walks in), so a reload can start that room again.
 function noteResume(run: RiftRun) {
     if (!run.real) return;
+    noteActivity(run);
     const modifiers = run.modifiers;
     run.state.riftResume = {heroId: run.hero.id, questKey: run.questKey, room: run.room, extra: run.extra, extras: [...run.extras],
         seed: run.seed, modifiers: [...modifiers], challenge: run.fightKeys.filter(k => !modifiers.includes(k)),
@@ -191,7 +204,11 @@ export function clearResume(run: RiftRun) {
 export function resumeRun(state: GameState): RiftRun | null {
     const r = state.riftResume;
     const hero = r && state.adventurers.find(a => a.id === r.heroId);
-    if (!r || !hero || !quests[r.questKey] || !canRunForReal(hero)) { state.riftResume = undefined; return null; }
+    if (!r || !hero || !quests[r.questKey] || !canEnterRun(hero)) {
+        state.riftResume = undefined;
+        if (hero?.activity.kind === 'rift') hero.activity = {kind: 'idle'};
+        return null;
+    }
     hero.hp = Math.max(1, r.hp);
     const run = createRun(state, hero, r.questKey, {real: true, room: r.room, seed: r.seed, modifiers: r.modifiers, challenge: r.challenge});
     run.stacks.corrosion = r.stacks.corrosion; run.stacks.karma = r.stacks.karma;
@@ -342,7 +359,7 @@ function finish(run: RiftRun) {
     // A clear sends the hero home whole.
     const full = getCachedStats(run.state, run.hero);
     run.arena.hero.hp = full.maxHealth; run.arena.hero.ward = full.maxWard;
-    if (run.real) run.hero.hp = full.maxHealth;
+    if (run.real) { run.hero.hp = full.maxHealth; run.hero.activity = {kind: 'idle'}; }
     // A real clear counts as the auto-battle's does: clear trophy, records and contracts.
     if (run.real) {
         if (run.hero.run?.questKey === run.questKey) run.hero.run.cleared = run.room;
@@ -414,8 +431,14 @@ export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
         run.result = 'lost';
         clearResume(run);
         if (run.real) {
-            run.hero.hp = 0;
-            startRest(run.state, run.hero, run.questKey, true);
+            // As an auto-battle defeat: the furthest room reached, the log line, then the wound.
+            const {state, hero, questKey} = run;
+            if (!run.extra) getQuestProgress(state, questKey).bestEncounter = Math.max(getQuestProgress(state, questKey).bestEncounter, run.room - 1);
+            const by = [...new Set(arena.monsters.filter(m => m.hp > 0).map(m => monsters[m.key]?.name ?? m.key))].join(', ') || 'the room';
+            addLog(state, questKey, `Defeated at ${run.extra ? EXTRA_NAME[run.extra].toLowerCase() : `encounter ${run.room + 1}`} by ${by}`, 'loss');
+            if (hero.run?.questKey === questKey) hero.run.defeatedAt = run.room;
+            hero.hp = 0;
+            startRest(state, hero, questKey, true);
         }
         return;
     }
@@ -465,6 +488,16 @@ function pickUp(run: RiftRun, b: RiftRun['bags'][number]) {
     run.looted.push(b.loot.map(l => ({material: l.material, amount: l.amount})));
     if (b.gold) run.notes.push(`+${b.gold} gold`);
     b.loot = []; b.gold = 0; b.xp = 0;
+}
+
+// Leaving a real run early: what was earned stays, and the hero rests at the guild as after a
+// recall from a quest.
+export function abandonRun(run: RiftRun) {
+    if (run.result !== 'running') return;
+    lootAll(run);
+    run.result = 'returned';
+    clearResume(run);
+    if (run.real && run.hero.activity.kind === 'rift') startRest(run.state, run.hero, run.questKey, false);
 }
 
 // Everything still on the floor, as the hero leaves the room (the view plays one pickup sound).

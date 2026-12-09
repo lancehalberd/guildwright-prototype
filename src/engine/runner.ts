@@ -1843,6 +1843,10 @@ export function tickAdventurer(state: GameState, adventurer: Adventurer, dt: num
         tickFight(state, adventurer, dt, rng);
     } else if (activity.kind === 'expedition') {
         tickExpedition(state, adventurer, dt, rng);
+    } else if (activity.kind === 'rift') {
+        // Played by hand: the run (action/run.ts) moves the hero and writes their life.
+        // A run that's gone (its resume note cleared without an end) leaves the hero free.
+        if (state.riftResume?.heroId !== adventurer.id) adventurer.activity = {kind: 'idle'};
     } else if (activity.kind === 'traveling') {
         activity.remaining -= dt;
         if (activity.remaining <= 0) {

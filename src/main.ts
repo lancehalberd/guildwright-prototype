@@ -34,7 +34,7 @@ import {decoUrl, GROUND, mapGroundUrl, MOUNTAINS, BUSHES, ROCKS, SEA_X, siteArtU
 import {openCodex} from './ui/codex';
 import {arenaBossRoom, arenaOpen, arenaRun, arenaRunOpen, openArena, setArenaShown, setShowHitboxes, showHitboxes} from './ui/arena';
 import {revealCodex, syncCodex} from './engine/codex';
-import {activityText, clearFlag, heroCleared, clock, contractsOpen, selectHero, openGuildSection, renderBenchCompare, renderBenchPanel, renderGearPanel, renderPanel, renderPickerPanel, renderRecapPanel, renderRunPanel, renderRunStrip, renderStarterPick, type Ctx, type UiState} from './ui/panels';
+import {activityText, clearFlag, currentRoom, heroCleared, clock, contractsOpen, selectHero, openGuildSection, renderBenchCompare, renderBenchPanel, renderGearPanel, renderPanel, renderPickerPanel, renderRecapPanel, renderRunPanel, renderRunStrip, renderStarterPick, type Ctx, type UiState} from './ui/panels';
 
 const glyphs = {
     guild: '<svg viewBox="0 0 32 32"><path d="M5 15 16 6l11 9"/><path d="M8 13v13h16V13"/><path d="M13 26v-7h6v7"/><path d="M16 6V2l5 1.5L16 5"/></svg>',
@@ -1305,7 +1305,8 @@ function mapSpotOf(hero: GameState['adventurers'][number]): MapSpot {
     // In a raid: at the raid's site, faded unless fighting.
     if (assigned && raidOfQuest(assigned)) return {place: assigned, travel: false, faded: a.kind !== 'fighting'};
     if (a.kind === 'fighting') return {place: a.questKey, travel: false, faded: false};
-    if (a.kind === 'expedition') return {place: a.questKey, travel: last !== a.questKey, faded: false};
+    // On an Expedition or a Rift Walk run: at the quest, like a hero fighting there.
+    if (a.kind === 'expedition' || a.kind === 'rift') return {place: a.questKey, travel: false, faded: false};
     // Setting out again from where the token already stands: no walk from the guild.
     if (a.kind === 'traveling') return last === a.questKey ? {place: a.questKey, travel: false, faded: false} : {place: a.questKey, travel: true, faded: false};
     if (a.kind === 'resting') {
@@ -1383,7 +1384,7 @@ function updateMap() {
         const el = questSiteEls[key];
         const unlocked = isQuestUnlocked(state, key);
         const progress = getQuestProgress(state, key);
-        const fightingAt = new Set(state.adventurers.map(a => a.activity.kind === 'fighting' && a.activity.questKey === key ? a.activity.encounterIndex : -1));
+        const fightingAt = new Set(state.adventurers.map(a => currentRoom(a.activity, key)));
         // The pulse class is kept, and the contents are rebuilt only when they change, so a guidance
         // pulse on the glyph runs on smoothly.
         el.className = 'site' + (unlocked ? '' : ' locked') + (ui.panel?.kind === 'quest' && ui.panel.key === key ? ' open' : '') + (el.classList.contains('pulse') ? ' pulse' : '');
@@ -1896,7 +1897,7 @@ function restoreView() {
 
 // On a quest: an auto-battle run, or the Rift Walk run that's open.
 function onQuest(hero: Adventurer): boolean {
-    return !!(hero.run && hero.assignment) || arenaRun()?.hero.id === hero.id;
+    return !!(hero.run && hero.assignment) || hero.activity.kind === 'rift' || arenaRun()?.hero.id === hero.id;
 }
 
 function renderAll() {

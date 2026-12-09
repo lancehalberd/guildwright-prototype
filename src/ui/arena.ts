@@ -11,7 +11,7 @@
 import {isSfxOn, setSfxOn, sfxGain} from './music';
 import {monsters, quests} from '../data/quests';
 import {drainArenaEvents, GAP, gapCenter, gapRect, ROOM_SIZE, WALL, HERO_RADIUS, nearestMonster, TEST_WEAPONS, TICK, type Arena, type ArenaInput, type Bullet, type Shot, type TestWeapon} from '../action/sim';
-import {BAG_RADIUS, canRunForReal, clearResume, createRun, drainRunLoot, drainRunNotes, EXTRA_NAME, jumpToRoom, lootAll, stepRun, type Haul, type RiftRun} from '../action/run';
+import {abandonRun, BAG_RADIUS, canRunForReal, createRun, drainRunLoot, drainRunNotes, EXTRA_NAME, jumpToRoom, stepRun, type Haul, type RiftRun} from '../action/run';
 import {ruleInfo} from '../engine/rules';
 import {challengeKeys, getAutoRecoverBudget, getRecoverCost, recoverInstantly} from '../engine/runner';
 import {getActiveModifiers, isDebugMode} from '../engine/state';
@@ -1035,7 +1035,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     };
     // Leaving a real run early: what was earned stays, the hero walks home unhurt.
     function abandon() {
-        if (run.result === 'running') { lootAll(run); run.result = 'returned'; clearResume(run); }
+        abandonRun(run);
         close();
     }
     // The end of a run: what it earned, the recap of every room, and (after a defeat) the rest: pay to

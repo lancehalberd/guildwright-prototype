@@ -95,6 +95,9 @@ export function raidBlocked(state: GameState, key: string): string | null {
     if (rs?.attempt) return 'An attempt is under way';
     if (!raidReady(state, key)) return 'The boss is away';
     if (!rs?.party.length) return 'Add a hero to the party';
+    // A run played by hand can't be dropped from here: it ends in its own room.
+    const busy = state.adventurers.find(a => [...rs.party, ...rs.queue].includes(a.id) && a.activity.kind === 'rift');
+    if (busy) return `${busy.name} is on a Rift Walk run`;
     return null;
 }
 

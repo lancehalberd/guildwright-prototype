@@ -6,7 +6,7 @@
 // or until the fee can't be paid or the hero wears less gear power than the clear needed.
 import {requireMaterial} from '../data/materials';
 import {quests} from '../data/quests';
-import {getEntryFee, winEncounter, type Rng} from './runner';
+import {completeClear, getEntryFee, runOutcome, winEncounter, type Rng} from './runner';
 import {getQuestProgress} from './state';
 import type {Adventurer, GameState, RunBookEntry} from './types';
 
@@ -57,6 +57,11 @@ function beginRun(state: GameState, hero: Adventurer, questKey: string, modifier
     const fee = getEntryFee(quest, modifiers);
     state.gold -= fee;
     getQuestProgress(state, questKey).runs++;
+    // The last run's stats and outcome stay on show, as when an auto-battle run starts.
+    if (hero.run?.stats) {
+        hero.previousRunStats = hero.run.stats;
+        hero.previousRun = {questKey: hero.run.questKey, number: hero.run.number, outcome: runOutcome(hero.run)};
+    }
     const previous = hero.run?.questKey === questKey ? hero.run.number : 0;
     hero.run = {questKey, number: previous + 1, cleared: -1, stopAt: quest.encounters.length - 1, loot: {}, gold: 0, xp: 0, fee, modifiers: [...modifiers]};
 }
@@ -86,6 +91,8 @@ export function tickExpedition(state: GameState, hero: Adventurer, dt: number, r
         a.rooms++;
     }
     if (a.rooms < rooms) return;
+    // A full clear, counted as any other run's: clears, records, contracts.
+    completeClear(state, hero, quest);
     // Done: go again from the same book entry, if the hero still qualifies.
     const entry = hero.runBook?.find(e => e.questKey === a.questKey && sameMods(e.modifiers, a.modifiers));
     hero.activity = {kind: 'idle'};
