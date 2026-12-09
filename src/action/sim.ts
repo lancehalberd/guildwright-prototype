@@ -854,18 +854,20 @@ function damageHero(arena: Arena, byType: DamageMap): {taken: number, typed: Dam
 }
 
 // A monster's bullet, lunge or zone touches the hero. `scale` cuts the damage (puddle ticks).
-function heroStruck(arena: Arena, attack: Attack, damage: number, fromX: number, fromY: number, from: number, scale = 1) {
+// `sure`: a telegraphed strike (a warned zone going off) can't be evaded, as the hero's own aimed
+// first hit can't miss: you avoid it by stepping out of the warning.
+function heroStruck(arena: Arena, attack: Attack, damage: number, fromX: number, fromY: number, from: number, scale = 1, sure = false) {
     const {hero, stats, rng} = arena;
     const ms = arena.monsterStats[attack.key];
     // Evasion: the first hit's chance from monster accuracy against hero evasion, lowered by Exposed
     // and gale. Spells can't be evaded; you dodge them by moving.
-    if (!attack.spell && rng() >= hitChance(ms.accuracy * attack.accuracy, exposedEvasion(stats.evasion * galeFactor(hero.ailments), hero.exposed))) {
+    if (!attack.spell && !sure && rng() >= hitChance(ms.accuracy * attack.accuracy, exposedEvasion(stats.evasion * galeFactor(hero.ailments), hero.exposed))) {
         hero.exposed++;
         arena.tally.dodged++;
         arena.events.push({kind: 'dodge', x: hero.x, y: hero.y - 16});
         return;
     }
-    if (!attack.spell) hero.exposed = 0;
+    if (!attack.spell && !sure) hero.exposed = 0;
     // Block: only what comes from the front, within BLOCK_ARC of the aim. Blocking stops the damage,
     // not the ailment.
     const front = Math.abs(Math.atan2(Math.sin(angleTo(hero.x, hero.y, fromX, fromY) - hero.aim), Math.cos(angleTo(hero.x, hero.y, fromX, fromY) - hero.aim))) <= BLOCK_ARC;
@@ -1364,7 +1366,7 @@ function tickHazards(arena: Arena, dt: number) {
             if (h.warn > 0) continue;
             // Goes off.
             if (h.linger > 0) continue;
-            if (inside && h.strike !== false) heroStruck(arena, h.attack, h.damage, h.x, h.y, h.from);
+            if (inside && h.strike !== false) heroStruck(arena, h.attack, h.damage, h.x, h.y, h.from, 1, true);
             if (h.strike !== false) arena.flashes.push(h.kind === 'circle'
                 ? {kind: 'zone', x: h.x, y: h.y, radius: h.radius, color: h.attack.color, t: 0.25, max: 0.25}
                 : {kind: 'line', x: h.x, y: h.y, x2: h.x2, y2: h.y2, radius: h.radius, color: h.attack.color, t: 0.25, max: 0.25});

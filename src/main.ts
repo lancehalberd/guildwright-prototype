@@ -798,8 +798,9 @@ setRunLauncher((hero, questKey) => {
     // One run at a time, and there's no small view for one: back to it, with a word on why.
     const current = arenaRun();
     if (current) {
-        if (current.hero.id !== hero.id) showToast(`${current.hero.name} is in ${quests[current.questKey].name}. Finish or abandon that run first.`);
-        else if (current.questKey !== questKey) showToast(`${hero.name} is already in ${quests[current.questKey].name}. Abandon that run first.`);
+        // Another hero's run: say so and stay put (the room shows only with its own hero selected).
+        if (current.hero.id !== hero.id) { showToast(`${current.hero.name} is in ${quests[current.questKey].name}. Finish or abandon that run first.`); return; }
+        if (current.questKey !== questKey) showToast(`${hero.name} is already in ${quests[current.questKey].name}. Abandon that run first.`);
         ui.panel = null;
         ui.view = 'battle';
         renderAll();
@@ -1902,7 +1903,9 @@ function onQuest(hero: Adventurer): boolean {
 
 function renderAll() {
     document.body.classList.toggle('no-item-icons', !!ui.hideItemIcons);
-    // A Rift Walk run stands in for the battle view: the map in its place pauses it.
+    // A Rift Walk run stands in for the battle view: the map in its place pauses it. It's that
+    // hero's battle view only: with another hero selected, the map shows (and the run waits).
+    if (arenaRunOpen() && ui.view === 'battle' && arenaRun()?.hero.id !== (ui.hero ?? state.adventurers[0]?.id)) ui.view = 'map';
     if (arenaRunOpen()) setArenaShown(ui.view === 'battle');
     renderHud();
     updateMap();

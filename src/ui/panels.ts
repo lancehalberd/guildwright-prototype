@@ -1822,6 +1822,8 @@ function questPanel(ctx: Ctx, questKey: string): HTMLElement {
     const fee = getEntryFee(quest, heroMods);
     const assigned = hero?.assignment?.questKey === questKey;
     const elsewhere = hero?.assignment && !assigned ? quests[hero.assignment.questKey].name : null;
+    // One Rift Walk run at a time: another hero's run in progress holds this one back.
+    const riftBusy = isRiftWalk(state) ? state.adventurers.find(a => a.id !== hero?.id && a.activity.kind === 'rift') : undefined;
     // The selected hero (picked in the HUD) is who this panel plans for. Each keeps their own modifiers.
     const picker = hero ? h('div', {class: 'forhero muted small'},
         `${hero.name}, Lv ${hero.level} ${classes[hero.classKey].name} · ${activityText(state, hero, questKey)}`) : null;
@@ -1833,8 +1835,11 @@ function questPanel(ctx: Ctx, questKey: string): HTMLElement {
         : assigned
             ? h('button', {class: 'btn', onclick: () => { recall(state, hero); ctx.refresh(); }}, `Recall ${hero.name}`)
             : inRaid(hero) ? recallFromRaid(ctx, hero!)
+            : riftBusy
+            ? h('button', {class: 'btn primary', disabled: true, title: `${riftBusy.name} is on a Rift Walk run. Finish or abandon it first.`}, `Lead ${hero?.name ?? ''} in`)
             : h('button', {class: 'btn primary', 'data-guide': 'send', disabled: !hero, onclick: () => sendOnQuest(ctx, hero, questKey)}, isRiftWalk(state) ? `Lead ${hero?.name ?? ''} in` : `Send ${hero?.name ?? ''}`),
         h('span', {class: 'muted small grow'}, [
+            riftBusy ? `${riftBusy.name} is on a run: finish or abandon it first` : '',
             fee ? `Entry fee ${fee} gold per run` : 'No entry fee',
             elsewhere ? `${hero!.name} will leave ${elsewhere}` : '',
         ].filter(Boolean).join(' · ')),
