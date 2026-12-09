@@ -854,7 +854,7 @@ function damageHero(arena: Arena, byType: DamageMap): {taken: number, typed: Dam
 }
 
 // A monster's bullet, lunge or zone touches the hero. `scale` cuts the damage (puddle ticks).
-// `sure`: a telegraphed strike (a warned zone going off) can't be evaded, as the hero's own aimed
+// `sure`: a telegraphed strike (a warned zone going off, or a lingering puddle) can't be evaded, as the hero's own aimed
 // first hit can't miss: you avoid it by stepping out of the warning.
 function heroStruck(arena: Arena, attack: Attack, damage: number, fromX: number, fromY: number, from: number, scale = 1, sure = false) {
     const {hero, stats, rng} = arena;
@@ -1385,7 +1385,7 @@ function tickHazards(arena: Arena, dt: number) {
         h.tick -= dt;
         if (inside && h.tick <= 0) {
             h.tick = 0.5;
-            heroStruck(arena, h.attack, h.damage, h.x, h.y, h.from, 0.3);
+            heroStruck(arena, h.attack, h.damage, h.x, h.y, h.from, 0.3, true);
         }
     }
     arena.hazards = arena.hazards.filter(h => h.warn > 0 || h.linger > 0);
