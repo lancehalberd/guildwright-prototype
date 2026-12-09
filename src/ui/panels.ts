@@ -532,8 +532,17 @@ function adventurerPanel(ctx: Ctx, adventurer: Adventurer): HTMLElement {
         h('span', {class: 'grow muted'}, adventurer.assignment
             ? `On ${quests[adventurer.assignment.questKey].name} · ${activityText(state, adventurer)}`
             : activityText(state, adventurer) + '. Open a quest on the map to send them out.'),
-        adventurer.run ? h('button', {class: 'btn small', 'data-guide': 'showrun', onclick: () => { showRun(ui, adventurer.id); ctx.refresh(); }}, 'Show run') : null,
+        adventurer.activity.kind === 'rift'
+            ? h('button', {class: 'btn small', onclick: () => sendOnQuest(ctx, adventurer, (adventurer.activity as {questKey: string}).questKey)}, 'Back to the run')
+            : adventurer.run ? h('button', {class: 'btn small', 'data-guide': 'showrun', onclick: () => { showRun(ui, adventurer.id); ctx.refresh(); }}, 'Show run') : null,
     );
+    // Resting (from any mode): recover now here too; the run panel has the auto recover budget.
+    const rest = adventurer.activity;
+    const recoverCost = getRecoverCost(state, adventurer);
+    const recoverRow = rest.kind === 'resting' && rest.remaining > 0 && !quests[rest.questKey]?.raid ? h('div', {class: 'row small'},
+        h('span', {class: 'grow muted'}, rest.defeated ? 'Wounded: recovering at the guild' : 'Resting at the guild'),
+        h('button', {class: 'btn small', disabled: state.gold < recoverCost, onclick: () => { recoverInstantly(state, adventurer); ctx.refresh(); }}, `Recover now (${recoverCost} gold)`),
+    ) : null;
 
     const equipList = h('div', {id: 'equipment'},
         h('div', {class: 'row h3row'},
@@ -625,6 +634,7 @@ function adventurerPanel(ctx: Ctx, adventurer: Adventurer): HTMLElement {
         // The portrait sits beside the class passive at the top of the character panel.
         h('div', {class: 'herohead'}, heroPortrait(adventurer, 'large'), passive),
         assignment,
+        recoverRow,
         equipList,
         equipDetail,
         ambitionSection,

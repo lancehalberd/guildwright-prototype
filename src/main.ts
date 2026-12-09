@@ -612,7 +612,7 @@ function heroBar(): HTMLElement {
                     openPanel(raidKey ? {kind: 'raid', key: raidKey} : {kind: 'quest', key: questKey});
                     return;
                 }
-                if (!ui.runPanel && hero.run && hero.assignment) ui.runPanel = hero.id;
+                if (!ui.runPanel && runToShow(hero)) ui.runPanel = hero.id;
                 // Anything else showing (another panel, none, or on narrow screens the bench or
                 // merchant): their character panel takes its place.
                 if (ui.panel?.kind !== 'adventurer' || isNarrow() && (ui.benchOpen || ui.shopOpen)) {
@@ -900,7 +900,7 @@ function buildMap() {
         const hero = state.adventurers[index];
         if (!hero) return;
         selectHero(ui, hero.id);
-        if (hero.run && hero.assignment) ui.runPanel = hero.id;
+        if (runToShow(hero)) ui.runPanel = hero.id;
         openPanel({kind: 'adventurer', id: hero.id});
     }}));
     const future = showFuture ? futureSites.map(f => h('div', {class: 'site locked future', 'data-key': f.key, style: pos(f)},
@@ -1894,6 +1894,12 @@ function restoreView() {
         const label = body.closest('[aria-label]')?.getAttribute('aria-label');
         if (label && scroll[label]) body.scrollTop = scroll[label];
     });
+}
+
+// Whether a hero's card opens their run panel: on a quest, or back from one and resting (a Rift
+// Walk run or Expedition has no assignment, but its rest and recovery show there all the same).
+function runToShow(hero: Adventurer): boolean {
+    return !!hero.run && (!!hero.assignment || hero.activity.kind === 'resting' || hero.activity.kind === 'expedition');
 }
 
 // On a quest: an auto-battle run, or the Rift Walk run that's open.
