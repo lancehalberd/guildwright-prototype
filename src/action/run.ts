@@ -67,10 +67,9 @@ export interface RiftRun {
     bags: Bag[]
     // Material bags dropped in this room so far.
     roomDrops: number
-    // Doors sit in the room's gaps. One only works once the hero has been clear of it, so a door
-    // that opens under them doesn't take them through.
+    // Doors sit in the room's gaps, mostly behind the wall, and work as soon as they open.
     // The door's zone spans the whole opening (its gap, reaching DOOR_DEPTH into the room).
-    door: {x: number, y: number, armed: boolean, zone: Rect} | null
+    door: {x: number, y: number, zone: Rect} | null
     result: 'running' | 'cleared' | 'returned' | 'lost'
     // A raid fought by hand (see createRaidRun): the raid's key, and the boss's life as the room last
     // saw it, so what the hero took off it goes to the attempt's shared boss.
@@ -623,13 +622,12 @@ export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
         // The exit gap opens with its door.
         const way = arena.layout.exits[0];
         openGap(arena, way);
-        run.door = {...gapCenter(way, arena.w, arena.h), armed: false, zone: doorZone(way, arena.w, arena.h)};
+        run.door = {...gapCenter(way, arena.w, arena.h), zone: doorZone(way, arena.w, arena.h)};
     }
     const d = run.door;
     // How far the hero is from the zone (0 inside it).
     const z = d.zone, gapOff = Math.hypot(Math.max(z.x - hero.x, 0, hero.x - z.x - z.w), Math.max(z.y - hero.y, 0, hero.y - z.y - z.h));
-    if (!d.armed && gapOff > HERO_RADIUS + 8) d.armed = true;
-    if (d.armed && gapOff < HERO_RADIUS) nextRoom(run);
+    if (gapOff < HERO_RADIUS) nextRoom(run);
 }
 
 // A gap's whole opening, from wall end to wall end, reaching DOOR_DEPTH in from the wall's face.
