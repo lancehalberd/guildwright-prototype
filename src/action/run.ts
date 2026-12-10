@@ -402,7 +402,10 @@ function enterRoom(run: RiftRun, extra: Extra | null, hp: number) {
     // Lifeless: ward doesn't refill between rooms.
     const ward = run.arena.rules.has('noRecovery') ? run.arena.hero.ward : stats.maxWard * (run.gear ?? 1);
     run.extra = extra;
+    const before = run.arena.hero.ward;
     run.arena = createArena(state, hero, run.questKey, run.room, roomOptions(run, extra, hp, ward));
+    // The refill between rooms counts as ward regained, as in the auto-battle.
+    if (run.real && hero.run?.questKey === run.questKey && hero.run.stats) hero.run.stats.wardGained += Math.max(0, run.arena.hero.ward - before);
     noteSeen(run);
     noteResume(run);
     run.bags = [];

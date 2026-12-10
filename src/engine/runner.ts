@@ -385,7 +385,13 @@ function startEncounter(state: GameState, adventurer: Adventurer, quest: QuestDe
     const stats = getCachedStats(state, adventurer);
     // Lifeless: ward is only full at the start of the run.
     const lifeless = activeRules(quest, getModifierDefs(quest, adventurer.run?.modifiers ?? []), index).has('noRecovery');
-    if (!lifeless || (index === 0 && !bonus && !boss)) adventurer.ward = corrode(stats, adventurer.run?.corrosion ?? 0).maxWard;
+    if (!lifeless || (index === 0 && !bonus && !boss)) {
+        const before = adventurer.ward ?? 0;
+        adventurer.ward = corrode(stats, adventurer.run?.corrosion ?? 0).maxWard;
+        // The refill between encounters counts as ward regained (not the full ward a run starts with).
+        const rs = adventurer.run?.questKey === quest.key && !(index === 0 && !bonus && !boss) ? adventurer.run.stats : undefined;
+        if (rs) rs.wardGained += Math.max(0, adventurer.ward - before);
+    }
     adventurer.activity = {kind: 'fighting', questKey: quest.key, encounterIndex: index, monsters: monsterStates, cooldown: encounterRng() / stats.attacksPerSecond, lineup, entrance: ENTRANCE_SECONDS, ...(bonus ? {bonus} : {}), ...(boss ? {boss} : {})};
 }
 
