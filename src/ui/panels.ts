@@ -3085,7 +3085,7 @@ function heroPassives(hero: {classKey: string, passives?: HeroPassive[], bonuses
     // The Borrowed Crown, worn, enhances every passive the hero has.
     const crown = 'equipment' in hero && wornSignatures(hero as Adventurer).pretendersClaim ? ENHANCED_EFFECT : 0;
     const increased = crown + (!state ? 0 : equippedBonuses(state).reduce((sum, b) => sum + (b.stats?.corePassiveEffect ?? 0), 0));
-    const line = (key: PassiveKey, enhanced?: boolean) => h('div', null, h('strong', null, `${enhanced ? 'Enhanced ' : ''}${passiveDefs[key].name}: `), passiveDefs[key].text(passiveScale(hero, key, classPassive, increased)));
+    const line = (key: PassiveKey, enhanced?: boolean) => h('div', null, h('strong', null, `${enhanced ? 'Enhanced ' : ''}${passiveDefs[key].name}: `), passiveDefs[key].text(passiveScale(hero, key, classPassive, increased), !!(state ?? rowCtx?.state)?.riftWalk));
     const lines = hero.passives
         ? hero.passives.map(p => line(p.key, p.enhanced))
         : c.passiveKey ? [line(c.passiveKey)] : [h('div', null, h('strong', null, `${c.passive.name}: `), c.passive.description)];

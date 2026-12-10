@@ -12,12 +12,16 @@ export interface PassiveDef {
     name: string
     // The description at effect scale s: 1 normally, more with "increased core passive effect"
     // (an enhanced roll adds ENHANCED_EFFECT, the Champion's trophy adds its share). Only the numbers
-    // that scale change; a hero with no increase reads exactly the base text.
-    text(s: number): string
+    // that scale change; a hero with no increase reads exactly the base text. `rift`: as it works in
+    // a Rift Walk world's rooms, where a few passives work differently (action/sim.ts).
+    text(s: number, rift?: boolean): string
 }
 
 // An enhanced core passive (the Champion's roll) has this much increased effect.
 export const ENHANCED_EFFECT = 0.5;
+// Follow-through in Rift Walk: a hit may fork into two arrows at this share of its damage that seek
+// other monsters, at FORK_CHANCE times the passive's effect (past 100%, more pairs).
+export const FORK_CHANCE = 1, FORK_SHARE = 0.5;
 
 // A number for passive text: whole where it is, else up to two decimals.
 const n = (v: number) => String(Math.round(v * 100) / 100);
@@ -66,16 +70,20 @@ export const passives: Record<PassiveKey, PassiveDef> = {
     fury: {key: 'fury', name: 'Fury',
         text: s => `+1 physical damage for every ${n(1 / (FURY_PER_MISSING * s))} missing life and for every ${n(1 / (FURY_PER_MAX * s))} max life.`},
     followThrough: {key: 'followThrough', name: 'Follow-through',
-        text: s => `${n(1 + FOLLOW_ACCURACY * s)}x accuracy. When a chain of hits kills its target, the remaining hits carry on to the next monster.`},
+        text: (s, rift) => `${n(1 + FOLLOW_ACCURACY * s)}x accuracy. ` + (rift
+            ? `Each hit ${FORK_CHANCE * s >= 1 ? `forks into ${Math.floor(FORK_CHANCE * s) * 2} arrows${FORK_CHANCE * s % 1 ? ` (with a ${pc(FORK_CHANCE * s % 1)} chance of 2 more)` : ''}` : `has a ${pc(FORK_CHANCE * s)} chance to fork into 2 arrows`} that seek other monsters for ${pc(FORK_SHARE)} of its damage. Forks don't fork again.`
+            : 'When a chain of hits kills its target, the remaining hits carry on to the next monster.')},
     siphonWard: {key: 'siphonWard', name: 'Siphon ward',
         text: s => `${n(1 + SIPHON_WARD * s)}x max ward. Each hit you take restores ${pc(SIPHON_RESTORE * s)} of max ward afterward.`},
     cleave: {key: 'cleave', name: 'Cleave',
-        text: s => `Each hit also deals ${pc(CLEAVE_SHARE * s)} of its damage to every other monster. Take ${pc(CLEAVE_LONE_GUARD * s)} less damage while only one monster is left.`},
+        text: (s, rift) => (rift
+            ? `Your attacks are ${n(1 + s)}x as big: shots, a sweep's reach and a staff's burst.`
+            : `Each hit also deals ${pc(CLEAVE_SHARE * s)} of its damage to every other monster.`) + ` Take ${pc(CLEAVE_LONE_GUARD * s)} less damage while only one monster is left.`},
     riposte: {key: 'riposte', name: 'Riposte',
         text: s => `+${pc(RIPOSTE_CRIT * s)} crit chance for each attack you dodged in the last 2 seconds.`},
     // Only the healing scales; the ward cap stays at twice max ward.
     spellward: {key: 'spellward', name: 'Spellward',
-        text: s => `Healing past full HP becomes ward, up to twice max ward. Ward returns to max at the next encounter. Regenerate ${pc(SPELLWARD_HEAL * s)} of your current ward as HP each second.`},
+        text: (s, rift) => `Healing past full HP becomes ward, up to twice max ward. Ward returns to max at the next ${rift ? 'room' : 'encounter'}. Regenerate ${pc(SPELLWARD_HEAL * s)} of your current ward as HP each second.`},
     martialArts: {key: 'martialArts', name: 'Martial arts',
         text: s => `With nothing in either hand (no weapon or shield), attacks add your full core attribute as damage instead of half, attack 1.5 times a second with +${pc(MARTIAL_SPEED_PER_LEVEL * s)} increased attack speed per level, and gain +${pc(MARTIAL_CRIT * s)} crit chance, +${pc(MARTIAL_CRIT_MULTI * s)} crit multiplier and 15% block chance.`},
     dualMastery: {key: 'dualMastery', name: 'Dual mastery',
@@ -83,7 +91,7 @@ export const passives: Record<PassiveKey, PassiveDef> = {
     elementalMastery: {key: 'elementalMastery', name: 'Elemental mastery',
         text: s => `${n(1 + ELEMENTAL_MORE * s)}x fire, cold and lightning damage, and monster elemental resistances count as ${pc(ELEMENTAL_PENETRATION * s)} lower against your hits, even below 0.`},
     counterstrike: {key: 'counterstrike', name: 'Counterstrike',
-        text: s => `Each blocked hit earns a free attack at ${pc(COUNTER_DAMAGE * s)} damage. +${pc(COUNTER_MAX_BLOCK * s)} max block.`},
+        text: (s, rift) => `Each blocked hit earns a free attack at ${pc(COUNTER_DAMAGE * s)} damage${rift ? ', fired where you aim' : ''}. +${pc(COUNTER_MAX_BLOCK * s)} max block.`},
     exploit: {key: 'exploit', name: 'Exploit',
         text: s => `Hits deal +${pc(EXPLOIT_PER_AILMENT * s)} damage for each different ailment on the target, up to +${pc(3 * EXPLOIT_PER_AILMENT * s)}. Your burns last twice as long, and your chill and shock can build to 75% instead of 50%.`},
     bloodPact: {key: 'bloodPact', name: 'Blood pact',

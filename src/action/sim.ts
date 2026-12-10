@@ -10,7 +10,7 @@
 // hit-rating chain for extra hits, monster armor and resistances; and on the way in, evasion with
 // Exposed, block, armor, resistances and ward. Ailments use engine/ailments.ts.
 import {itemTypes} from '../data/items';
-import {bloodPactBonus, CLEAVE_LONE_GUARD, COUNTER_DAMAGE, EXPLOIT_PER_AILMENT, FURY_PER_MISSING, HEX_PER_SECOND, rampageGain, RAMPAGE_DRAIN, RIPOSTE_CRIT, SIPHON_RESTORE, SPELLWARD_HEAL} from '../data/passives';
+import {bloodPactBonus, CLEAVE_LONE_GUARD, FORK_CHANCE, FORK_SHARE, COUNTER_DAMAGE, EXPLOIT_PER_AILMENT, FURY_PER_MISSING, HEX_PER_SECOND, rampageGain, RAMPAGE_DRAIN, RIPOSTE_CRIT, SIPHON_RESTORE, SPELLWARD_HEAL} from '../data/passives';
 import {BOLT_CRIT_LEVELS, BOLT_EVERY, BRAMBLE_BLOCK_SHARE, BRAMBLE_SHARE, CAPACITOR_HITS, CAPACITOR_SHOCK_MULT, DEATH_HELD_BYPASS, DRAIN_CAP, DRAIN_STEP, FURNACE_SHARE, HIVE_DAMAGE, NEVER_THERE_DODGE, NIGHT_FROST_CHILL, REBIRTH_BURST, REBIRTH_LIFE, STONE_SKIN, STRIKES_ONCE_MORE, TAILWIND_SECONDS, TAILWIND_SPEED, VENOM_STACKS, WILL_CAP, WILL_EVERY, WILL_STEP, type SignatureKey} from '../data/signatures';
 import {encounterPower, monsterBaseline, monsters as monsterDefs, quests} from '../data/quests';
 import {AILMENT_CHANCE, ailmentSeconds, BLEED_SECONDS, BLIND_CAP, blindFactor, BURN_SECONDS, BURN_SHARE, CHILL_CAP, GALE_CAP, galeFactor, inflict, MIN_DOT_DPS, shockFactor, SHOCK_CAP, slowFactor, SNARE_CAP, SUNDER_CAP, sunderFactor, tickAilments, tickBleed, WEAKEN_CAP, weakenFactor, type AilmentBonus} from '../engine/ailments';
@@ -1050,7 +1050,7 @@ function spawnNear(arena: Arena, m: MonsterBody, key: string, count: number, hpS
 // monsters (one each; both at the one if only one is left). Its chance grows with the passive's
 // effect and isn't capped: past 100% the whole hundreds always fork and the rest is the chance of
 // one more pair. Forks don't fork again.
-export const FORK_CHANCE = 1, FORK_SHARE = 0.5, FORK_TURN = 9, FORK_RANGE = 420;
+export const FORK_TURN = 9, FORK_RANGE = 420;
 function fork(arena: Arena, s: Shot, from: MonsterBody) {
     const scale = arena.stats.passiveScale.followThrough ?? 0;
     if (!scale) return;
