@@ -10,7 +10,7 @@
 // hit-rating chain for extra hits, monster armor and resistances; and on the way in, evasion with
 // Exposed, block, armor, resistances and ward. Ailments use engine/ailments.ts.
 import {itemTypes} from '../data/items';
-import {bloodPactBonus, CLEAVE_LONE_GUARD, CLEAVE_SHARE, COUNTER_DAMAGE, EXPLOIT_PER_AILMENT, FURY_PER_MISSING, HEX_PER_SECOND, rampageGain, RAMPAGE_DRAIN, RIPOSTE_CRIT, SIPHON_RESTORE, SPELLWARD_HEAL} from '../data/passives';
+import {bloodPactBonus, CLEAVE_LONE_GUARD, COUNTER_DAMAGE, EXPLOIT_PER_AILMENT, FURY_PER_MISSING, HEX_PER_SECOND, rampageGain, RAMPAGE_DRAIN, RIPOSTE_CRIT, SIPHON_RESTORE, SPELLWARD_HEAL} from '../data/passives';
 import {BOLT_CRIT_LEVELS, BOLT_EVERY, BRAMBLE_BLOCK_SHARE, BRAMBLE_SHARE, CAPACITOR_HITS, CAPACITOR_SHOCK_MULT, DEATH_HELD_BYPASS, DRAIN_CAP, DRAIN_STEP, FURNACE_SHARE, HIVE_DAMAGE, NEVER_THERE_DODGE, NIGHT_FROST_CHILL, REBIRTH_BURST, REBIRTH_LIFE, STONE_SKIN, STRIKES_ONCE_MORE, TAILWIND_SECONDS, TAILWIND_SPEED, VENOM_STACKS, WILL_CAP, WILL_EVERY, WILL_STEP, type SignatureKey} from '../data/signatures';
 import {encounterPower, monsterBaseline, monsters as monsterDefs, quests} from '../data/quests';
 import {AILMENT_CHANCE, ailmentSeconds, BLEED_SECONDS, BLIND_CAP, blindFactor, BURN_SECONDS, BURN_SHARE, CHILL_CAP, GALE_CAP, galeFactor, inflict, MIN_DOT_DPS, shockFactor, SHOCK_CAP, slowFactor, SNARE_CAP, SUNDER_CAP, sunderFactor, tickAilments, tickBleed, WEAKEN_CAP, weakenFactor, type AilmentBonus} from '../engine/ailments';
@@ -231,6 +231,8 @@ export interface Shot {
     bolt?: boolean
     // Riposte's crit chance when it was fired.
     crit?: number
+    // Cleave: how much bigger it is (its burst too).
+    size?: number
 }
 
 export interface Bullet {
@@ -890,15 +892,19 @@ function fire(arena: Arena, mult = 1) {
     // Blood pact: each attack costs 2% of current HP, which alone can never kill.
     if (sc(stats, 'bloodPact') > 0) hero.hp -= 0.02 * Math.max(0, hero.hp);
     const share = w.share * mult;
+    // Cleave (the passive), in the room: bigger attacks. Shots, a sweep's reach and a burst's
+    // radius grow by its effect (twice the size at its base effect).
+    const size = 1 + sc(stats, 'cleave');
+    const reach = w.range * (w.arc ? size : 1);
     if (w.arc) {
         // A cleave lands at once on everything in front, within reach.
-        arena.flashes.push({kind: 'cleave', x: hero.x, y: hero.y, radius: w.range, angle: aim, arc: w.arc, color: 'rgba(230,240,255,0.8)', t: 0.14, max: 0.14});
+        arena.flashes.push({kind: 'cleave', x: hero.x, y: hero.y, radius: reach, angle: aim, arc: w.arc, color: 'rgba(230,240,255,0.8)', t: 0.14, max: 0.14});
         let landed = false;
         for (const m of arena.monsters) {
             if (m.hp <= 0) continue;
             const d = dist(m.x, m.y, hero.x, hero.y);
             const off = Math.abs(Math.atan2(Math.sin(angleTo(hero.x, hero.y, m.x, m.y) - aim), Math.cos(angleTo(hero.x, hero.y, m.x, m.y) - aim)));
-            if (d - m.radius <= w.range && (off <= w.arc || d < m.radius + HERO_RADIUS + 6) && sightClear(arena, hero.x, hero.y, m.x, m.y)) {
+            if (d - m.radius <= reach && (off <= w.arc || d < m.radius + HERO_RADIUS + 6) && sightClear(arena, hero.x, hero.y, m.x, m.y)) {
                 shotLands(arena, m, strike, share, {bolt, crit}, !landed);
                 landed = true;
             }
@@ -911,7 +917,7 @@ function fire(arena: Arena, mult = 1) {
         const a = aim + off;
         const cos = Math.cos(a), sin = Math.sin(a);
         arena.shots.push({x: hero.x + cos * 14 - sin * side, y: hero.y + sin * 14 + cos * side, vx: cos * w.speed, vy: sin * w.speed,
-            range: w.range, radius: w.radius, kind: arena.strikes[strike].kind, strike, share, hit: [], ...(bolt ? {bolt} : {}), crit});
+            range: w.range, radius: w.radius * size, kind: arena.strikes[strike].kind, strike, share, hit: [], ...(bolt ? {bolt} : {}), crit, ...(size !== 1 ? {size} : {})});
     }
 }
 
@@ -1109,23 +1115,6 @@ function shotLands(arena: Arena, monster: MonsterBody, strike: number, share: nu
             fx.charge += hit.lightning ?? 0;
             if (++fx.chargeHits >= CAPACITOR_HITS) { charge += fx.charge; fx.charge = 0; fx.chargeHits = 0; }
         }
-        // Cleave (the passive): a share of the hit lands on every other monster near the target.
-        const cleave = sc(stats, 'cleave');
-        if (cleave > 0) {
-            const part: DamageMap = {};
-            for (const type of Object.keys(hit) as DamageType[]) part[type] = (hit[type] ?? 0) * CLEAVE_SHARE * cleave;
-            for (const other of arena.monsters) {
-                if (other === monster || other.hp <= 0 || dist(other.x, other.y, monster.x, monster.y) > CLEAVE_REACH + other.radius) continue;
-                const os = arena.monsterStats[other.key];
-                const ob = mitigateByType(part, doors ? 0 : os.armor, penetrate(os.resist, stats.resistPenetration));
-                const od = hurtMonster(arena, other, Object.values(ob).reduce((x, y) => x + (y ?? 0), 0), doors);
-                arena.tally.dealt += od;
-                if (arena.rec) addSplit(arena.rec.dealt, ob, od);
-                other.hurt = 0;
-                if (other.hp <= 0) arena.events.push({kind: 'kill', x: other.x, y: other.y});
-            }
-            arena.flashes.push({kind: 'buff', x: monster.x, y: monster.y, radius: CLEAVE_REACH, color: 'rgba(230,240,255,0.5)', t: 0.15, max: 0.15});
-        }
     }
     monster.hurt = 0;
     arena.tally.hits += hits;
@@ -1170,8 +1159,6 @@ function shotLands(arena: Arena, monster: MonsterBody, strike: number, share: nu
     }
     if (monster.hp <= 0) arena.events.push({kind: 'kill', x: monster.x, y: monster.y});
 }
-// Cleave's reach around the monster hit, in room units (the auto-battle hits every monster in the fight).
-export const CLEAVE_REACH = 140;
 
 // ---- Monster attacks reaching the hero ----
 
@@ -1972,9 +1959,10 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
         }
         // Staff orbs burst on contact or at the end of their flight.
         if (w.explode && s.range <= 0) {
-            arena.flashes.push({kind: 'burst', x: s.x, y: s.y, radius: w.explode, color: 'rgba(200,170,255,0.7)', t: 0.2, max: 0.2});
+            const burst = w.explode * (s.size ?? 1);
+            arena.flashes.push({kind: 'burst', x: s.x, y: s.y, radius: burst, color: 'rgba(200,170,255,0.7)', t: 0.2, max: 0.2});
             let first = true;
-            for (const m of arena.monsters) if (m.hp > 0 && dist(m.x, m.y, s.x, s.y) < w.explode + m.radius && sightClear(arena, s.x, s.y, m.x, m.y)) { shotLands(arena, m, s.strike, s.share, s, first); first = false; }
+            for (const m of arena.monsters) if (m.hp > 0 && dist(m.x, m.y, s.x, s.y) < burst + m.radius && sightClear(arena, s.x, s.y, m.x, m.y)) { shotLands(arena, m, s.strike, s.share, s, first); first = false; }
         }
     }
     arena.shots = arena.shots.filter(s => s.range > 0);

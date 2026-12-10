@@ -748,14 +748,16 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     function drawShot(s: Shot) {
         const a = Math.atan2(s.vy, s.vx);
         const cos = Math.cos(a), sin = Math.sin(a);
+        // Cleave makes attacks bigger: their strokes too.
+        const k = s.size ?? 1;
         if (s.kind === 'sword' || s.kind === 'greatsword') {
             ctx.strokeStyle = 'rgba(220,240,255,0.95)';
-            ctx.lineWidth = s.kind === 'greatsword' ? 6 : 4;
-            ctx.beginPath(); ctx.arc(s.x - cos * 8, s.y - sin * 8, s.radius, a - 1, a + 1); ctx.stroke();
+            ctx.lineWidth = (s.kind === 'greatsword' ? 6 : 4) * k;
+            ctx.beginPath(); ctx.arc(s.x - cos * 8 * k, s.y - sin * 8 * k, s.radius, a - 1, a + 1); ctx.stroke();
         } else if (s.kind === 'dagger' || s.kind === 'bow') {
-            const len = s.kind === 'bow' ? 22 : 12;
+            const len = (s.kind === 'bow' ? 22 : 12) * k;
             ctx.strokeStyle = s.kind === 'bow' ? '#e9d8a6' : '#dee2e6';
-            ctx.lineWidth = 3;
+            ctx.lineWidth = 3 * k;
             ctx.beginPath(); ctx.moveTo(s.x - cos * len, s.y - sin * len); ctx.lineTo(s.x, s.y); ctx.stroke();
         } else {
             const color = s.kind === 'wand' ? '#91a7ff' : s.kind === 'staff' ? '#d0bfff' : '#ffe8cc';
