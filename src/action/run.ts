@@ -24,7 +24,7 @@ import {heroRaid, raidBoss} from '../engine/raids';
 import {raidQuestKey} from '../data/raids';
 import {getCachedStats} from '../engine/stats';
 import type {Adventurer, GameState, PoolEntry, RaidHit, RewardBonuses, Tier} from '../engine/types';
-import {createArena, takeOverHero, wardCap, gapCenter, gapRect, type Gap, type Rect, heroStrikes, openGap, HERO_RADIUS, stepArena, TICK, type Arena, type ArenaInput, type ArenaOptions, type RuleStacks, type TestWeapon} from './sim';
+import {createArena, heroAilmentBonus, takeOverHero, wardCap, gapCenter, gapRect, type Gap, type Rect, heroStrikes, openGap, HERO_RADIUS, stepArena, TICK, type Arena, type ArenaInput, type ArenaOptions, type RuleStacks, type TestWeapon} from './sim';
 
 export interface Loot {
     material: string
@@ -320,6 +320,7 @@ function levelUp(run: RiftRun) {
     arena.baseStats = fresh;
     arena.stats = corrode(fresh, run.stacks.corrosion);
     arena.strikes = heroStrikes(run.state, run.hero, fresh);
+    arena.ailmentBonus = heroAilmentBonus(fresh);
     arena.hero.hp = Math.min(arena.stats.maxHealth, arena.hero.hp + gainHp);
     arena.hero.ward = Math.min(wardCap(arena.stats), arena.hero.ward + gainWard);
 }
@@ -561,6 +562,7 @@ function bindRecap(run: RiftRun) {
     const {arena, hero} = run;
     if (!run.real || hero.run?.questKey !== run.questKey) { arena.rec = undefined; return; }
     arena.rec = hero.run.stats ??= emptyRunStats();
+    arena.runRecord = hero.run;
     if (!arena.recLabel) {
         const names = [...new Set(arena.monsters.map(m => monsters[m.key]?.name ?? m.key))].join(', ');
         const where = run.raid ? `Encounter ${run.room + 1}` : run.extra === 'boss' || run.extra === 'rite' ? EXTRA_NAME[run.extra] : `Encounter ${run.room + 1}${run.extra === 'bonus' ? ' (bonus)' : ''}`;

@@ -10,12 +10,13 @@
 // hit-rating chain for extra hits, monster armor and resistances; and on the way in, evasion with
 // Exposed, block, armor, resistances and ward. Ailments use engine/ailments.ts.
 import {itemTypes} from '../data/items';
-import {SIPHON_RESTORE, SPELLWARD_HEAL} from '../data/passives';
+import {bloodPactBonus, CLEAVE_LONE_GUARD, CLEAVE_SHARE, COUNTER_DAMAGE, EXPLOIT_PER_AILMENT, FURY_PER_MISSING, HEX_PER_SECOND, rampageGain, RAMPAGE_DRAIN, RIPOSTE_CRIT, SIPHON_RESTORE, SPELLWARD_HEAL} from '../data/passives';
+import {BOLT_CRIT_LEVELS, BOLT_EVERY, BRAMBLE_BLOCK_SHARE, BRAMBLE_SHARE, CAPACITOR_HITS, CAPACITOR_SHOCK_MULT, DEATH_HELD_BYPASS, DRAIN_CAP, DRAIN_STEP, FURNACE_SHARE, HIVE_DAMAGE, NEVER_THERE_DODGE, NIGHT_FROST_CHILL, REBIRTH_BURST, REBIRTH_LIFE, STONE_SKIN, STRIKES_ONCE_MORE, TAILWIND_SECONDS, TAILWIND_SPEED, VENOM_STACKS, WILL_CAP, WILL_EVERY, WILL_STEP, type SignatureKey} from '../data/signatures';
 import {encounterPower, monsterBaseline, monsters as monsterDefs, quests} from '../data/quests';
-import {BLEED_SECONDS, BLIND_CAP, blindFactor, BURN_SECONDS, CHILL_CAP, GALE_CAP, galeFactor, inflict, MIN_DOT_DPS, shockFactor, SHOCK_CAP, slowFactor, SNARE_CAP, SUNDER_CAP, sunderFactor, tickAilments, tickBleed, WEAKEN_CAP, weakenFactor, type AilmentBonus} from '../engine/ailments';
-import {encounterLineup, getMonsterStats, kitDamageFactor, REFLECT_SOURCE, type MonsterStats} from '../engine/runner';
+import {AILMENT_CHANCE, ailmentSeconds, BLEED_SECONDS, BLIND_CAP, blindFactor, BURN_SECONDS, BURN_SHARE, CHILL_CAP, GALE_CAP, galeFactor, inflict, MIN_DOT_DPS, shockFactor, SHOCK_CAP, slowFactor, SNARE_CAP, SUNDER_CAP, sunderFactor, tickAilments, tickBleed, WEAKEN_CAP, weakenFactor, type AilmentBonus} from '../engine/ailments';
+import {encounterLineup, getMonsterStats, kitDamageFactor, RECOVERY_BAND, RECOVERY_WINDOW, REFLECT_SOURCE, RIPOSTE_WINDOW, softCapRecovery, type MonsterStats} from '../engine/runner';
 import {corrode, corrosionStackChance, KARMA_DPS, REFLECT_SHARE} from '../engine/rules';
-import {exposedEvasion, getCachedStats, hitChance, hitRating, mitigateByType, mitigateDamage, penetrate, resolveItemRef, rollCritLevels, type AdventurerStats} from '../engine/stats';
+import {armorReduce, exposedEvasion, getCachedStats, hitChance, hitRating, mitigateByType, mitigateDamage, penetrate, resolveItemRef, rollCritLevels, type AdventurerStats} from '../engine/stats';
 import type {AbilityAilment, Adventurer, Ailments, DamageMap, DamageType, Element, GameState, ItemTypeKey, QuestRule, RunStats} from '../engine/types';
 import {BOSS_SIGNATURE, DEFAULT_SIGNATURE, HOLD_DISTANCE, monsterPlan, PATTERN_EXPECT, ZONE_PATTERNS, type Attack, type MonsterPlan, type PatternKind} from './patterns';
 
@@ -134,6 +135,10 @@ export interface HeroStrike {
 export type MonsterPhase = 'move' | 'cast' | 'windup' | 'lunge' | 'dive';
 
 export interface MonsterBody {
+    // Black Pearl's sap on its damage; Strikes Once's first hit taken; Foresight's first attack made.
+    drained?: number
+    hitOnce?: boolean
+    foreseen?: boolean
     id: number
     key: string
     x: number
@@ -179,6 +184,35 @@ export interface MonsterBody {
     rage?: number
 }
 
+// What the auto-battle keeps on a hero's fight, kept here for the room: passives' and signatures'
+// running counts and timers.
+export interface HeroFx {
+    // Rampage: rage from damage taken.
+    rage: number
+    // Riposte: when recent dodges happened. Tailwind: the same, for attack speed.
+    dodges: number[]
+    tailwind: number[]
+    // Counterstrike (blocks) and The Hive Answers (dodges): free attacks owed.
+    counters: number
+    hive: number
+    // The Perfect Strike: attacks since the last Thunderbolt.
+    bolts: number
+    // Capacitor: lightning built up, and lightning hits towards the release.
+    charge: number
+    chargeHits: number
+    // Made to Last: blocked damage for the next hit.
+    stored: number
+    // Blood pact: leech and life on hit healing over their second.
+    leech: {perSecond: number, left: number, onHit?: boolean}[]
+    // Leech in the last second, for its soft cap.
+    recovered: {at: number, amount: number}[]
+    // Rebirth used (practice runs, where there's no run record).
+    reborn?: boolean
+}
+export function heroFx(arena: Arena): HeroFx {
+    return arena.fx ??= {rage: 0, dodges: [], tailwind: [], counters: 0, hive: 0, bolts: 0, charge: 0, chargeHits: 0, stored: 0, leech: [], recovered: []};
+}
+
 export interface Shot {
     x: number
     y: number
@@ -193,6 +227,10 @@ export interface Shot {
     hit: number[]
     // A Follow-through fork: it seeks this monster and never forks again.
     seek?: number
+    // The Perfect Strike's Thunderbolt.
+    bolt?: boolean
+    // Riposte's crit chance when it was fired.
+    crit?: number
 }
 
 export interface Bullet {
@@ -360,6 +398,10 @@ export interface Arena {
     // this room's line in it (action/run.ts sets both).
     rec?: RunStats
     recLabel?: string
+    // The hero's run record (a real run), for what lasts the whole run (Rebirth).
+    runRecord?: {reborn?: boolean}
+    // The hero's combat state for this room, as the auto-battle keeps on its fight (combatState).
+    fx?: HeroFx
 }
 
 export interface ArenaInput {
@@ -627,14 +669,13 @@ export function createArena(state: GameState, hero: Adventurer, questKey = 'bram
             });
         }
     });
-    const g = (k: keyof AdventurerStats['gear']) => stats.gear[k] ?? 0;
     return {
         rng, seed, w, h, pack, danger, modifiers, clock: 0, questKey, encounterIndex, heroId: hero.id, stats, strikes,
         hero: {x: WALL + 60, y: h / 2, hp: Math.min(stats.maxHealth, options.hp ?? stats.maxHealth), ward: Math.min(stats.maxWard, options.ward ?? stats.maxWard), cooldown: 0, aim: 0, exposed: 0, ailments: {}, strike: 0, hurt: 9, vx: 0, vy: 0},
         monsters, shots: [], forks: [], bullets: [], hazards: [], flashes: [], emitters: [], events: [], result: 'fighting', monsterStats, locks: {}, kills: [],
         rules: new Set(options.rules ?? []), stacks, ritePhases: options.ritePhases, baseStats: unCorroded, layout, solid,
         ailmentThreshold: monsterBaseline.hp * encounterPower(quest, encounterIndex),
-        ailmentBonus: {chance: {burn: g('igniteChance'), chill: g('chillChance'), shock: g('shockChance')}, effect: g('ailmentEffect')},
+        ailmentBonus: heroAilmentBonus(stats),
         nextId: id,
         tally: {shots: 0, hits: 0, crits: 0, dealt: 0, taken: 0, dodged: 0, blocked: 0, bulletsFired: 0, bulletsTaken: 0, ailments: 0, takenBy: {}},
     };
@@ -646,12 +687,12 @@ export function createArena(state: GameState, hero: Adventurer, questKey = 'bram
 export function takeOverHero(arena: Arena, state: GameState, hero: Adventurer, fresh = false) {
     const baseStats = getCachedStats(state, hero);
     const stats = corrode(baseStats, arena.stacks.corrosion);
-    const g = (k: keyof AdventurerStats['gear']) => stats.gear[k] ?? 0;
     arena.heroId = hero.id;
+    arena.fx = undefined;
     arena.baseStats = baseStats;
     arena.stats = stats;
     arena.strikes = heroStrikes(state, hero, baseStats);
-    arena.ailmentBonus = {chance: {burn: g('igniteChance'), chill: g('chillChance'), shock: g('shockChance')}, effect: g('ailmentEffect')};
+    arena.ailmentBonus = heroAilmentBonus(stats);
     const b = arena.hero;
     b.hp = Math.max(1, Math.min(stats.maxHealth, hero.hp));
     b.ward = Math.min(wardCap(stats), hero.ward ?? 0);
@@ -703,6 +744,86 @@ function recTaken(arena: Arena, typed: DamageMap, taken: number, by?: string) {
 
 // ---- Healing and ward, as the auto-battle's ----
 
+const has = (stats: AdventurerStats, key: SignatureKey) => (stats.signatures[key] ?? 0) > 0;
+const tg = (stats: AdventurerStats, key: keyof AdventurerStats['gear']) => stats.gear[key] ?? 0;
+const sc = (stats: AdventurerStats, key: keyof AdventurerStats['passiveScale']) => stats.passiveScale[key] ?? 0;
+// The hero's ailments on monsters: gear chances and effect, increased chance and limits, Exploit's
+// longer burns and higher chill and shock cap, Night Frost's extra chill chance.
+export function heroAilmentBonus(stats: AdventurerStats): AilmentBonus {
+    const limits = 1 + tg(stats, 'increasedAilmentLimits');
+    const exploit = sc(stats, 'exploit') > 0;
+    return {
+        chance: {burn: tg(stats, 'igniteChance'), chill: tg(stats, 'chillChance') + (has(stats, 'nightFrost') ? NIGHT_FROST_CHILL : 0), shock: tg(stats, 'shockChance')},
+        effect: tg(stats, 'ailmentEffect'), chanceMore: tg(stats, 'increasedAilmentChance'),
+        burnSeconds: (exploit ? 2 : 1) * BURN_SECONDS * limits, cap: (exploit ? 0.75 : CHILL_CAP) * limits,
+    };
+}
+// Amber Reliquary: an ailment on the hero may be avoided outright.
+const avoidsAilment = (arena: Arena) => tg(arena.stats, 'avoidAilmentChance') > 0 && arena.rng() < tg(arena.stats, 'avoidAilmentChance');
+// Damage over time on the hero (burns, bleeds, Karma, Titan's Furnace): less damage taken and reduced
+// damage over time taken, and Cleave's guard while one monster stands.
+const dotFactor = (arena: Arena) => (1 - tg(arena.stats, 'lessDamageTaken')) * (1 - tg(arena.stats, 'reducedDamageOverTimeTaken')) * loneGuard(arena);
+// Cleave: less damage taken while only one monster is left standing.
+function loneGuard(arena: Arena): number {
+    const c = sc(arena.stats, 'cleave');
+    return c > 0 && arena.monsters.filter(m => m.hp > 0).length === 1 ? 1 - CLEAVE_LONE_GUARD * c : 1;
+}
+// Hex: monsters deal less and take more for each second of ailments on them.
+const hexFactor = (arena: Arena, m: MonsterBody) => HEX_PER_SECOND * sc(arena.stats, 'hex') * ailmentSeconds(m.ailments);
+// Ward soaks damage first; Death Held In lets part of it through. Returns what reached HP.
+function soakWard(arena: Arena, taken: number): number {
+    const {hero} = arena;
+    const soak = Math.min(hero.ward, taken * (has(arena.stats, 'deathHeldIn') ? 1 - DEATH_HELD_BYPASS : 1));
+    hero.ward -= soak;
+    if (arena.rec) arena.rec.wardAbsorbed += soak;
+    return taken - soak;
+}
+// Rebirth (once per run): a killing blow leaves the hero at part of max HP and burns every monster.
+function rebirth(arena: Arena) {
+    const {hero, stats} = arena;
+    if (hero.hp > 0 || !has(stats, 'rebirth')) return;
+    const holder = arena.runRecord ?? heroFx(arena);
+    if (holder.reborn) return;
+    holder.reborn = true;
+    hero.hp = Math.max(1, Math.floor(REBIRTH_LIFE * stats.maxHealth));
+    arena.events.push({kind: 'ailment', x: hero.x, y: hero.y - 30, text: 'Rebirth', color: '#ff922b'});
+    arena.flashes.push({kind: 'buff', x: hero.x, y: hero.y, radius: 200, color: '#ff922b', t: 0.6, max: 0.6});
+    for (const m of arena.monsters) if (m.hp > 0) strikeMonster(arena, m, {fire: REBIRTH_BURST * stats.maxHealth});
+}
+// Damage from the hero that isn't a shot (Living Bramble, Rebirth, Capacitor, Titan's Furnace):
+// through the monster's armor and resistances, shock, Guard and Hex.
+function strikeMonster(arena: Arena, m: MonsterBody, dmg: DamageMap, ailment?: AilmentBonus): number {
+    if (m.hp <= 0) return 0;
+    const ms = arena.monsterStats[m.key];
+    if (!ms) return 0;
+    const byType = mitigateByType(dmg, ms.armor, penetrate(ms.resist, arena.stats.resistPenetration));
+    const raw = Object.values(byType).reduce((a, b) => a + (b ?? 0), 0);
+    const dealt = hurtMonster(arena, m, raw);
+    if (ailment) inflict(m.ailments, byType, arena.ailmentThreshold, arena.rng, ailment);
+    arena.tally.dealt += dealt;
+    if (arena.rec) addSplit(arena.rec.dealt, byType, dealt);
+    if (m.hp <= 0) arena.events.push({kind: 'kill', x: m.x, y: m.y});
+    return dealt;
+}
+// A dodge: Riposte, Tailwind, The Hive Answers and ward on dodge.
+function heroDodged(arena: Arena) {
+    const {stats} = arena;
+    const fx = heroFx(arena);
+    if (sc(stats, 'riposte') > 0) fx.dodges.push(arena.clock);
+    if (has(stats, 'tailwind')) fx.tailwind.push(arena.clock);
+    if (has(stats, 'hiveAnswers')) fx.hive++;
+    gainWard(arena, tg(stats, 'wardOnDodge') + tg(stats, 'wardOnDodgePercent') * stats.maxWard);
+}
+// The hero's attack speed and damage from their running effects: Rampage, Tailwind, Rising Will.
+function heroPace(arena: Arena): {speed: number, damage: number} {
+    const {stats} = arena;
+    const fx = heroFx(arena);
+    const rampage = sc(stats, 'rampage') > 0 ? 1 + fx.rage : 1;
+    const tailwind = 1 + TAILWIND_SPEED * fx.tailwind.length;
+    const will = has(stats, 'risingWill') ? 1 + Math.min(WILL_CAP, WILL_STEP * Math.floor((arena.rec?.fightSeconds ?? arena.clock) / WILL_EVERY)) : 1;
+    return {speed: rampage * tailwind * will, damage: rampage * will};
+}
+
 // Max ward the hero may hold: twice max ward with Spellward (healing past full becomes ward).
 export function wardCap(stats: AdventurerStats): number {
     return stats.maxWard * ((stats.passiveScale.spellward ?? 0) > 0 ? 2 : 1);
@@ -722,6 +843,15 @@ function gainWard(arena: Arena, amount: number) {
 function healHero(arena: Arena, amount: number, leech = false): number {
     const {hero, stats} = arena;
     if (arena.rules.has('noRecovery') || amount <= 0 || hero.hp <= 0) return 0;
+    // Increased recovery raises all of it; leech past a share of the pool a second is soft-capped.
+    amount *= 1 + tg(stats, 'increasedRecovery');
+    let fx: HeroFx | undefined;
+    if (leech) {
+        fx = heroFx(arena);
+        fx.recovered = fx.recovered.filter(r => arena.clock - r.at < RECOVERY_WINDOW);
+        const recent = fx.recovered.reduce((sum, r) => sum + r.amount, 0);
+        amount = softCapRecovery(amount, recent, RECOVERY_BAND * (stats.maxHealth + stats.maxWard));
+    }
     const before = hero.hp;
     hero.hp = Math.min(stats.maxHealth, hero.hp + amount);
     const healed = hero.hp - before;
@@ -735,27 +865,43 @@ function healHero(arena: Arena, amount: number, leech = false): number {
     };
     if ((stats.passiveScale.spellward ?? 0) > 0) fill(2 * stats.maxWard);
     if (leech && (stats.signatures.neverHungry ?? 0) > 0) fill(stats.maxWard);
+    if (fx) fx.recovered.push({at: arena.clock, amount: amount - spare});
     return healed;
 }
 
 // ---- Hero attacks ----
 
-function fire(arena: Arena) {
-    const {hero, rng} = arena;
+// One attack: the next strike's shots (or a cleave's sweep). `mult` scales its damage; a free attack
+// (Counterstrike, The Hive Answers) is fired the same way but sets no cooldown (stepArena does).
+function fire(arena: Arena, mult = 1) {
+    const {hero, rng, stats} = arena;
+    const fx = heroFx(arena);
     const strike = hero.strike % arena.strikes.length;
     const w = WEAPONS[arena.strikes[strike].kind];
     // Blind throws the aim off.
     const aim = hero.aim + (rng() - 0.5) * 2 * BLIND_SPREAD * (hero.ailments.blind ?? 0);
     arena.tally.shots++;
     if (arena.rec) arena.rec.attacks++;
+    // The Perfect Strike: every few attacks is a Thunderbolt.
+    const bolt = has(stats, 'perfectStrike') && (fx.bolts = (fx.bolts + 1) % BOLT_EVERY) === 0;
+    // Riposte: crit chance for each attack dodged in the last few seconds.
+    fx.dodges = fx.dodges.filter(at => arena.clock - at <= RIPOSTE_WINDOW);
+    const crit = stats.critChance + RIPOSTE_CRIT * sc(stats, 'riposte') * fx.dodges.length;
+    // Blood pact: each attack costs 2% of current HP, which alone can never kill.
+    if (sc(stats, 'bloodPact') > 0) hero.hp -= 0.02 * Math.max(0, hero.hp);
+    const share = w.share * mult;
     if (w.arc) {
         // A cleave lands at once on everything in front, within reach.
         arena.flashes.push({kind: 'cleave', x: hero.x, y: hero.y, radius: w.range, angle: aim, arc: w.arc, color: 'rgba(230,240,255,0.8)', t: 0.14, max: 0.14});
+        let landed = false;
         for (const m of arena.monsters) {
             if (m.hp <= 0) continue;
             const d = dist(m.x, m.y, hero.x, hero.y);
             const off = Math.abs(Math.atan2(Math.sin(angleTo(hero.x, hero.y, m.x, m.y) - aim), Math.cos(angleTo(hero.x, hero.y, m.x, m.y) - aim)));
-            if (d - m.radius <= w.range && (off <= w.arc || d < m.radius + HERO_RADIUS + 6) && sightClear(arena, hero.x, hero.y, m.x, m.y)) shotLands(arena, m, strike, w.share);
+            if (d - m.radius <= w.range && (off <= w.arc || d < m.radius + HERO_RADIUS + 6) && sightClear(arena, hero.x, hero.y, m.x, m.y)) {
+                shotLands(arena, m, strike, share, {bolt, crit}, !landed);
+                landed = true;
+            }
         }
         return;
     }
@@ -765,22 +911,79 @@ function fire(arena: Arena) {
         const a = aim + off;
         const cos = Math.cos(a), sin = Math.sin(a);
         arena.shots.push({x: hero.x + cos * 14 - sin * side, y: hero.y + sin * 14 + cos * side, vx: cos * w.speed, vy: sin * w.speed,
-            range: w.range, radius: w.radius, kind: arena.strikes[strike].kind, strike, share: w.share, hit: []});
+            range: w.range, radius: w.radius, kind: arena.strikes[strike].kind, strike, share, hit: [], ...(bolt ? {bolt} : {}), crit});
     }
 }
 
-// One hit's damage after the monster's armor and resistances: the hero's per-hit damage, a roll in
-// their range, and crit levels. Returns the damage by type too, for ailments.
-function rollHeroHit(arena: Arena, strike: number, share: number, target: MonsterStats): {damage: number, byType: DamageMap, critLevels: number} {
+// One hit's damage before the monster's armor and resistances, as the auto-battle rolls it: the
+// strike's damage at a roll in the hero's range, crit levels (one roll for each part of a Deadeye
+// combined hit), Fury, Exploit, Made to Last, Strikes Once, Blood pact, Rampage, Rising Will, Weaken,
+// a Thunderbolt's lightning and Sees All Storms.
+function rollHeroHit(arena: Arena, strike: number, share: number, target: MonsterBody, opts: {bolt?: boolean, crit?: number}, parts: number): {hit: DamageMap, critLevels: number} {
     const {stats, rng, hero} = arena;
-    const critLevels = rollCritLevels(stats.critChance, rng);
-    const scale = share * (stats.rollMin + (stats.rollMax - stats.rollMin) * rng()) * (1 + stats.critBonus * critLevels) * weakenFactor(hero.ailments);
+    const fx = heroFx(arena);
+    const ms = arena.monsterStats[target.key];
+    let roll = 0, scale = 0, critLevels = 0;
+    for (let part = 0; part < parts; part++) {
+        const levels = rollCritLevels(opts.crit ?? stats.critChance, rng) + (opts.bolt ? BOLT_CRIT_LEVELS : 0);
+        const partScale = 1 + stats.critBonus * levels;
+        roll += (stats.rollMin + (stats.rollMax - stats.rollMin) * rng()) * partScale;
+        scale += partScale;
+        critLevels = Math.max(critLevels, levels);
+    }
     const dmg = arena.strikes[strike].damage;
     const hit: DamageMap = {};
-    for (const type of Object.keys(dmg) as DamageType[]) if (dmg[type]) hit[type] = dmg[type] * scale;
-    const byType = mitigateByType(hit, target.armor, penetrate(target.resist, stats.resistPenetration));
-    const damage = Object.values(byType).reduce((a, b) => a + (b ?? 0), 0);
-    return {damage, byType, critLevels};
+    for (const type of Object.keys(dmg) as DamageType[]) if (dmg[type]) hit[type] = dmg[type] * roll;
+    // Fury: physical damage for missing life, scaled with the crit like the rest of the hit.
+    const fury = sc(stats, 'fury');
+    if (fury > 0) hit.physical = (hit.physical ?? 0) + Math.max(0, stats.maxHealth - hero.hp) * FURY_PER_MISSING * fury * scale;
+    // Made to Last: blows blocked since the last hit land with this one.
+    if (fx.stored) { hit.physical = (hit.physical ?? 0) + fx.stored; fx.stored = 0; }
+    const a = target.ailments;
+    const exploit = sc(stats, 'exploit') > 0 ? 1 + EXPLOIT_PER_AILMENT * sc(stats, 'exploit') * ((a.burns?.length ? 1 : 0) + (a.chill ? 1 : 0) + (a.shock ? 1 : 0)) : 1;
+    const first = has(stats, 'strikesOnce') && !target.hitOnce;
+    target.hitOnce = true;
+    const more = share * exploit * bloodBonus(arena) * heroPace(arena).damage * weakenFactor(hero.ailments) * (first ? 1 + STRIKES_ONCE_MORE : 1);
+    for (const type of Object.keys(hit) as DamageType[]) hit[type] = (hit[type] ?? 0) * more;
+    if (opts.bolt) {
+        const total = Object.values(hit).reduce((x, y) => x + (y ?? 0), 0);
+        for (const type of Object.keys(hit) as DamageType[]) delete hit[type];
+        hit.lightning = total;
+    }
+    if (has(stats, 'seesAllStorms') && ms) {
+        const resist = penetrate(ms.resist, stats.resistPenetration);
+        const ele = (hit.fire ?? 0) + (hit.cold ?? 0) + (hit.lightning ?? 0);
+        if (ele > 0) {
+            const weakest = (['fire', 'cold', 'lightning'] as Element[]).reduce((best, e) => (resist[e] ?? 0) < (resist[best] ?? 0) ? e : best, 'fire' as Element);
+            delete hit.fire; delete hit.cold; delete hit.lightning;
+            hit[weakest] = ele;
+        }
+    }
+    return {hit, critLevels};
+}
+// Blood pact: more damage for the life flowing back each second (regen, leech after its soft cap, life on hit).
+function bloodBonus(arena: Arena): number {
+    const {stats} = arena;
+    const blood = sc(stats, 'bloodPact');
+    if (blood <= 0 || arena.rules.has('noRecovery')) return 1;
+    const fx = heroFx(arena);
+    const recovery = 1 + tg(stats, 'increasedRecovery');
+    let leech = 0, onHit = 0;
+    for (const p of fx.leech) if (p.onHit) onHit += p.perSecond; else leech += p.perSecond;
+    const perSecond = stats.lifeRegen + softCapRecovery(leech * recovery, 0, RECOVERY_BAND * (stats.maxHealth + stats.maxWard)) / recovery + onHit;
+    return 1 + bloodPactBonus(blood, perSecond);
+}
+// Which damage counts for which ailment: Unsettled (any element counts as all three) and Night
+// Frost (all of it counts toward chill).
+function ailmentDamage(stats: AdventurerStats, dealt: DamageMap): DamageMap {
+    if (!has(stats, 'unsettled') && !has(stats, 'nightFrost')) return dealt;
+    const out: DamageMap = {...dealt};
+    if (has(stats, 'unsettled')) {
+        const ele = (dealt.fire ?? 0) + (dealt.cold ?? 0) + (dealt.lightning ?? 0);
+        if (ele > 0) out.fire = out.cold = out.lightning = ele;
+    }
+    if (has(stats, 'nightFrost')) out.cold = Math.max(out.cold ?? 0, Object.values(dealt).reduce((a, b) => a + (b ?? 0), 0));
+    return out;
 }
 
 // Shatter: true while any shard the monster called still stands.
@@ -790,10 +993,10 @@ export function shielded(arena: Arena, m: MonsterBody): boolean {
 
 // Damage to a monster from any source: its guard, shock and shatter shield, then its ward. Summons
 // and shatter go off at their life thresholds; a hit can't carry a shattering boss past one.
-function hurtMonster(arena: Arena, m: MonsterBody, amount: number): number {
+function hurtMonster(arena: Arena, m: MonsterBody, amount: number, ignoreGuard = false): number {
     const def = monsterDefs[m.key];
     const shatter = def?.shatter;
-    let dmg = amount * shockFactor(m.ailments) * (1 - (m.guard?.amount ?? 0)) * (shielded(arena, m) ? shatter!.damageTaken : 1);
+    let dmg = amount * shockFactor(m.ailments) * (1 + hexFactor(arena, m)) * (ignoreGuard ? 1 : 1 - (m.guard?.amount ?? 0)) * (shielded(arena, m) ? shatter!.damageTaken : 1);
     if (m.ward > 0) {
         const soak = Math.min(m.ward, dmg);
         m.ward -= soak;
@@ -861,45 +1064,100 @@ function fork(arena: Arena, s: Shot, from: MonsterBody) {
     arena.tally.forks = (arena.tally.forks ?? 0) + pairs;
 }
 
-function shotLands(arena: Arena, monster: MonsterBody, strike: number, share: number) {
+// `first`: the attack's first target (a cleave's sweep lands on several, but counts once).
+function shotLands(arena: Arena, monster: MonsterBody, strike: number, share: number, opts: {bolt?: boolean, crit?: number} = {}, first = true) {
     const ms = arena.monsterStats[monster.key];
-    const {stats, hero} = arena;
+    const {stats, hero, rng} = arena;
+    const fx = heroFx(arena);
     // The first hit always lands: the player aimed it. Accuracy past evasion still chains extra hits,
     // each with chance rating / n, as in the auto-battle. Blind cuts accuracy; Evade raises evasion.
     const rating = hitRating(stats.accuracy * blindFactor(hero.ailments), ms.evasion * (1 + (monster.evade?.amount ?? 0)));
     let hits = 1;
-    while (hits < 50 && arena.rng() < rating / (hits + 1)) hits++;
+    while (hits < 50 && rng() < rating / (hits + 1)) hits++;
+    // Deadeye: the hits land as one combined hit, each part rolling its own damage and crit.
+    const deadeye = sc(stats, 'deadeye') > 0 && hits > 1;
+    const blows = deadeye ? 1 : hits;
+    const doors = has(stats, 'doorsForce');
+    const resist = penetrate(ms.resist, stats.resistPenetration);
+    const bonus = opts.bolt ? {...arena.ailmentBonus, chance: {...arena.ailmentBonus.chance, shock: 1}} : arena.ailmentBonus;
     let total = 0, topCrit = 0, critCount = 0;
     const dealtByType: DamageMap = {};
     const before = new Set(Object.keys(monster.ailments));
-    for (let i = 0; i < hits; i++) {
-        const {damage, byType, critLevels} = rollHeroHit(arena, strike, share, ms);
-        total += hurtMonster(arena, monster, damage);
+    let charge = 0;
+    for (let i = 0; i < blows; i++) {
+        const {hit, critLevels} = rollHeroHit(arena, strike, share, monster, opts, deadeye ? hits : 1);
+        const byType = mitigateByType(hit, doors ? 0 : ms.armor, resist);
+        const raw = Object.values(byType).reduce((x, y) => x + (y ?? 0), 0);
+        const dealt = hurtMonster(arena, monster, raw, doors);
+        total += dealt;
         for (const [t, v] of Object.entries(byType) as [DamageType, number][]) dealtByType[t] = (dealtByType[t] ?? 0) + (v ?? 0);
         topCrit = Math.max(topCrit, critLevels);
         if (critLevels) { arena.tally.crits++; critCount++; }
         // Elemental damage rolls burn, chill and shock as in the auto-battle.
-        inflict(monster.ailments, byType, arena.ailmentThreshold, arena.rng, arena.ailmentBonus);
+        inflict(monster.ailments, ailmentDamage(stats, byType), arena.ailmentThreshold, rng, deadeye ? {...bonus, rolls: hits} : bonus);
+        // Weak Spot: crits burn, based on the whole hit.
+        if (critLevels && has(stats, 'weakSpot')) {
+            const dps = BURN_SHARE * raw * Math.max(0, 1 + (arena.ailmentBonus.effect ?? 0));
+            if (dps >= MIN_DOT_DPS) (monster.ailments.burns ??= []).push({dps, remaining: arena.ailmentBonus.burnSeconds ?? BURN_SECONDS});
+        }
+        // Never Cools: hits keep burns going.
+        if (has(stats, 'neverCools') && monster.ailments.burns) for (const b of monster.ailments.burns) b.remaining = Math.max(b.remaining, arena.ailmentBonus.burnSeconds ?? BURN_SECONDS);
+        // Drinks Strength: each hit saps the monster's damage.
+        if (has(stats, 'drinksStrength')) monster.drained = Math.min(DRAIN_CAP, (monster.drained ?? 0) + DRAIN_STEP);
+        // Capacitor: lightning builds a charge, released every few lightning hits.
+        if (has(stats, 'capacitor') && (hit.lightning ?? 0) > 0) {
+            fx.charge += hit.lightning ?? 0;
+            if (++fx.chargeHits >= CAPACITOR_HITS) { charge += fx.charge; fx.charge = 0; fx.chargeHits = 0; }
+        }
+        // Cleave (the passive): a share of the hit lands on every other monster near the target.
+        const cleave = sc(stats, 'cleave');
+        if (cleave > 0) {
+            const part: DamageMap = {};
+            for (const type of Object.keys(hit) as DamageType[]) part[type] = (hit[type] ?? 0) * CLEAVE_SHARE * cleave;
+            for (const other of arena.monsters) {
+                if (other === monster || other.hp <= 0 || dist(other.x, other.y, monster.x, monster.y) > CLEAVE_REACH + other.radius) continue;
+                const os = arena.monsterStats[other.key];
+                const ob = mitigateByType(part, doors ? 0 : os.armor, penetrate(os.resist, stats.resistPenetration));
+                const od = hurtMonster(arena, other, Object.values(ob).reduce((x, y) => x + (y ?? 0), 0), doors);
+                arena.tally.dealt += od;
+                if (arena.rec) addSplit(arena.rec.dealt, ob, od);
+                other.hurt = 0;
+                if (other.hp <= 0) arena.events.push({kind: 'kill', x: other.x, y: other.y});
+            }
+            arena.flashes.push({kind: 'buff', x: monster.x, y: monster.y, radius: CLEAVE_REACH, color: 'rgba(230,240,255,0.5)', t: 0.15, max: 0.15});
+        }
     }
     monster.hurt = 0;
     arena.tally.hits += hits;
     arena.tally.dealt += total;
     const rec = arena.rec;
     if (rec) {
-        rec.attacksLanded = Math.min(rec.attacks, rec.attacksLanded + 1);
-        rec.hits += hits;
+        if (first) rec.attacksLanded = Math.min(rec.attacks, rec.attacksLanded + 1);
+        rec.hits += blows;
         rec.crits += critCount;
         addSplit(rec.dealt, dealtByType, total);
     }
-    const leeched = healHero(arena, total * stats.lifeLeech, true);
-    const onHit = healHero(arena, stats.lifeOnHit * hits);
-    if (rec) { rec.healed.leech += leeched; rec.healed.onHit += onHit; }
-    if (arena.rules.has('karma')) arena.stacks.karma += hits * RULE_HIT_SCALE;
+    // Leech and life on hit, or with Blood pact all of it over the next second.
+    if (sc(stats, 'bloodPact') > 0) {
+        if (!arena.rules.has('noRecovery') && stats.lifeLeech * total > 0) fx.leech.push({perSecond: stats.lifeLeech * total, left: 1});
+        if (!arena.rules.has('noRecovery') && stats.lifeOnHit > 0) fx.leech.push({perSecond: stats.lifeOnHit * blows, left: 1, onHit: true});
+    } else {
+        const leeched = healHero(arena, total * stats.lifeLeech, true);
+        const onHit = healHero(arena, stats.lifeOnHit * blows);
+        if (rec) { rec.healed.leech += leeched; rec.healed.onHit += onHit; }
+    }
+    if (arena.rules.has('karma')) arena.stacks.karma += blows * RULE_HIT_SCALE;
     if (arena.rules.has('reflect') && total > 0) reflectHit(arena, dealtByType, total);
     arena.events.push({kind: 'hit', x: monster.x, y: monster.y - monster.radius, amount: total, critLevels: topCrit, hits, frac: total / Math.max(1, monster.maxHp)});
     for (const k of ['burns', 'chill', 'shock'] as const) if (monster.ailments[k] && !before.has(k)) {
         const name = {burns: 'Burning', chill: 'Chilled', shock: 'Shocked'}[k];
         arena.events.push({kind: 'ailment', x: monster.x, y: monster.y - monster.radius - 14, text: name, color: {burns: '#ff922b', chill: '#74c0fc', shock: '#ffe066'}[k]});
+    }
+    // Capacitor's release hits every monster, with double the usual chance to shock.
+    if (charge > 0) {
+        const shock = CAPACITOR_SHOCK_MULT * (AILMENT_CHANCE + (arena.ailmentBonus.chance?.shock ?? 0)) - AILMENT_CHANCE;
+        for (const m of arena.monsters) if (m.hp > 0) strikeMonster(arena, m, {lightning: charge}, {...arena.ailmentBonus, chance: {shock}});
+        arena.flashes.push({kind: 'buff', x: hero.x, y: hero.y, radius: 220, color: '#ffe066', t: 0.4, max: 0.4});
     }
     // Thorns: each hit sends a bullet back at the hero.
     const thorns = monsterDefs[monster.key]?.thorns;
@@ -912,6 +1170,8 @@ function shotLands(arena: Arena, monster: MonsterBody, strike: number, share: nu
     }
     if (monster.hp <= 0) arena.events.push({kind: 'kill', x: monster.x, y: monster.y});
 }
+// Cleave's reach around the monster hit, in room units (the auto-battle hits every monster in the fight).
+export const CLEAVE_REACH = 140;
 
 // ---- Monster attacks reaching the hero ----
 
@@ -923,9 +1183,11 @@ const AILMENT_ELEMENT: Partial<Record<AbilityAilment, Element>> = {burn: 'fire',
 function applyAilment(arena: Arena, attack: Attack, scale: number) {
     if (!attack.applies) return;
     const {stats, hero, rng} = arena;
+    // Amber Reliquary: avoided outright. Prayer Beads: weaker.
+    if (avoidsAilment(arena)) return;
     const kind = attack.applies.ailment;
     const element = AILMENT_ELEMENT[kind];
-    const amount = attack.applies.amount * scale * (element ? 1 - Math.max(0, stats.resist[element] ?? 0) : 1);
+    const amount = attack.applies.amount * scale * (element ? 1 - Math.max(0, stats.resist[element] ?? 0) : 1) * (1 - tg(stats, 'reducedAilmentEffectTaken'));
     const a = hero.ailments;
     const hit = attack.turnDamage * (0.8 + 0.4 * rng());
     if (kind === 'burn') {
@@ -948,34 +1210,39 @@ function applyAilment(arena: Arena, attack: Attack, scale: number) {
     arena.events.push({kind: 'ailment', x: hero.x, y: hero.y - 30, text: AILMENT_NAME[kind], color: attack.color});
 }
 
-// Damage reaching the hero, after shock, armor (cut by sunder), resistances and ward.
-function damageHero(arena: Arena, byType: DamageMap, by?: string): {taken: number, typed: DamageMap} {
+// Damage reaching the hero, as the auto-battle's landHit: armor (cut by sunder) and resistances,
+// Stone Skin, less elemental damage taken, then shock, less damage taken, Cleave's lone guard and
+// reduced reflected damage; ward (Death Held In lets part through) before life. Then Rampage, HP
+// lost as ward, Siphon ward, and Rebirth if it was a killing blow.
+function damageHero(arena: Arena, byType: DamageMap, by?: string, reflected = false): {taken: number, typed: DamageMap} {
     const {hero, stats, rng} = arena;
-    const more = shockFactor(hero.ailments);
-    const split: DamageMap = {};
-    for (const [t, v] of Object.entries(byType) as [DamageType, number][]) split[t] = v * more;
     const armor = stats.armor * sunderFactor(hero.ailments);
-    const typed = mitigateByType(split, armor, stats.resist);
-    let taken = mitigateDamage(split, armor, stats.resist, rng);
+    const typed = mitigateByType(byType, armor, stats.resist);
+    const lessEle = 1 - tg(stats, 'lessElementalDamageTaken');
+    for (const e of ['fire', 'cold', 'lightning'] as Element[]) if (typed[e]) typed[e] = (has(stats, 'stoneSkin') ? armorReduce(typed[e] ?? 0, STONE_SKIN * armor) : typed[e] ?? 0) * lessEle;
+    const more = shockFactor(hero.ailments) * (1 - tg(stats, 'lessDamageTaken')) * loneGuard(arena) * (reflected ? 1 - tg(stats, 'reducedReflectedDamageTaken') : 1);
+    for (const t of Object.keys(typed) as DamageType[]) typed[t] = (typed[t] ?? 0) * more;
+    const sum = Object.values(typed).reduce((a, b) => a + (b ?? 0), 0);
+    // A hit under 1 lands as 1 with its own chance, as mitigateDamage does.
+    let taken = sum >= 1 ? sum : rng() < sum ? 1 : 0;
     arena.tally.taken += taken;
     const rec = arena.rec;
     if (rec) {
-        rec.preventedArmor += Math.max(0, (split.physical ?? 0) - (typed.physical ?? 0));
-        rec.preventedResist += (['fire', 'cold', 'lightning'] as Element[]).reduce((sum, e) => sum + Math.max(0, (split[e] ?? 0) - (typed[e] ?? 0)), 0);
+        rec.preventedArmor += Math.max(0, (byType.physical ?? 0) - (typed.physical ?? 0));
+        rec.preventedResist += (['fire', 'cold', 'lightning'] as Element[]).reduce((acc, e) => acc + Math.max(0, (byType[e] ?? 0) - (typed[e] ?? 0)), 0);
         recTaken(arena, typed, taken, by);
     }
-    if (hero.ward > 0) {
-        const soak = Math.min(hero.ward, taken);
-        hero.ward -= soak;
-        taken -= soak;
-        if (rec) rec.wardAbsorbed += soak;
-    }
+    const full = taken;
+    taken = soakWard(arena, taken);
     hero.hp -= taken;
     hero.hurt = 0;
+    const rampage = sc(stats, 'rampage');
+    if (rampage > 0 && full > 0) heroFx(arena).rage = rampageGain(heroFx(arena).rage, full, rampage);
     // HP lost comes back partly as ward; Siphon ward restores a share of max ward after each hit.
     if (taken > 0 && stats.hpLostAsWard > 0) gainWard(arena, taken * stats.hpLostAsWard);
     const siphon = stats.passiveScale.siphonWard ?? 0;
     if (siphon > 0 && stats.maxWard > 0) gainWard(arena, SIPHON_RESTORE * siphon * stats.maxWard);
+    rebirth(arena);
     return {taken, typed};
 }
 
@@ -987,25 +1254,45 @@ function heroStruck(arena: Arena, attack: Attack, damage: number, fromX: number,
     const ms = arena.monsterStats[attack.key];
     const rec = arena.rec;
     if (rec) rec.incomingAttacks++;
+    const src = arena.monsters.find(m => m.id === from);
+    const dodge = () => {
+        arena.tally.dodged++;
+        if (rec) rec.attacksDodged++;
+        heroDodged(arena);
+        arena.events.push({kind: 'dodge', x: hero.x, y: hero.y - 16});
+    };
+    // Foresight: each monster's first attack misses.
+    if (src && has(stats, 'foresight') && !src.foreseen) { src.foreseen = true; dodge(); return; }
+    if (src) src.foreseen = true;
     // Evasion: the first hit's chance from monster accuracy against hero evasion, lowered by Exposed
     // and gale. Spells can't be evaded; you dodge them by moving.
     if (!attack.spell && !sure && rng() >= hitChance(ms.accuracy * attack.accuracy, exposedEvasion(stats.evasion * galeFactor(hero.ailments), hero.exposed))) {
         hero.exposed++;
-        arena.tally.dodged++;
-        if (rec) rec.attacksDodged++;
-        gainWard(arena, (stats.gear.wardOnDodge ?? 0) + (stats.gear.wardOnDodgePercent ?? 0) * stats.maxWard);
-        arena.events.push({kind: 'dodge', x: hero.x, y: hero.y - 16});
+        dodge();
         return;
     }
     if (!attack.spell && !sure) hero.exposed = 0;
+    // Dodge chance (Ninja's Shuriken, Never Quite There): a separate roll after evasion. A warned
+    // strike can't be dodged this way either.
+    const dodgeChance = tg(stats, 'dodgeChance') + (has(stats, 'neverThere') ? NEVER_THERE_DODGE : 0);
+    if (!sure && dodgeChance > 0 && rng() < dodgeChance) { dodge(); return; }
+    // Hex and Drinks Strength: the monster hits softer.
+    if (src) damage *= Math.max(0.2, 1 - hexFactor(arena, src)) * (1 - (src.drained ?? 0));
     // Block: only what comes from the front, within BLOCK_ARC of the aim. Blocking stops the damage,
     // not the ailment.
     const front = Math.abs(Math.atan2(Math.sin(angleTo(hero.x, hero.y, fromX, fromY) - hero.aim), Math.cos(angleTo(hero.x, hero.y, fromX, fromY) - hero.aim))) <= BLOCK_ARC;
     const blocked = damage > 0 && front && rng() < stats.blockChance;
     if (rec && damage > 0) rec.incomingHits++;
+    const raw = damage * scale;
     if (blocked) {
         arena.tally.blocked++;
-        gainWard(arena, (stats.gear.wardOnBlock ?? 0) + (stats.gear.wardOnBlockPercent ?? 0) * stats.maxWard);
+        gainWard(arena, tg(stats, 'wardOnBlock') + tg(stats, 'wardOnBlockPercent') * stats.maxWard);
+        const fx = heroFx(arena);
+        // Counterstrike: a free attack for each block. Made to Last: the blow is stored for the next hit.
+        if (sc(stats, 'counterstrike') > 0) fx.counters++;
+        if (has(stats, 'madeToLast')) fx.stored += raw;
+        // Living Bramble: blocked blows come back harder.
+        if (src && has(stats, 'livingBramble')) strikeMonster(arena, src, {physical: BRAMBLE_BLOCK_SHARE * raw});
         if (rec) {
             rec.blocks++;
             const parts: DamageMap = {};
@@ -1019,13 +1306,15 @@ function heroStruck(arena: Arena, attack: Attack, damage: number, fromX: number,
         const {taken, typed} = damageHero(arena, byType, attack.key);
         arena.tally.bulletsTaken++;
         corrodeOnHit(arena);
+        // Living Bramble: the attacker takes part of the blow back.
+        if (src && has(stats, 'livingBramble')) strikeMonster(arena, src, {physical: BRAMBLE_SHARE * raw});
         const by = `${attack.key} ${attack.name} (${attack.pattern})`;
         arena.tally.takenBy[by] = (arena.tally.takenBy[by] ?? 0) + taken;
         arena.events.push({kind: 'heroHit', x: hero.x, y: hero.y - 16, amount: taken, frac: taken / Math.max(1, stats.maxHealth + stats.maxWard)});
         // Elemental damage taken rolls burn, chill and shock against the hero's max life.
         const had = {burns: !!hero.ailments.burns, chill: !!hero.ailments.chill, shock: !!hero.ailments.shock};
-        if (typed.fire || typed.cold || typed.lightning) {
-            inflict(hero.ailments, typed, stats.maxHealth, rng);
+        if ((typed.fire || typed.cold || typed.lightning) && !avoidsAilment(arena)) {
+            inflict(hero.ailments, typed, stats.maxHealth, rng, {effect: -tg(stats, 'reducedAilmentEffectTaken')});
             if (!had.burns && hero.ailments.burns) arena.events.push({kind: 'ailment', x: hero.x, y: hero.y - 30, text: 'Burning', color: '#ff922b'});
             if (!had.chill && hero.ailments.chill) arena.events.push({kind: 'ailment', x: hero.x, y: hero.y - 30, text: 'Chilled', color: '#74c0fc'});
             if (!had.shock && hero.ailments.shock) arena.events.push({kind: 'ailment', x: hero.x, y: hero.y - 30, text: 'Shocked', color: '#ffe066'});
@@ -1043,7 +1332,7 @@ function heroStruck(arena: Arena, attack: Attack, damage: number, fromX: number,
 // Corrosion: a hit taken (not blocked) may add a stack, which lowers evasion, armor, max ward,
 // block and resistances for the rest of the run.
 function corrodeOnHit(arena: Arena) {
-    if (!arena.rules.has('corrosion') || arena.rng() >= corrosionStackChance(arena.stacks.corrosion)) return;
+    if (!arena.rules.has('corrosion') || arena.rng() >= corrosionStackChance(arena.stacks.corrosion) || avoidsAilment(arena)) return;
     arena.stacks.corrosion++;
     arena.stats = corrode(arena.baseStats, arena.stacks.corrosion);
     arena.hero.ward = Math.min(arena.hero.ward, wardCap(arena.stats));
@@ -1057,13 +1346,14 @@ function reflectHit(arena: Arena, dealt: DamageMap, total: number) {
     if (rec) rec.incomingAttacks++;
     if (rng() >= hitChance(stats.accuracy, stats.evasion)) {
         if (rec) rec.attacksDodged++;
-        gainWard(arena, (stats.gear.wardOnDodge ?? 0) + (stats.gear.wardOnDodgePercent ?? 0) * stats.maxWard);
+        heroDodged(arena);
         return;
     }
     if (rec) rec.incomingHits++;
     if (rng() < stats.blockChance) {
         if (rec) rec.blocks++;
-        gainWard(arena, (stats.gear.wardOnBlock ?? 0) + (stats.gear.wardOnBlockPercent ?? 0) * stats.maxWard);
+        gainWard(arena, tg(stats, 'wardOnBlock') + tg(stats, 'wardOnBlockPercent') * stats.maxWard);
+        if (sc(stats, 'counterstrike') > 0) heroFx(arena).counters++;
         return;
     }
     const byType: DamageMap = {};
@@ -1073,7 +1363,7 @@ function reflectHit(arena: Arena, dealt: DamageMap, total: number) {
     for (const [t, v] of Object.entries(dealt) as [DamageType, number][]) { byType[t] = (v ?? 0) * total / sum * REFLECT_SHARE * RULE_HIT_SCALE; any += byType[t]!; }
     if (any <= 0) return;
     const ward = arena.hero.ward;
-    const {taken} = damageHero(arena, byType, REFLECT_SOURCE);
+    const {taken} = damageHero(arena, byType, REFLECT_SOURCE, true);
     arena.tally.takenBy['Reflection'] = (arena.tally.takenBy['Reflection'] ?? 0) + taken;
     if (arena.rec) {
         arena.rec.reflected ??= {hits: 0, taken: 0};
@@ -1099,14 +1389,24 @@ function tickRules(arena: Arena, dt: number) {
         }
     }
     if (arena.stacks.karma > 0 && arena.rules.has('karma')) {
-        const taken = mitigateDamage({physical: KARMA_DPS * arena.stacks.karma * dt}, stats.armor * sunderFactor(hero.ailments), {}, arena.rng);
-        const soak = Math.min(hero.ward, taken);
-        hero.ward -= soak;
-        hero.hp -= taken - soak;
+        const taken = mitigateDamage({physical: KARMA_DPS * arena.stacks.karma * dt}, stats.armor * sunderFactor(hero.ailments), {}, arena.rng) * dotFactor(arena);
+        hero.hp -= soakWard(arena, taken);
         arena.tally.taken += taken;
         arena.tally.takenBy['Karma'] = (arena.tally.takenBy['Karma'] ?? 0) + taken;
         recTaken(arena, {physical: 1}, taken);
-        if (arena.rec) arena.rec.wardAbsorbed += soak;
+        rebirth(arena);
+    }
+    // Titan's Furnace: the hero and every monster burn each second for a share of the hero's max HP
+    // + max ward. The hero's part is cut by fire resistance; ward soaks it first.
+    if (has(stats, 'titansFurnace')) {
+        const pool = FURNACE_SHARE * (stats.maxHealth + stats.maxWard) * dt;
+        const self = pool * (1 - (stats.resist.fire ?? 0)) * (1 - tg(stats, 'lessElementalDamageTaken')) * dotFactor(arena);
+        hero.hp -= soakWard(arena, self);
+        arena.tally.taken += self;
+        recTaken(arena, {fire: 1}, self);
+        if (arena.rec) arena.rec.preventedResist += Math.max(0, pool - self);
+        rebirth(arena);
+        for (const m of arena.monsters) if (m.hp > 0) strikeMonster(arena, m, {fire: pool});
     }
 }
 
@@ -1418,7 +1718,7 @@ function tickMonster(arena: Arena, m: MonsterBody, dt: number) {
         if (b && (b.t -= dt) <= 0) delete m[k];
     }
     // Burn ticks (through shock and guard).
-    const burn = tickAilments(m.ailments, dt);
+    const burn = tickAilments(m.ailments, dt, has(arena.stats, 'swarmVenom') ? VENOM_STACKS : 1);
     if (burn > 0) {
         arena.tally.dealt += hurtMonster(arena, m, burn);
         if (m.hp <= 0) { arena.events.push({kind: 'kill', x: m.x, y: m.y}); return; }
@@ -1564,14 +1864,16 @@ function tickEmitters(arena: Arena, dt: number) {
 
 // The hero's own ailments: burn and bleed tick (through shock), the rest wear off.
 function tickHeroAilments(arena: Arena, dt: number) {
-    const {hero} = arena;
-    const more = shockFactor(hero.ailments);
-    const burn = tickAilments(hero.ailments, dt) * more, bleed = tickBleed(hero.ailments, dt) * more;
+    const {hero, stats} = arena;
+    // Burns and bleeds, through shock and the damage-over-time reductions; ward soaks them first.
+    const more = shockFactor(hero.ailments) * dotFactor(arena);
+    const burn = tickAilments(hero.ailments, dt) * more * (1 - tg(stats, 'lessElementalDamageTaken')), bleed = tickBleed(hero.ailments, dt) * more;
     const dot = burn + bleed;
     if (dot > 0) {
-        hero.hp -= dot;
+        hero.hp -= soakWard(arena, dot);
         arena.tally.taken += dot;
         recTaken(arena, {fire: burn, physical: bleed}, dot);
+        rebirth(arena);
     }
 }
 
@@ -1614,15 +1916,33 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
         const room = recRoom(arena);
         if (room) room.seconds += dt;
     }
-    // Shoot. Each strike sets its own cooldown; dual wielding alternates.
+    // Running effects: rage drains, Tailwind's dodges wear off, Blood pact's healing flows.
+    const fx = heroFx(arena);
+    if (fx.rage) fx.rage *= Math.exp(-dt / RAMPAGE_DRAIN);
+    if (fx.tailwind.length) fx.tailwind = fx.tailwind.filter(at => arena.clock - at <= TAILWIND_SECONDS);
+    if (fx.leech.length) {
+        let leech = 0, onHit = 0;
+        for (const part of fx.leech) { const flow = part.perSecond * Math.min(dt, part.left); if (part.onHit) onHit += flow; else leech += flow; part.left -= dt; }
+        const healedLeech = healHero(arena, leech, true), healedOnHit = healHero(arena, onHit);
+        if (rec) { rec.healed.leech += healedLeech; rec.healed.onHit += healedOnHit; }
+        fx.leech = fx.leech.filter(part => part.left > 0);
+    }
+    // Shoot. Each strike sets its own cooldown; dual wielding alternates. Rampage, Tailwind and
+    // Rising Will speed it up.
     hero.cooldown -= dt * slow;
     if (input.fire && hero.cooldown <= 0) {
         const s = arena.strikes[hero.strike % arena.strikes.length];
         fire(arena);
-        hero.cooldown += 1 / Math.max(0.1, s.attacksPerSecond);
+        hero.cooldown += 1 / Math.max(0.1, s.attacksPerSecond * heroPace(arena).speed);
         hero.strike = (hero.strike + 1) % arena.strikes.length;
     }
     if (hero.cooldown < 0) hero.cooldown = 0;
+    // Free attacks, fired at the aim: Counterstrike for each block, The Hive Answers for each dodge.
+    if (arena.monsters.some(m => m.hp > 0)) {
+        while (fx.counters > 0) { fx.counters--; fire(arena, COUNTER_DAMAGE * sc(stats, 'counterstrike')); hero.strike = (hero.strike + 1) % arena.strikes.length; }
+        while (fx.hive > 0) { fx.hive--; fire(arena, HIVE_DAMAGE); hero.strike = (hero.strike + 1) % arena.strikes.length; }
+    }
+    fx.counters = fx.hive = 0;
     // Hero shots.
     for (const s of arena.shots) {
         const w = WEAPONS[s.kind];
@@ -1645,7 +1965,7 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
         for (const m of arena.monsters) {
             if (m.hp <= 0 || s.hit.includes(m.id) || dist(m.x, m.y, s.x, s.y) >= m.radius + s.radius) continue;
             if (w.explode) { s.range = 0; break; }
-            shotLands(arena, m, s.strike, s.share);
+            shotLands(arena, m, s.strike, s.share, s, !s.hit.length);
             s.hit.push(m.id);
             if (s.seek === undefined) fork(arena, s, m);
             if (!w.pierce || s.seek !== undefined) { s.range = 0; break; }
@@ -1653,7 +1973,8 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
         // Staff orbs burst on contact or at the end of their flight.
         if (w.explode && s.range <= 0) {
             arena.flashes.push({kind: 'burst', x: s.x, y: s.y, radius: w.explode, color: 'rgba(200,170,255,0.7)', t: 0.2, max: 0.2});
-            for (const m of arena.monsters) if (m.hp > 0 && dist(m.x, m.y, s.x, s.y) < w.explode + m.radius && sightClear(arena, s.x, s.y, m.x, m.y)) shotLands(arena, m, s.strike, s.share);
+            let first = true;
+            for (const m of arena.monsters) if (m.hp > 0 && dist(m.x, m.y, s.x, s.y) < w.explode + m.radius && sightClear(arena, s.x, s.y, m.x, m.y)) { shotLands(arena, m, s.strike, s.share, s, first); first = false; }
         }
     }
     arena.shots = arena.shots.filter(s => s.range > 0);
