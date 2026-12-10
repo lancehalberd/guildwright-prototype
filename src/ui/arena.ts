@@ -11,6 +11,7 @@
 import {isSfxOn, setSfxOn, sfxGain} from './music';
 import {monsters, quests} from '../data/quests';
 import {drainArenaEvents, GAP, gapCenter, gapRect, ROOM_SIZE, WALL, HERO_RADIUS, nearestMonster, TEST_WEAPONS, TICK, type Arena, type ArenaInput, type Bullet, type Shot, type TestWeapon} from '../action/sim';
+import {heroRaid, raidSecondsLeft, setRaidHand} from '../engine/raids';
 import {abandonRun, BAG_RADIUS, canRunForReal, createRun, drainRunLoot, drainRunNotes, EXTRA_NAME, jumpToRoom, stepRun, type Haul, type RiftRun} from '../action/run';
 import {ruleInfo} from '../engine/rules';
 import {challengeKeys, getAutoRecoverBudget, getRecoverCost, recoverInstantly} from '../engine/runner';
@@ -276,6 +277,11 @@ export function arenaRunOpen(): boolean { return !!open && runOpen; }
 // The hero and quest of the run that's open, if any.
 export function arenaRun(): {hero: Adventurer, questKey: string} | null { return arenaRunOpen() && runHero ? {hero: runHero, questKey: runQuest} : null; }
 export function setArenaShown(on: boolean) { shown = on; }
+// Closes whatever room is up (a raid's room steps its hero back to the auto-battle).
+export function closeArena() { open?.(); }
+// The raid whose room is up, if any.
+let runRaid: string | undefined;
+export const arenaRaid = () => arenaRunOpen() ? runRaid : undefined;
 // Whether the open run's room holds a boss (for the music).
 let bossRoom = false;
 export const arenaBossRoom = () => arenaRunOpen() && bossRoom;
@@ -305,7 +311,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     // panel covers the whole room (phones). A click or tap on the room lets go.
     let away = held0;
     let held: '' | 'dialog' | 'covered' | 'away' | 'hidden' = '';
-    runOpen = !!fixed; shown = true; runHero = fixed ? hero : null; runQuest = fixed?.questKey ?? '';
+    runOpen = !!fixed; shown = true; runHero = fixed ? hero : null; runQuest = fixed?.questKey ?? ''; runRaid = fixed?.raid;
     let wasShown = true;
     let weapon: TestWeapon | undefined;
     let gear = 1;
@@ -407,7 +413,8 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             ...(fixed ? [] : [questSelect, roomSelect, dangerSelect, weaponSelect, gearSelect, realLabel]),
             fireBtn, schemeBtn, soundBtn, pauseBtn,
             fixed ? null : btn('Restart', 'Start the room again', () => restart()),
-            fixed ? btn('Abandon run', 'Head home now: everything earned so far is kept', () => abandon()) : btn('Close', 'Close the test room', () => close()),
+            fixed?.raid ? btn('Step back', 'Leave the room: the hero fights on in the auto-battle', () => abandon())
+                : fixed ? btn('Abandon run', 'Head home now: everything earned so far is kept', () => abandon()) : btn('Close', 'Close the test room', () => close()),
             detailsBtn,
         ),
         detailsEl,
@@ -462,6 +469,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         syncStrip(true);
     }
     function syncStrip(force = false) {
+        if (run.raid) { syncRaidStrip(force); return; }
         const last = quest.encounters.length - 1;
         const cleared = (i: number) => i < run.room || i === run.room && (run.extra !== null || arena.result === 'won');
         const extras = [...(run.extra ? [run.extra] : []), ...run.extras];
@@ -504,6 +512,24 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             h('div', {class: 'muted small'}, `This room: ${tallyText(arena.tally)}`),
             h('div', {class: 'muted small'}, `This run: ${tallyText(total)}`),
         ].filter((el): el is HTMLElement => !!el));
+    }
+
+    // A raid's room: the boss's shared life and the attempt's clock instead of rooms and loot.
+    function syncRaidStrip(force: boolean) {
+        const left = Math.ceil(raidSecondsLeft(state, run.raid!));
+        const boss = arena.monsters.find(m => m.boss);
+        const life = boss ? Math.max(0, boss.hp) / boss.maxHp : 0;
+        const member = heroRaid(state, hero.id);
+        const key = [Math.floor(life * 1000), left, member?.attempt.line.length, member?.attempt.queue.length, member?.attempt.down.length].join('|');
+        if (key === stripKey && !force) return;
+        stripKey = key;
+        track.hidden = true;
+        rulesEl.hidden = true;
+        detailsBtn.hidden = true;
+        detailsEl.hidden = true;
+        const a = member?.attempt;
+        gainsEl.textContent = `${(life * 100).toFixed(1)}% life left · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left`
+            + (a ? ` · ${a.line.length - 1} beside you, ${a.queue.length} waiting, ${a.down.length} recovering` : '');
     }
 
     function restart() {
@@ -1086,6 +1112,9 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         if (shown && !wasShown) { away = false; fit(); }
         wasShown = shown;
         bossRoom = arena.monsters.some(m => m.boss);
+        // A raid's hero is the player's only while the room is up and running; otherwise the
+        // auto-battle fights for them.
+        if (run.raid) setRaidHand(shown && !paused && !document.hidden && run.result === 'running' && !dialogUp() ? hero.id : null);
         held = !shown ? 'hidden' : dialogUp() ? 'dialog' : covered() ? 'covered' : away ? 'away' : '';
         if (held) { releaseKeys(); stick = null; }
         // The map in the room's place; on a phone an open panel fills the screen over the (paused) room.
@@ -1117,8 +1146,9 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             shake = Math.max(0, shake - dt); if (!shake) shakeMag = 0;
             flash = Math.max(0, flash - dt * 2.2);
             floaters = floaters.filter(f => f.life > 0);
-            // A clear goes straight back to the guild; a defeat or a return shows the end box.
-            if (wasRunning && run.result === 'cleared') { close(); return; }
+            // A clear goes straight back to the guild; a defeat or a return shows the end box. A
+            // raid's room closes on any end (the raid view takes over).
+            if (wasRunning && (run.result === 'cleared' || run.raid && run.result !== 'running')) { close(); return; }
             if (wasRunning && run.result !== 'running') showEnd();
         }
         draw();
@@ -1148,6 +1178,8 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         if (!open) return;
         open = null;
         runOpen = false; shown = true; runHero = null;
+        if (run.raid) setRaidHand(null);
+        runRaid = undefined;
         cancelAnimationFrame(frame);
         window.removeEventListener('keydown', onKey, true);
         window.removeEventListener('keyup', onKey, true);

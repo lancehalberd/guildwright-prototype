@@ -16,7 +16,7 @@ import {BOLT_CRIT_LEVELS, BOLT_EVERY, BRAMBLE_BLOCK_SHARE, BRAMBLE_SHARE, CAPACI
 import {activeRules, corrode, corrosionFactor, corrosionStackChance, erode, erosionStacks, KARMA_DPS, REFLECT_SHARE} from './rules';
 import {raidList, raidOfQuest, raids, raidStorm} from '../data/raids';
 import {questPrestigeScale, raidPrestigeScale} from './prestige';
-import {heroRaid, raidNow, tickRaidsAfter, tickRaidsBefore} from './raids';
+import {heroRaid, raidHand, raidNow, tickRaidsAfter, tickRaidsBefore} from './raids';
 // The takenBy key for reflected damage (monster keys never start with a colon).
 export const REFLECT_SOURCE = ':reflect';
 import {levelUpRestock} from './shop';
@@ -1902,6 +1902,8 @@ function tickRaidHero(state: GameState, adventurer: Adventurer, dt: number, rng:
         return;
     }
     if (activity.kind === 'fighting') {
+        // Played by hand in a Rift Walk room: the room fights for them.
+        if (raidHand() === adventurer.id) return;
         activity.monsters = member.attempt.monsters;
         activity.adds = member.attempt.adds;
         tickFight(state, adventurer, dt, rng);

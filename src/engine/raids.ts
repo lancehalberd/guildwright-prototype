@@ -21,6 +21,13 @@ import type {Adventurer, CraftedItem, GameState, MonsterState, RaidAttempt, Raid
 // out of it. When the attempt ends (a kill, or the time limit), everyone goes back to the quest they
 // were on before.
 
+// Rift Walk worlds: the hero the player is steering in a raid's room (action/run.ts createRaidRun),
+// or null. Set by the view each frame it's up and running; while it's set, that hero stands at the
+// front of the line and the auto-battle leaves them to the player.
+let handHero: string | null = null;
+export function setRaidHand(id: string | null) { handHero = id; }
+export function raidHand(): string | null { return handHero; }
+
 // The raid clock: raids ignore the game speed (see tick in runner.ts).
 export function raidNow(state: GameState): number {
     return state.raidTime ??= state.time;
@@ -229,10 +236,14 @@ export function tickRaidsBefore(state: GameState, dt: number, rng: Rng) {
                 cast(state, attempt, 'Deep Frenzy', 'rally', true);
             }
         }
-        // Adds attack a hero of their own, picked at random from the line.
+        // The hero played by hand leads the line (the boss's own attacks are theirs, in the room).
+        if (handHero && attempt.line.includes(handHero) && attempt.line[0] !== handHero) attempt.line = [handHero, ...attempt.line.filter(id => id !== handHero)];
+        // Adds attack a hero of their own, picked at random from the line (not the one played by
+        // hand, whose room has only the boss, while anyone else stands in it).
+        const targets = attempt.line.length > 1 ? attempt.line.filter(id => id !== handHero) : attempt.line;
         for (const m of attempt.monsters) {
             if (m.key === def.boss) continue;
-            if (!m.target || !attempt.line.includes(m.target)) m.target = attempt.line[Math.floor(rng() * attempt.line.length)];
+            if (!m.target || !targets.includes(m.target)) m.target = targets[Math.floor(rng() * targets.length)];
         }
         def.abilities.forEach((ability, i) => {
             if (attempt.clock < attempt.next[i]) return;

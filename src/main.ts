@@ -3,7 +3,7 @@ import {getMusicVolume, getSfxVolume, isMusicOn, isMuted, isSfxOn, setMusicOn, s
 import {isPremium, materialOrder, premiumBonus, requireMaterial} from './data/materials';
 import {applyWorld, switchWorld, worldGateShown, worldIndex, type NewWorldOptions} from './engine/worlds';
 import {setRunLauncher, setWorldSwitcher} from './ui/panels';
-import {resumeRun, startQuestRun} from './action/run';
+import {createRaidRun, resumeRun, startQuestRun} from './action/run';
 import {classes, endlessKey, questHiddenOnMap, questOrder, questShape, quests, unlockKeys, unlockMet, unlockQuestNames} from './data/quests';
 import {devDrop, devPremiumDrop, getAutoRecoverBudget, getRecoverCost, recoverInstantly, drainCombatEvents, drainPortalEvents, pendingExtraFight, drainContractEvents, drainDropEvents, hasPendingCombatEvents, setLeaveGate, tick, TICK_SECONDS} from './engine/runner';
 import {ensureGuildContracts, ensurePersonalContract} from './engine/contracts';
@@ -32,7 +32,7 @@ import {installTextures} from './ui/textures';
 import {guildHallSizes} from './ui/guildSizes';
 import {decoUrl, GROUND, mapGroundUrl, MOUNTAINS, BUSHES, ROCKS, SEA_X, siteArtUrl, SMALL, TREES} from './ui/mapArt';
 import {openCodex} from './ui/codex';
-import {arenaBossRoom, arenaOpen, arenaRun, arenaRunOpen, openArena, setArenaShown, setShowHitboxes, showHitboxes} from './ui/arena';
+import {arenaBossRoom, arenaOpen, arenaRaid, arenaRun, arenaRunOpen, closeArena, openArena, setArenaShown, setShowHitboxes, showHitboxes} from './ui/arena';
 import {revealCodex, syncCodex} from './engine/codex';
 import {activityText, clearFlag, currentRoom, heroCleared, clock, contractsOpen, selectHero, openGuildSection, renderBenchCompare, renderBenchPanel, renderGearPanel, renderPanel, renderPickerPanel, renderRecapPanel, renderRunPanel, renderRunStrip, renderStarterPick, type Ctx, type UiState} from './ui/panels';
 
@@ -1902,6 +1902,34 @@ function runToShow(hero: Adventurer): boolean {
     return !!hero.run && (!!hero.assignment || hero.activity.kind === 'resting' || hero.activity.kind === 'expedition');
 }
 
+// Rift Walk worlds: a raid's battle view, for a hero fighting in its line, is a room played by hand
+// (action/run.ts createRaidRun). Picking another hero in the line moves the room to them; picking
+// one waiting or recovering hands the room back to the auto-battle and shows the raid as usual. The
+// room waits while a quest run's room is open (one room at a time).
+function syncRaidRoom() {
+    const raidRoom = arenaRaid();
+    if (raidRoom === undefined && arenaRunOpen()) return;
+    const hero = state.adventurers.find(a => a.id === ui.hero) ?? state.adventurers[0];
+    const member = hero && state.riftWalk && ui.view === 'battle' ? heroRaid(state, hero.id) : undefined;
+    const fighting = !!member && member.attempt.line.includes(hero!.id) && hero!.activity.kind === 'fighting';
+    if (raidRoom !== undefined && (!fighting || arenaRun()?.hero.id !== hero!.id)) closeArena();
+    if (!fighting || arenaOpen()) return;
+    const run = createRaidRun(state, hero!, member!.def.key);
+    if (!run) return;
+    openArena(state, hero!, () => {
+        const m = heroRaid(state, hero!.id);
+        if (run.result === 'lost' && m?.attempt.line.length) {
+            // Down: on to whoever leads the line now.
+            selectHero(ui, m.attempt.line[0]);
+        } else if (run.result === 'returned' && m) {
+            // Stepped back: the hero fights on in the auto-battle; the raid shows as usual.
+            ui.view = 'map';
+        }
+        saveGame(state);
+        renderAll();
+    }, run, world);
+}
+
 // On a quest: an auto-battle run, or the Rift Walk run that's open.
 function onQuest(hero: Adventurer): boolean {
     return !!(hero.run && hero.assignment) || hero.activity.kind === 'rift' || arenaRun()?.hero.id === hero.id;
@@ -1909,9 +1937,10 @@ function onQuest(hero: Adventurer): boolean {
 
 function renderAll() {
     document.body.classList.toggle('no-item-icons', !!ui.hideItemIcons);
+    syncRaidRoom();
     // A Rift Walk run stands in for the battle view: the map in its place pauses it. It's that
     // hero's battle view only: with another hero selected, the map shows (and the run waits).
-    if (arenaRunOpen() && ui.view === 'battle' && arenaRun()?.hero.id !== (ui.hero ?? state.adventurers[0]?.id)) ui.view = 'map';
+    if (arenaRunOpen() && !arenaRaid() && ui.view === 'battle' && arenaRun()?.hero.id !== (ui.hero ?? state.adventurers[0]?.id)) ui.view = 'map';
     if (arenaRunOpen()) setArenaShown(ui.view === 'battle');
     renderHud();
     updateMap();

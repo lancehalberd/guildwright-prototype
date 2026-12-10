@@ -20,8 +20,10 @@ import {recordHandClear} from '../engine/expeditions';
 import {challengeKeys, completeClear, encounterLineup, gainXp, getEntryFee, getModifierDefs, getRewardBonuses, runOutcome, startRest, winBoss, winRite} from '../engine/runner';
 import {monsters} from '../data/quests';
 import {addLog, addMaterial, getActiveModifiers, getQuestProgress} from '../engine/state';
+import {heroRaid, raidBoss} from '../engine/raids';
+import {raidQuestKey} from '../data/raids';
 import {getCachedStats} from '../engine/stats';
-import type {Adventurer, GameState, PoolEntry, RewardBonuses, Tier} from '../engine/types';
+import type {Adventurer, GameState, PoolEntry, RaidHit, RewardBonuses, Tier} from '../engine/types';
 import {createArena, gapCenter, gapRect, type Gap, type Rect, heroStrikes, openGap, HERO_RADIUS, stepArena, TICK, type Arena, type ArenaInput, type ArenaOptions, type RuleStacks, type TestWeapon} from './sim';
 
 export interface Loot {
@@ -70,6 +72,10 @@ export interface RiftRun {
     // The door's zone spans the whole opening (its gap, reaching DOOR_DEPTH into the room).
     door: {x: number, y: number, armed: boolean, zone: Rect} | null
     result: 'running' | 'cleared' | 'returned' | 'lost'
+    // A raid fought by hand (see createRaidRun): the raid's key, and the boss's life as the room last
+    // saw it, so what the hero took off it goes to the attempt's shared boss.
+    raid?: string
+    raidHp?: number
     // Practice loadout (never on a real run).
     weapon?: TestWeapon
     gear?: number
@@ -427,8 +433,91 @@ function nextRoom(run: RiftRun) {
     run.notes.push(`Room ${run.room + 1}`);
 }
 
+// A raid by hand (Rift Walk worlds): the hero steps into the attempt's room against its boss, as the
+// front of the line. The attempt stays the raid engine's (engine/raids.ts): its clock, its line and
+// queue, its shared boss life, its abilities and its rewards. The rest of the line fights on in the
+// auto-battle beside the hero; while the room is up the boss's own attacks come at the hero as
+// patterns, and the raid-wide abilities that reach them land as telegraphed strikes on them.
+export function createRaidRun(state: GameState, hero: Adventurer, raidKey: string): RiftRun | null {
+    const member = heroRaid(state, hero.id);
+    const boss = member && raidBoss(member.attempt, member.def);
+    if (!member || member.def.key !== raidKey || !boss || !member.attempt.line.includes(hero.id)) return null;
+    const questKey = raidQuestKey(raidKey);
+    const quest = quests[questKey];
+    const room = quest.encounters.length - 1;
+    const seed = Date.now() % 1e9;
+    const run: RiftRun = {
+        state, hero, questKey, room, danger: 1, real: true, seed, modifiers: [], fightKeys: [], stacks: {corrosion: 0, karma: 0}, extras: [], extra: null,
+        bonuses: getRewardBonuses(quest, []),
+        arena: createArena(state, hero, questKey, room, {seed, hp: Math.max(1, hero.hp), ward: hero.ward, lineup: [member.def.boss], solo: true}),
+        earned: emptyHaul(), bags: [], roomDrops: 0, door: null, result: 'running', clock: 0, notes: [], looted: [], dropped: [], picked: [],
+        raid: raidKey,
+    };
+    syncRaidBoss(run);
+    return run;
+}
+
+// The room's boss carries the attempt's boss's life: what the hero took off since the last step goes
+// to the attempt, and what the rest of the line took comes back.
+function syncRaidBoss(run: RiftRun) {
+    const member = heroRaid(run.state, run.hero.id);
+    const boss = member && raidBoss(member.attempt, member.def);
+    const body = run.arena.monsters.find(m => m.boss);
+    if (!boss) return;
+    // Felled in the room: the blow takes what life it had left.
+    if (!body) { if (run.raidHp) boss.hp -= run.raidHp; run.raidHp = 0; return; }
+    if (run.raidHp !== undefined) boss.hp -= Math.max(0, run.raidHp - body.hp);
+    body.maxHp = boss.maxHp;
+    body.hp = Math.max(0, boss.hp);
+    run.raidHp = body.hp;
+}
+
+// A raid-wide ability that reached the hero: a telegraphed strike where they stand, sized as the
+// auto-battle sizes it (a multiple of one of the boss's hits).
+function raidStrike(run: RiftRun, hit: RaidHit) {
+    const {arena} = run;
+    const body = arena.monsters.find(m => m.boss);
+    const base = body && arena.monsterStats[body.key]?.plan.regular[0];
+    if (!body || !base) return;
+    const attack = {...base, name: hit.name, spell: !!hit.spell, types: hit.type ? {[hit.type]: 1} : base.types, applies: hit.applies, turnDamage: base.turnDamage * hit.damage};
+    arena.hazards.push({kind: 'circle', x: arena.hero.x, y: arena.hero.y, x2: arena.hero.x, y2: arena.hero.y, radius: 80, warn: 1, maxWarn: 1, linger: 0, tick: 0,
+        damage: base.turnDamage * hit.damage, attack, from: body.id});
+    run.notes.push(hit.name);
+}
+
+function stepRaid(run: RiftRun, input: ArenaInput, dt: number) {
+    const {state, hero, arena} = run;
+    const member = heroRaid(state, hero.id);
+    // The attempt ended (a kill, the time limit, a retreat) or the hero left its line.
+    if (!member || member.def.key !== run.raid || !member.attempt.line.includes(hero.id) || hero.activity.kind !== 'fighting') {
+        // Gone with the boss's last life: the kill. Otherwise the hero simply steps back.
+        run.result = !member && (run.raidHp ?? 1) <= 0 ? 'cleared' : 'returned';
+        return;
+    }
+    const a = hero.activity;
+    // The auto-battle may have fought for them while the room was away: carry on from there.
+    arena.hero.hp = Math.min(arena.stats.maxHealth, hero.hp);
+    arena.hero.ward = Math.min(arena.stats.maxWard, hero.ward ?? 0);
+    for (const hit of a.incoming?.splice(0) ?? []) raidStrike(run, hit);
+    syncRaidBoss(run);
+    stepArena(arena, input, dt);
+    run.clock += dt;
+    // Raids pay at the kill, for the whole attempt: nothing per monster.
+    arena.kills = [];
+    syncRaidBoss(run);
+    hero.hp = Math.max(0, arena.hero.hp);
+    hero.ward = arena.hero.ward;
+    if (arena.result === 'lost') {
+        // Down, as in the auto-battle: the raid moves them out of the line to recover.
+        run.result = 'lost';
+        hero.hp = 0;
+        startRest(state, hero, run.questKey, true);
+    }
+}
+
 export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
     if (run.result !== 'running') return;
+    if (run.raid) { stepRaid(run, input, dt); return; }
     const {arena} = run;
     const wasFighting = arena.result === 'fighting';
     stepArena(arena, input, dt);
