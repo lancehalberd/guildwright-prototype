@@ -15,7 +15,7 @@ import {cursePremium} from '../data/passives';
 import {encounterPower, questXpLevel, quests, xpMultiplier} from '../data/quests';
 import {trophyGoldXp, trophyTotal} from '../data/trophies';
 import {bossAmbitionFor} from '../engine/ambitions';
-import {activeRules, corrode} from '../engine/rules';
+import {activeRules, corrode, erode, erosionStacks} from '../engine/rules';
 import {recordHandClear} from '../engine/expeditions';
 import {challengeKeys, completeClear, encounterLineup, gainXp, getEntryFee, getModifierDefs, getRewardBonuses, runOutcome, startRest, winBoss, winRite} from '../engine/runner';
 import {monsters} from '../data/quests';
@@ -76,6 +76,8 @@ export interface RiftRun {
     // saw it, so what the hero took off it goes to the attempt's shared boss.
     raid?: string
     raidHp?: number
+    // Erosion stacks the room's stats carry.
+    erosion?: number
     // Practice loadout (never on a real run).
     weapon?: TestWeapon
     gear?: number
@@ -499,6 +501,16 @@ function stepRaid(run: RiftRun, input: ArenaInput, dt: number) {
     arena.hero.hp = Math.min(arena.stats.maxHealth, hero.hp);
     arena.hero.ward = Math.min(arena.stats.maxWard, hero.ward ?? 0);
     for (const hit of a.incoming?.splice(0) ?? []) raidStrike(run, hit);
+    // Erosion, as in the auto-battle: a stack every EROSION_EVERY seconds of the hero's time in the
+    // fight (their fight clock, kept here while the room fights for them).
+    a.clock = (a.clock ?? 0) + dt;
+    const stacks = erosionStacks(a.clock);
+    if (stacks !== run.erosion) {
+        run.erosion = stacks;
+        arena.stats = erode(corrode(arena.baseStats, arena.stacks.corrosion), stacks);
+        arena.hero.hp = Math.min(arena.hero.hp, arena.stats.maxHealth);
+        arena.hero.ward = Math.min(arena.hero.ward, arena.stats.maxWard);
+    }
     syncRaidBoss(run);
     stepArena(arena, input, dt);
     run.clock += dt;

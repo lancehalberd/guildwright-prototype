@@ -13,7 +13,7 @@ import {monsters, quests} from '../data/quests';
 import {drainArenaEvents, GAP, gapCenter, gapRect, ROOM_SIZE, WALL, HERO_RADIUS, nearestMonster, TEST_WEAPONS, TICK, type Arena, type ArenaInput, type Bullet, type Shot, type TestWeapon} from '../action/sim';
 import {heroRaid, raidSecondsLeft, setRaidHand} from '../engine/raids';
 import {abandonRun, BAG_RADIUS, canRunForReal, createRun, drainRunLoot, drainRunNotes, EXTRA_NAME, jumpToRoom, stepRun, type Haul, type RiftRun} from '../action/run';
-import {ruleInfo} from '../engine/rules';
+import {erosionFactor, ruleInfo} from '../engine/rules';
 import {challengeKeys, getAutoRecoverBudget, getRecoverCost, recoverInstantly} from '../engine/runner';
 import {getActiveModifiers, isDebugMode} from '../engine/state';
 import {requireMaterial} from '../data/materials';
@@ -520,7 +520,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         const boss = arena.monsters.find(m => m.boss);
         const life = boss ? Math.max(0, boss.hp) / boss.maxHp : 0;
         const member = heroRaid(state, hero.id);
-        const key = [Math.floor(life * 1000), left, member?.attempt.line.length, member?.attempt.queue.length, member?.attempt.down.length].join('|');
+        const key = [Math.floor(life * 1000), left, run.erosion, member?.attempt.line.length, member?.attempt.queue.length, member?.attempt.down.length].join('|');
         if (key === stripKey && !force) return;
         stripKey = key;
         track.hidden = true;
@@ -529,6 +529,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         detailsEl.hidden = true;
         const a = member?.attempt;
         gainsEl.textContent = `${(life * 100).toFixed(1)}% life left · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left`
+            + (run.erosion ? ` · Erosion ${run.erosion} (-${Math.round(100 * (1 - erosionFactor(run.erosion)))}% defenses)` : '')
             + (a ? ` · ${a.line.length - 1} beside you, ${a.queue.length} waiting, ${a.down.length} recovering` : '');
     }
 

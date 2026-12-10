@@ -1906,7 +1906,22 @@ function runToShow(hero: Adventurer): boolean {
 // (action/run.ts createRaidRun). Picking another hero in the line moves the room to them; picking
 // one waiting or recovering hands the room back to the auto-battle and shows the raid as usual. The
 // room waits while a quest run's room is open (one room at a time).
+// Set when the hero in a raid's room falls: the room goes to whoever leads the line next, once the
+// raid has stepped them in.
+let raidFollow: string | null = null;
 function syncRaidRoom() {
+    if (raidFollow) {
+        const attempt = state.raids?.[raidFollow]?.attempt;
+        const next = attempt && state.adventurers.find(a => a.id === attempt.line.find(id => state.adventurers.find(x => x.id === id)?.activity.kind === 'fighting'));
+        if (!attempt || !state.riftWalk) raidFollow = null;
+        else if (next) {
+            raidFollow = null;
+            selectHero(ui, next.id);
+            ui.view = 'battle';
+            renderAll();
+            return;
+        }
+    }
     const raidRoom = arenaRaid();
     if (raidRoom === undefined && arenaRunOpen()) return;
     const hero = state.adventurers.find(a => a.id === ui.hero) ?? state.adventurers[0];
@@ -1918,9 +1933,9 @@ function syncRaidRoom() {
     if (!run) return;
     openArena(state, hero!, () => {
         const m = heroRaid(state, hero!.id);
-        if (run.result === 'lost' && m?.attempt.line.length) {
-            // Down: on to whoever leads the line now.
-            selectHero(ui, m.attempt.line[0]);
+        if (run.result === 'lost' && m) {
+            // Down: on to whoever leads the line next (the raid steps them in on its next tick).
+            raidFollow = m.def.key;
         } else if (run.result === 'returned' && m) {
             // Stepped back: the hero fights on in the auto-battle; the raid shows as usual.
             ui.view = 'map';
@@ -2798,6 +2813,8 @@ function frame(now: number) {
     requestAnimationFrame(frame);
 }
 function frameStep(now: number) {
+    // A raid's room follows the line as heroes fall and step in.
+    if (raidFollow) syncRaidRoom();
     // Clamp long gaps (a hidden tab) so the game never fast-forwards. There is no offline progress.
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
