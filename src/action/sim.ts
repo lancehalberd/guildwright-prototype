@@ -281,6 +281,8 @@ export interface Hazard {
     // Whether going off hurts whoever stands in it. A bullet nova's zone only marks where the
     // bullets start; it does not hurt by itself.
     strike?: boolean
+    // A beam from the monster itself: it holds still while it warns, and the beam is gone if it falls first.
+    beam?: boolean
 }
 
 // Effects with no rules, for the view: cleaves, bursts, zone flashes, casts.
@@ -1418,7 +1420,7 @@ function hazard(arena: Arena, m: MonsterBody, attack: Attack, h: Partial<Hazard>
 // A line zone from the monster through a point, to the edge of the room.
 function lineZone(arena: Arena, m: MonsterBody, attack: Attack, angle: number, warn: number) {
     const len = 1200;
-    hazard(arena, m, attack, {kind: 'line', x: m.x, y: m.y, x2: m.x + Math.cos(angle) * len, y2: m.y + Math.sin(angle) * len, radius: 11, warn});
+    hazard(arena, m, attack, {kind: 'line', x: m.x, y: m.y, x2: m.x + Math.cos(angle) * len, y2: m.y + Math.sin(angle) * len, radius: 11, warn, beam: true});
 }
 
 // Where the hero will be when a bullet of this speed gets there, if they keep moving: `lead` 0 aims
@@ -1730,7 +1732,9 @@ function tickMonster(arena: Arena, m: MonsterBody, dt: number) {
         if (m.x < 50) vx += 1; if (m.x > arena.w - 50) vx -= 1;
         if (m.y < 50) vy += 1; if (m.y > arena.h - 50) vy -= 1;
         const len = Math.hypot(vx, vy);
-        if (len > 0) { m.x += vx / Math.max(1, len) * speed * dt; m.y += vy / Math.max(1, len) * speed * dt; }
+        // Charging a beam from itself: it stands still until the beam goes off.
+        const beaming = arena.hazards.some(h => h.beam && h.from === m.id && h.warn > 0);
+        if (len > 0 && !beaming) { m.x += vx / Math.max(1, len) * speed * dt; m.y += vy / Math.max(1, len) * speed * dt; }
         // Abilities first, each on its own cooldown, staggered within the pack.
         let used = false;
         for (let i = 0; i < plan.abilities.length; i++) {
@@ -1803,6 +1807,8 @@ function segDist(px: number, py: number, h: Hazard): number {
 
 function tickHazards(arena: Arena, dt: number) {
     const {hero} = arena;
+    // A beam whose monster fell before it went off is gone.
+    arena.hazards = arena.hazards.filter(h => !h.beam || h.warn <= 0 || arena.monsters.some(m => m.id === h.from && m.hp > 0));
     for (const h of arena.hazards) {
         const inside = h.kind === 'circle' ? dist(hero.x, hero.y, h.x, h.y) < h.radius + HERO_RADIUS * 0.5 : segDist(hero.x, hero.y, h) < h.radius + HERO_RADIUS * 0.5;
         if (h.warn > 0) {
