@@ -1,9 +1,9 @@
 // Rift Walk Expeditions: an idle hero repeats one of their own recent hand clears. Each hero keeps
 // a run book of their RUN_BOOK_SIZE most recent hand clears, one entry per quest and modifier set,
-// with the fastest time and the gear power they wore. An Expedition takes EXPEDITION_TIME times that
+// with the fastest time (and the gear power they wore, kept for the record only). An Expedition takes EXPEDITION_TIME times that
 // time, pays the entry fee, and grants each room's rewards (the auto-battle's per-encounter rolls,
 // modifier bonuses included) at every 1/12 of the run. Nothing can fail. It repeats until recalled,
-// or until the fee can't be paid or the hero wears less gear power than the clear needed.
+// or until the fee can't be paid. Gear doesn't gate it (Chris): any hero can repeat their own clears.
 import {requireMaterial} from '../data/materials';
 import {quests} from '../data/quests';
 import {completeClear, encounterLineup, getEntryFee, getRewardBonuses, runOutcome, winEncounter, type Rng} from './runner';
@@ -44,8 +44,6 @@ export function expeditionSeconds(entry: RunBookEntry): number {
 // Why the hero can't go on this expedition now, or null.
 export function expeditionBlock(state: GameState, hero: Adventurer, entry: RunBookEntry): string | null {
     if (hero.activity.kind !== 'idle') return hero.activity.kind === 'resting' ? `${hero.name} is recovering` : `${hero.name} is busy`;
-    const power = equippedPower(state, hero);
-    if (power < entry.gearPower) return `Needs gear power ${entry.gearPower} (wearing ${power})`;
     const fee = getEntryFee(quests[entry.questKey], entry.modifiers);
     if (state.gold < fee) return `Needs ${fee} gold for the entry fee`;
     return null;

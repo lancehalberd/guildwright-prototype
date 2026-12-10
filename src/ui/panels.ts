@@ -2550,7 +2550,7 @@ function expeditionRows(ctx: Ctx, hero: Adventurer, questKey: string): HTMLEleme
     const head = h('h3', null, 'Expeditions');
     if (!entries.length) return h('div', null, head, h('div', {class: 'muted small'}, `Clear ${quest.name} by hand and ${hero.name} can repeat that clear while idle, at twice the time.`));
     return h('div', null, head,
-        h('div', {class: 'muted small'}, `${hero.name} repeats a hand clear while idle: twice the time, the entry fee each run, each room's rewards as it goes. Needs at least the gear power worn for the clear.`),
+        h('div', {class: 'muted small'}, `${hero.name} repeats a hand clear while idle: twice the time, the entry fee each run, each room's rewards as it goes.`),
         ...entries.map(entry => {
             const mods = getModifierDefs(quest, entry.modifiers).map(m => m.name);
             const block = expeditionBlock(state, hero, entry);
@@ -2564,7 +2564,6 @@ function expeditionRows(ctx: Ctx, hero: Adventurer, questKey: string): HTMLEleme
                 h('span', {class: 'muted small grow'}, [
                     mods.length ? mods.join(', ') : 'No modifiers',
                     `${fmtSeconds(expeditionSeconds(entry))} a run (best ${fmtSeconds(entry.seconds)})`,
-                    `gear power ${entry.gearPower}`,
                     block && !here ? block : '',
                 ].filter(Boolean).join(' · ')),
             );
