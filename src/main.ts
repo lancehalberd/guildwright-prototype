@@ -1912,7 +1912,9 @@ function restoreView() {
 // Whether a hero's card opens their run panel: on a quest, or back from one and resting (a Rift
 // Walk run or Expedition has no assignment, but its rest and recovery show there all the same).
 function runToShow(hero: Adventurer): boolean {
-    return !!hero.run && (!!hero.assignment || hero.activity.kind === 'resting' || hero.activity.kind === 'expedition');
+    // (Rift Walk: a hand-played run's recap stays on show once it's over, however it ended.)
+    return !!hero.run && (!!hero.assignment || hero.activity.kind === 'resting' || hero.activity.kind === 'expedition'
+        || !!state.riftWalk && hero.activity.kind === 'idle' && !!hero.run.stats);
 }
 
 // Rift Walk worlds: a raid's battle view is always its room, played by hand (action/run.ts

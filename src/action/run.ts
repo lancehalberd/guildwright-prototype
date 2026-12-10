@@ -17,7 +17,7 @@ import {trophyGoldXp, trophyTotal} from '../data/trophies';
 import {bossAmbitionFor} from '../engine/ambitions';
 import {activeRules, corrode, erode, erosionStacks} from '../engine/rules';
 import {recordHandClear} from '../engine/expeditions';
-import {challengeKeys, completeClear, encounterLineup, gainXp, getEntryFee, getModifierDefs, getRewardBonuses, runOutcome, startRest, winBoss, winRite} from '../engine/runner';
+import {challengeKeys, completeClear, emptyRunStats, encounterLineup, gainXp, getEntryFee, getModifierDefs, getRewardBonuses, runOutcome, startRest, winBoss, winRite} from '../engine/runner';
 import {monsters} from '../data/quests';
 import {addLog, addMaterial, getActiveModifiers, getQuestProgress} from '../engine/state';
 import {heroRaid, raidBoss} from '../engine/raids';
@@ -537,6 +537,7 @@ function stepRaid(run: RiftRun, input: ArenaInput, dt: number) {
     }
     syncRaidBoss(run);
     stepArena(arena, input, dt);
+    noteLowest(run);
     run.clock += dt;
     // Raids pay at the kill, for the whole attempt: nothing per monster.
     arena.kills = [];
@@ -551,12 +552,31 @@ function stepRaid(run: RiftRun, input: ArenaInput, dt: number) {
     }
 }
 
+// A real run keeps the auto-battle's run recap on the hero's run record, so the run panel's recap
+// and the recap panel show it as they do any run: the room fills it in as it fights.
+function bindRecap(run: RiftRun) {
+    const {arena, hero} = run;
+    if (!run.real || hero.run?.questKey !== run.questKey) { arena.rec = undefined; return; }
+    arena.rec = hero.run.stats ??= emptyRunStats();
+    if (!arena.recLabel) {
+        const names = [...new Set(arena.monsters.map(m => monsters[m.key]?.name ?? m.key))].join(', ');
+        const where = run.raid ? `Encounter ${run.room + 1}` : run.extra === 'boss' || run.extra === 'rite' ? EXTRA_NAME[run.extra] : `Encounter ${run.room + 1}${run.extra === 'bonus' ? ' (bonus)' : ''}`;
+        arena.recLabel = `${where} · ${names}`;
+    }
+}
+function noteLowest(run: RiftRun) {
+    const {arena} = run;
+    if (arena.rec && arena.result !== 'won') arena.rec.lowestHp = Math.min(arena.rec.lowestHp, Math.max(0, arena.hero.hp) / Math.max(1, arena.stats.maxHealth));
+}
+
 export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
     if (run.result !== 'running') return;
+    bindRecap(run);
     if (run.raid) { stepRaid(run, input, dt); return; }
     const {arena} = run;
     const wasFighting = arena.result === 'fighting';
     stepArena(arena, input, dt);
+    if (wasFighting) noteLowest(run);
     if (wasFighting) run.clock += dt;
     for (const kill of arena.kills) killDrop(run, kill);
     arena.kills = [];
