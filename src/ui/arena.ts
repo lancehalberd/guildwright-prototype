@@ -561,6 +561,9 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     let scale = 1, viewW = 1, viewH = 1, dpr = 1;
     const cam = {x: 0, y: 0};
     function fit() {
+        // The host clips its overflow, but focus moving to something off its edge can still scroll it,
+        // which would slide the room (pinned to the host's box) out of view.
+        host.scrollLeft = 0; host.scrollTop = 0;
         viewW = Math.max(1, stage.clientWidth);
         viewH = Math.max(1, stage.clientHeight);
         dpr = window.devicePixelRatio || 1;
@@ -1111,6 +1114,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         last = now;
         // Back from the map: carry straight on (the click that brought the room back was outside it).
         if (shown && !wasShown) { away = false; fit(); }
+        if (host.scrollLeft || host.scrollTop) fit();
         wasShown = shown;
         bossRoom = arena.monsters.some(m => m.boss);
         // A raid's hero is the player's only while the room is up and running; otherwise the
