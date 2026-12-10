@@ -1846,6 +1846,10 @@ function questPanel(ctx: Ctx, questKey: string): HTMLElement {
         : assigned
             ? h('button', {class: 'btn', onclick: () => { recall(state, hero); ctx.refresh(); }}, `Recall ${hero.name}`)
             : inRaid(hero) ? recallFromRaid(ctx, hero!)
+            // Rift Walk: a recovering hero can't be led in yet, so the panel offers the recovery.
+            : isRiftWalk(state) && hero?.activity.kind === 'resting' && hero.activity.remaining > 0
+            ? h('button', {class: 'btn primary', disabled: state.gold < getRecoverCost(state, hero), title: `${hero.name} is recovering at the guild. Pay to have them ready now.`,
+                onclick: () => { recoverInstantly(state, hero); ctx.refresh(); }}, `Recover ${hero.name} now (${getRecoverCost(state, hero)} gold)`)
             : riftBusy
             ? h('button', {class: 'btn primary', disabled: true, title: `${riftBusy.name} is on a Rift Walk run. Finish or abandon it first.`}, `Lead ${hero?.name ?? ''} in`)
             : h('button', {class: 'btn primary', 'data-guide': 'send', disabled: !hero, onclick: () => sendOnQuest(ctx, hero, questKey)}, isRiftWalk(state) ? `Lead ${hero?.name ?? ''} in` : `Send ${hero?.name ?? ''}`),
