@@ -6,7 +6,7 @@
 // or until the fee can't be paid or the hero wears less gear power than the clear needed.
 import {requireMaterial} from '../data/materials';
 import {quests} from '../data/quests';
-import {completeClear, getEntryFee, runOutcome, winEncounter, type Rng} from './runner';
+import {completeClear, encounterLineup, getEntryFee, getRewardBonuses, runOutcome, winEncounter, type Rng} from './runner';
 import {getQuestProgress} from './state';
 import type {Adventurer, GameState, RunBookEntry} from './types';
 
@@ -86,13 +86,21 @@ export function tickExpedition(state: GameState, hero: Adventurer, dt: number, r
     const rooms = quest.encounters.length;
     a.elapsed += dt;
     while (a.rooms < rooms && a.elapsed >= a.total * (a.rooms + 1) / rooms) {
-        winEncounter(state, hero, quest, a.rooms, rng, false, undefined, undefined, true);
+        // Paid per monster as the auto-battle pays it: doubled under Overwhelming numbers.
+        winEncounter(state, hero, quest, a.rooms, rng, false, encounterLineup(quest, a.rooms, a.modifiers).length, undefined, true);
         if (hero.run) hero.run.cleared = a.rooms;
         a.rooms++;
     }
     if (a.rooms < rooms) return;
     // A full clear, counted as any other run's: clears, records, contracts.
     completeClear(state, hero, quest);
+    // The bonus rare a full clear can turn up (Elite patrol makes it sure), won as the auto-battle
+    // wins it. Boss and rite fights stay for runs by hand.
+    const keys = [...a.modifiers, ...(hero.run?.challenge ?? [])];
+    if (rng() < (getRewardBonuses(quest, keys).bonusRareChance ?? 0)) {
+        const last = rooms - 1;
+        winEncounter(state, hero, quest, last, rng, true, encounterLineup(quest, last, keys).length, undefined, true);
+    }
     // Done: go again from the same book entry, if the hero still qualifies.
     const entry = hero.runBook?.find(e => e.questKey === a.questKey && sameMods(e.modifiers, a.modifiers));
     hero.activity = {kind: 'idle'};

@@ -13,11 +13,11 @@
 import {PREMIUM_CHANCE, premiumKey, requireMaterial} from '../data/materials';
 import {cursePremium} from '../data/passives';
 import {encounterPower, questXpLevel, quests, xpMultiplier} from '../data/quests';
-import {trophyGoldXp} from '../data/trophies';
+import {trophyGoldXp, trophyTotal} from '../data/trophies';
 import {bossAmbitionFor} from '../engine/ambitions';
 import {activeRules, corrode} from '../engine/rules';
 import {recordHandClear} from '../engine/expeditions';
-import {challengeKeys, completeClear, gainXp, getEntryFee, getModifierDefs, getRewardBonuses, runOutcome, startRest, winBoss, winRite} from '../engine/runner';
+import {challengeKeys, completeClear, encounterLineup, gainXp, getEntryFee, getModifierDefs, getRewardBonuses, runOutcome, startRest, winBoss, winRite} from '../engine/runner';
 import {monsters} from '../data/quests';
 import {addLog, addMaterial, getActiveModifiers, getQuestProgress} from '../engine/state';
 import {getCachedStats} from '../engine/stats';
@@ -131,7 +131,8 @@ function roomOptions(run: Pick<RiftRun, 'seed' | 'room' | 'danger' | 'weapon' | 
         options.lineup = [quest.boss!.monster];
         options.solo = true;
     } else if (extra === 'bonus') {
-        options.lineup = quest.encounters[quest.encounters.length - 1].monsters;
+        // The last encounter again, as the auto-battle fights it: doubled under Overwhelming numbers.
+        options.lineup = encounterLineup(quest, quest.encounters.length - 1, run.fightKeys);
     }
     return options;
 }
@@ -247,6 +248,16 @@ function rollLoot(run: RiftRun): Loot[] {
     return loot;
 }
 
+// A bag's materials: one roll, plus extra rolls from the extra reward chance as the auto-battle
+// counts it (modifiers and banners together; every whole 100% is a sure extra roll).
+function bagLoot(run: RiftRun): Loot[] {
+    const loot = rollLoot(run);
+    const extra = (run.bonuses.extraRewardChance ?? 0) + trophyTotal(run.state, 'extraRewardChance');
+    const n = Math.floor(extra) + (run.arena.rng() < extra % 1 ? 1 : 0);
+    for (let i = 0; i < n; i++) loot.push(...rollLoot(run));
+    return loot;
+}
+
 // Gold and XP for one monster of this room.
 function killPay(run: RiftRun, share: number): {gold: number, xp: number} {
     const quest = quests[run.questKey];
@@ -267,9 +278,7 @@ function killDrop(run: RiftRun, kill: {x: number, y: number, parent?: number}) {
     earn(run, {loot: [], gold: pay.gold, xp: pay.xp});
     if (kill.parent !== undefined) return;
     if (run.arena.rng() >= 1 / run.arena.pack) return;
-    const loot = rollLoot(run);
-    // Extra reward chance adds another roll to the bag.
-    if (run.arena.rng() < (run.bonuses.extraRewardChance ?? 0)) loot.push(...rollLoot(run));
+    const loot = bagLoot(run);
     const bag: Bag = {x: kill.x, y: kill.y, tier: loot.reduce<Tier>((t, l) => rank(l.tier) > rank(t) ? l.tier : t, 'C'), loot, gold: 0, xp: 0};
     run.bags.push(bag);
     run.dropped.push({tier: bag.tier, premium: loot.some(l => l.premium)});
@@ -281,7 +290,8 @@ function roomRewards(run: RiftRun): Bag | null {
     if (run.roomDrops) return null;
     const {arena} = run;
     const at = arena.lastKill ?? {x: arena.w / 2, y: arena.h / 2};
-    return {x: at.x, y: at.y, tier: quests[run.questKey].encounters[run.room].tier, loot: rollLoot(run), gold: 0, xp: 0};
+    const loot = bagLoot(run);
+    return {x: at.x, y: at.y, tier: loot.reduce<Tier>((t, l) => rank(l.tier) > rank(t) ? l.tier : t, 'C'), loot, gold: 0, xp: 0};
 }
 
 function addHaul(to: Haul, from: Haul) {

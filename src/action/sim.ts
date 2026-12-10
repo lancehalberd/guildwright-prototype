@@ -401,7 +401,19 @@ function monsterInfo(questKey: string, encounterIndex: number, key: string, pack
     const hp = base.hp / pack * (pack === 1 ? SOLO_LIFE_SCALE : LIFE_SCALE);
     // The monster's share of the curve's DPS, as the auto-battle deals it, split over the pack.
     const dps = base.damage * base.attacksPerSecond * kitDamageFactor(key) / pack * DANGER * danger;
-    return {...base, hp, plan: monsterPlan(key, dps, base.attacksPerSecond, pack)};
+    const plan = monsterPlan(key, dps, base.attacksPerSecond, pack);
+    // Added elemental damage (Burning ground and the like) rides on every hit, as in the auto-battle:
+    // the kit's own types take the base share and the added elements the rest.
+    if (Object.keys(base.addedTypes).length) {
+        for (const attack of [...plan.regular, ...plan.abilities.map(a => a.attack)]) {
+            if (!Object.keys(attack.types).length) continue;
+            const types: DamageMap = {};
+            for (const [t, v] of Object.entries(attack.types) as [DamageType, number][]) types[t] = v * base.baseShare;
+            for (const [t, v] of Object.entries(base.addedTypes) as [DamageType, number][]) types[t] = (types[t] ?? 0) + v;
+            attack.types = types;
+        }
+    }
+    return {...base, hp, plan};
 }
 
 // ---- Room layouts ----
