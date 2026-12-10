@@ -24,7 +24,7 @@ import {heroRaid, raidBoss} from '../engine/raids';
 import {raidQuestKey} from '../data/raids';
 import {getCachedStats} from '../engine/stats';
 import type {Adventurer, GameState, PoolEntry, RaidHit, RewardBonuses, Tier} from '../engine/types';
-import {createArena, takeOverHero, gapCenter, gapRect, type Gap, type Rect, heroStrikes, openGap, HERO_RADIUS, stepArena, TICK, type Arena, type ArenaInput, type ArenaOptions, type RuleStacks, type TestWeapon} from './sim';
+import {createArena, takeOverHero, wardCap, gapCenter, gapRect, type Gap, type Rect, heroStrikes, openGap, HERO_RADIUS, stepArena, TICK, type Arena, type ArenaInput, type ArenaOptions, type RuleStacks, type TestWeapon} from './sim';
 
 export interface Loot {
     material: string
@@ -321,7 +321,7 @@ function levelUp(run: RiftRun) {
     arena.stats = corrode(fresh, run.stacks.corrosion);
     arena.strikes = heroStrikes(run.state, run.hero, fresh);
     arena.hero.hp = Math.min(arena.stats.maxHealth, arena.hero.hp + gainHp);
-    arena.hero.ward = Math.min(arena.stats.maxWard, arena.hero.ward + gainWard);
+    arena.hero.ward = Math.min(wardCap(arena.stats), arena.hero.ward + gainWard);
 }
 
 // Rewards land at once: on a real run, straight into the save, so the XP bar fills as monsters
@@ -523,7 +523,7 @@ function stepRaid(run: RiftRun, input: ArenaInput, dt: number) {
     const a = hero.activity;
     // The auto-battle may have fought for them while the room was away: carry on from there.
     arena.hero.hp = Math.min(arena.stats.maxHealth, hero.hp);
-    arena.hero.ward = Math.min(arena.stats.maxWard, hero.ward ?? 0);
+    arena.hero.ward = Math.min(wardCap(arena.stats), hero.ward ?? 0);
     for (const hit of a.incoming?.splice(0) ?? []) raidStrike(run, hit);
     // Erosion, as in the auto-battle: a stack every EROSION_EVERY seconds of the hero's time in the
     // fight (their fight clock, kept here while the room fights for them).
@@ -533,7 +533,7 @@ function stepRaid(run: RiftRun, input: ArenaInput, dt: number) {
         run.erosion = stacks;
         arena.stats = erode(corrode(arena.baseStats, arena.stacks.corrosion), stacks);
         arena.hero.hp = Math.min(arena.hero.hp, arena.stats.maxHealth);
-        arena.hero.ward = Math.min(arena.hero.ward, arena.stats.maxWard);
+        arena.hero.ward = Math.min(arena.hero.ward, wardCap(arena.stats));
     }
     syncRaidBoss(run);
     stepArena(arena, input, dt);

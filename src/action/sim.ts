@@ -10,6 +10,7 @@
 // hit-rating chain for extra hits, monster armor and resistances; and on the way in, evasion with
 // Exposed, block, armor, resistances and ward. Ailments use engine/ailments.ts.
 import {itemTypes} from '../data/items';
+import {SIPHON_RESTORE, SPELLWARD_HEAL} from '../data/passives';
 import {encounterPower, monsterBaseline, monsters as monsterDefs, quests} from '../data/quests';
 import {BLEED_SECONDS, BLIND_CAP, blindFactor, BURN_SECONDS, CHILL_CAP, GALE_CAP, galeFactor, inflict, MIN_DOT_DPS, shockFactor, SHOCK_CAP, slowFactor, SNARE_CAP, SUNDER_CAP, sunderFactor, tickAilments, tickBleed, WEAKEN_CAP, weakenFactor, type AilmentBonus} from '../engine/ailments';
 import {encounterLineup, getMonsterStats, kitDamageFactor, REFLECT_SOURCE, type MonsterStats} from '../engine/runner';
@@ -653,7 +654,7 @@ export function takeOverHero(arena: Arena, state: GameState, hero: Adventurer, f
     arena.ailmentBonus = {chance: {burn: g('igniteChance'), chill: g('chillChance'), shock: g('shockChance')}, effect: g('ailmentEffect')};
     const b = arena.hero;
     b.hp = Math.max(1, Math.min(stats.maxHealth, hero.hp));
-    b.ward = Math.min(stats.maxWard, hero.ward ?? 0);
+    b.ward = Math.min(wardCap(stats), hero.ward ?? 0);
     b.cooldown = 0; b.strike = 0; b.exposed = 0; b.ailments = {}; b.hurt = 9; b.vx = 0; b.vy = 0;
     if (fresh) {
         b.x = WALL + 60; b.y = arena.h / 2;
@@ -698,6 +699,43 @@ function recTaken(arena: Arena, typed: DamageMap, taken: number, by?: string) {
     const room = recRoom(arena);
     if (room) room.taken += taken;
     if (by) { rec.takenBy ??= {}; rec.takenBy[by] = (rec.takenBy[by] ?? 0) + taken; }
+}
+
+// ---- Healing and ward, as the auto-battle's ----
+
+// Max ward the hero may hold: twice max ward with Spellward (healing past full becomes ward).
+export function wardCap(stats: AdventurerStats): number {
+    return stats.maxWard * ((stats.passiveScale.spellward ?? 0) > 0 ? 2 : 1);
+}
+// A ward gain (on dodge, on block, HP lost as ward, Siphon ward): up to max ward, never cutting ward
+// held above it, and raised by increased recovery. Lifeless stops it.
+function gainWard(arena: Arena, amount: number) {
+    const {hero, stats} = arena;
+    if (arena.rules.has('noRecovery') || amount <= 0 || hero.hp <= 0) return;
+    amount *= 1 + (stats.gear.increasedRecovery ?? 0);
+    const before = hero.ward;
+    hero.ward = Math.max(before, Math.min(stats.maxWard, before + amount));
+    if (arena.rec) arena.rec.wardGained += hero.ward - before;
+}
+// Healing up to max HP. With Spellward what's past full becomes ward (up to twice max ward); with
+// Heart of the Mire leech past full fills ward up to max ward. Returns the HP healed.
+function healHero(arena: Arena, amount: number, leech = false): number {
+    const {hero, stats} = arena;
+    if (arena.rules.has('noRecovery') || amount <= 0 || hero.hp <= 0) return 0;
+    const before = hero.hp;
+    hero.hp = Math.min(stats.maxHealth, hero.hp + amount);
+    const healed = hero.hp - before;
+    let spare = amount - healed;
+    const fill = (cap: number) => {
+        if (spare <= 0) return;
+        const was = hero.ward;
+        hero.ward = Math.max(was, Math.min(cap, was + spare));
+        spare -= hero.ward - was;
+        if (arena.rec) arena.rec.wardGained += hero.ward - was;
+    };
+    if ((stats.passiveScale.spellward ?? 0) > 0) fill(2 * stats.maxWard);
+    if (leech && (stats.signatures.neverHungry ?? 0) > 0) fill(stats.maxWard);
+    return healed;
 }
 
 // ---- Hero attacks ----
@@ -853,13 +891,9 @@ function shotLands(arena: Arena, monster: MonsterBody, strike: number, share: nu
         rec.crits += critCount;
         addSplit(rec.dealt, dealtByType, total);
     }
-    if (!arena.rules.has('noRecovery')) {
-        const was = hero.hp;
-        hero.hp = Math.min(stats.maxHealth, hero.hp + total * stats.lifeLeech);
-        const leeched = hero.hp - was;
-        hero.hp = Math.min(stats.maxHealth, hero.hp + stats.lifeOnHit * hits);
-        if (rec) { rec.healed.leech += leeched; rec.healed.onHit += hero.hp - was - leeched; }
-    }
+    const leeched = healHero(arena, total * stats.lifeLeech, true);
+    const onHit = healHero(arena, stats.lifeOnHit * hits);
+    if (rec) { rec.healed.leech += leeched; rec.healed.onHit += onHit; }
     if (arena.rules.has('karma')) arena.stacks.karma += hits * RULE_HIT_SCALE;
     if (arena.rules.has('reflect') && total > 0) reflectHit(arena, dealtByType, total);
     arena.events.push({kind: 'hit', x: monster.x, y: monster.y - monster.radius, amount: total, critLevels: topCrit, hits, frac: total / Math.max(1, monster.maxHp)});
@@ -938,6 +972,10 @@ function damageHero(arena: Arena, byType: DamageMap, by?: string): {taken: numbe
     }
     hero.hp -= taken;
     hero.hurt = 0;
+    // HP lost comes back partly as ward; Siphon ward restores a share of max ward after each hit.
+    if (taken > 0 && stats.hpLostAsWard > 0) gainWard(arena, taken * stats.hpLostAsWard);
+    const siphon = stats.passiveScale.siphonWard ?? 0;
+    if (siphon > 0 && stats.maxWard > 0) gainWard(arena, SIPHON_RESTORE * siphon * stats.maxWard);
     return {taken, typed};
 }
 
@@ -955,6 +993,7 @@ function heroStruck(arena: Arena, attack: Attack, damage: number, fromX: number,
         hero.exposed++;
         arena.tally.dodged++;
         if (rec) rec.attacksDodged++;
+        gainWard(arena, (stats.gear.wardOnDodge ?? 0) + (stats.gear.wardOnDodgePercent ?? 0) * stats.maxWard);
         arena.events.push({kind: 'dodge', x: hero.x, y: hero.y - 16});
         return;
     }
@@ -966,6 +1005,7 @@ function heroStruck(arena: Arena, attack: Attack, damage: number, fromX: number,
     if (rec && damage > 0) rec.incomingHits++;
     if (blocked) {
         arena.tally.blocked++;
+        gainWard(arena, (stats.gear.wardOnBlock ?? 0) + (stats.gear.wardOnBlockPercent ?? 0) * stats.maxWard);
         if (rec) {
             rec.blocks++;
             const parts: DamageMap = {};
@@ -1006,15 +1046,26 @@ function corrodeOnHit(arena: Arena) {
     if (!arena.rules.has('corrosion') || arena.rng() >= corrosionStackChance(arena.stacks.corrosion)) return;
     arena.stacks.corrosion++;
     arena.stats = corrode(arena.baseStats, arena.stacks.corrosion);
-    arena.hero.ward = Math.min(arena.hero.ward, arena.stats.maxWard);
+    arena.hero.ward = Math.min(arena.hero.ward, wardCap(arena.stats));
 }
 
 // Reflection: a share of what the hero dealt comes back as a hit on them, evaded against their own
 // accuracy and blocked as usual (one roll each), then armor and resistances.
 function reflectHit(arena: Arena, dealt: DamageMap, total: number) {
     const {stats, rng} = arena;
-    if (rng() >= hitChance(stats.accuracy, stats.evasion)) return;
-    if (rng() < stats.blockChance) return;
+    const rec = arena.rec;
+    if (rec) rec.incomingAttacks++;
+    if (rng() >= hitChance(stats.accuracy, stats.evasion)) {
+        if (rec) rec.attacksDodged++;
+        gainWard(arena, (stats.gear.wardOnDodge ?? 0) + (stats.gear.wardOnDodgePercent ?? 0) * stats.maxWard);
+        return;
+    }
+    if (rec) rec.incomingHits++;
+    if (rng() < stats.blockChance) {
+        if (rec) rec.blocks++;
+        gainWard(arena, (stats.gear.wardOnBlock ?? 0) + (stats.gear.wardOnBlockPercent ?? 0) * stats.maxWard);
+        return;
+    }
     const byType: DamageMap = {};
     let any = 0;
     // Split by type as rolled, scaled to what actually landed (overkill doesn't come back).
@@ -1551,11 +1602,11 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
     }
     // Regen, area rules and ailments.
     const rec = arena.rec;
-    if (!arena.rules.has('noRecovery')) {
-        const was = hero.hp;
-        hero.hp = Math.min(stats.maxHealth, hero.hp + stats.lifeRegen * dt);
-        if (rec) rec.healed.regen += Math.max(0, hero.hp - was);
-    }
+    let regen = healHero(arena, stats.lifeRegen * dt);
+    // Spellward: a share of current ward comes back as HP each second.
+    const spell = stats.passiveScale.spellward ?? 0;
+    if (spell > 0 && hero.ward > 0) regen += healHero(arena, SPELLWARD_HEAL * spell * hero.ward * dt);
+    if (rec) rec.healed.regen += regen;
     tickRules(arena, dt);
     tickHeroAilments(arena, dt);
     if (rec) {

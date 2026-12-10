@@ -1177,7 +1177,7 @@ function renderRunRecap(stats: RunStats, full: boolean, opts: {onDetails?: () =>
     const pct = (n: number, d: number) => d > 0 ? `${fmt(100 * n / d)}%` : '-';
     const dealt = sum(stats.dealt), taken = sum(stats.taken);
     const secs = Math.max(1, stats.fightSeconds);
-    // Healing between encounters and ward regained aren't shown (Chris): only healing in the fights.
+    // Healing between encounters isn't shown (Chris): only healing in the fights.
     const healed = stats.healed.regen + stats.healed.leech + stats.healed.onHit;
     const physicalIn = (stats.taken.physical ?? 0) + stats.preventedArmor;
     const healParts = ([['regen', stats.healed.regen], ['leech', stats.healed.leech], ['on hit', stats.healed.onHit]] as [string, number][])
@@ -1209,6 +1209,7 @@ function renderRunRecap(stats: RunStats, full: boolean, opts: {onDetails?: () =>
             stats.preventedBlock >= 0.5 ? h('div', null, h('span', null, 'Block prevented'), h('span', {class: 'num'}, fmt(stats.preventedBlock))) : null,
             stats.reflected ? h('div', {title: `Reflection sends ${Math.round(REFLECT_SHARE * 100)}% of each hit you land back at you, after the monster's armor and resistances. Your evasion, block, armor and resistances then apply. Damage before ward.`}, h('span', null, 'Reflected at you'), h('span', {class: 'num'}, `${fmt(stats.reflected.taken)} · ${stats.reflected.hits} hits`)) : null,
             h('div', {title: healParts}, h('span', null, 'Healed'), h('span', {class: 'num'}, fmt(healed))),
+            stats.wardGained >= 0.5 ? h('div', {title: 'Ward gained during fights: on dodge or block, HP lost as ward, Siphon ward, Spellward and other effects. The refill between encounters isn\'t counted.'}, h('span', null, 'Ward regained'), h('span', {class: 'num'}, fmt(stats.wardGained))) : null,
             h('div', null, h('span', null, 'Lowest HP'), h('span', {class: 'num'}, `${fmt(100 * stats.lowestHp)}%`)),
             h('div', null, h('span', null, 'Time fighting'), h('span', {class: 'num'}, `${fmt(stats.fightSeconds)}s`)),
         ),
