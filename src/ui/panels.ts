@@ -1106,8 +1106,9 @@ export function renderRunPanel(ctx: Ctx): HTMLElement | null {
                 h('h3', null, 'Now'),
                 hpXpBars(state, adventurer),
                 h('div', {style: 'margin-top:6px'}, restRow),
-                // The combat view is a persistent element that main.ts moves in here.
-                h('div', {class: 'arena-slot', style: 'margin-top:6px'}),
+                // The combat view is a persistent element that main.ts moves in here (not for a Rift
+                // Walk raid, which shows only as its room).
+                quest.raid && isRiftWalk(state) ? null : h('div', {class: 'arena-slot', style: 'margin-top:6px'}),
             ),
         ),
     );

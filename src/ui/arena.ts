@@ -11,11 +11,12 @@
 import {isSfxOn, setSfxOn, sfxGain} from './music';
 import {monsters, quests} from '../data/quests';
 import {drainArenaEvents, GAP, gapCenter, gapRect, ROOM_SIZE, WALL, HERO_RADIUS, nearestMonster, TEST_WEAPONS, TICK, type Arena, type ArenaInput, type Bullet, type Shot, type TestWeapon} from '../action/sim';
-import {heroRaid, raidSecondsLeft, setRaidHand} from '../engine/raids';
-import {abandonRun, BAG_RADIUS, canRunForReal, createRun, drainRunLoot, drainRunNotes, EXTRA_NAME, jumpToRoom, stepRun, type Haul, type RiftRun} from '../action/run';
+import {raidSecondsLeft, setRaidHand, setRaidLive} from '../engine/raids';
+import {abandonRun, BAG_RADIUS, raidFighters, takeOverRaid, canRunForReal, createRun, drainRunLoot, drainRunNotes, EXTRA_NAME, jumpToRoom, stepRun, type Haul, type RiftRun} from '../action/run';
 import {erosionFactor, ruleInfo} from '../engine/rules';
 import {challengeKeys, getAutoRecoverBudget, getRecoverCost, recoverInstantly} from '../engine/runner';
 import {getActiveModifiers, isDebugMode} from '../engine/state';
+import {getCachedStats} from '../engine/stats';
 import {requireMaterial} from '../data/materials';
 import {materialArtUrl} from './icons';
 import type {Ailments} from '../engine/types';
@@ -269,7 +270,7 @@ function paintBullet(ctx: CanvasRenderingContext2D, b: Bullet, now: number) {
     ctx.restore();
 }
 
-let open: (() => void) | null = null;
+let open: ((quiet?: boolean) => void) | null = null;
 export function arenaOpen(): boolean { return !!open; }
 // A quest run (not the test room) is open: the game's map can be shown in its place, which pauses it.
 let runOpen = false, shown = true, runHero: Adventurer | null = null, runQuest = '';
@@ -277,11 +278,17 @@ export function arenaRunOpen(): boolean { return !!open && runOpen; }
 // The hero and quest of the run that's open, if any.
 export function arenaRun(): {hero: Adventurer, questKey: string} | null { return arenaRunOpen() && runHero ? {hero: runHero, questKey: runQuest} : null; }
 export function setArenaShown(on: boolean) { shown = on; }
-// Closes whatever room is up (a raid's room steps its hero back to the auto-battle).
-export function closeArena() { open?.(); }
+// Drops whatever room is up without a word to its owner (the game it belongs to is being replaced).
+export function dropArena() { open?.(true); }
 // The raid whose room is up, if any.
 let runRaid: string | undefined;
 export const arenaRaid = () => arenaRunOpen() ? runRaid : undefined;
+// A raid's room: hand it to another hero fighting in the line, or name a hero waiting or recovering
+// in it (null: the room's own hero). Both do nothing without a raid's room up.
+let raidTakeOver: ((id: string) => boolean) | null = null;
+let raidWatch: ((id: string | null) => void) | null = null;
+export const arenaTakeOver = (id: string) => raidTakeOver?.(id) ?? false;
+export const arenaWatch = (id: string | null) => raidWatch?.(id);
 // Whether the open run's room holds a boss (for the music).
 let bossRoom = false;
 export const arenaBossRoom = () => arenaRunOpen() && bossRoom;
@@ -343,7 +350,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     // Following: full speed until this close to the finger (arena units), then easing in.
     const FOLLOW_EASE = 28, FOLLOW_STOP = 4;
 
-    const heroImg = loadImage(heroSpriteUrl(hero));
+    let heroImg = loadImage(heroSpriteUrl(hero));
     const monsterImgs = new Map<string, HTMLImageElement | null>();
     const monsterImg = (key: string) => {
         if (!monsterImgs.has(key)) monsterImgs.set(key, loadImage(monsterArtUrl(key)));
@@ -372,7 +379,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     gearSelect.addEventListener('change', () => { gear = Number(gearSelect.value); restart(); });
     const pauseBtn = h('button', {title: 'P also pauses', onclick: () => togglePause()}, 'Pause');
     function togglePause() {
-        if (run.result !== 'running') return;
+        if (run.result !== 'running' && !run.raid) return;
         paused = !paused;
         pauseBtn.textContent = paused ? 'Resume' : 'Pause';
     }
@@ -401,9 +408,10 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     const detailsEl = h('div', {class: 'rs-details'});
     let detailsOpen = false;
     const detailsBtn = btn('Run details', 'Loot, modifiers, auto recover and the recap for this run', () => { detailsOpen = !detailsOpen; syncStrip(true); });
+    const titleEl = h('strong', {class: 'runtitle'}, `${hero.name} · ${fixed ? quest.name : 'Rift Walk test room'}`);
     const strip = h('section', {class: 'runstrip', 'aria-label': 'Rift Walk run'},
         h('div', {class: 'rs-title'},
-            h('strong', {class: 'runtitle'}, `${hero.name} · ${fixed ? quest.name : 'Rift Walk test room'}`),
+            titleEl,
             h('span', {class: 'muted small'}, fixed ? (hero.run ? `Run ${hero.run.number}` : '') : 'Practice'),
         ),
         track,
@@ -413,7 +421,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             ...(fixed ? [] : [questSelect, roomSelect, dangerSelect, weaponSelect, gearSelect, realLabel]),
             fireBtn, schemeBtn, soundBtn, pauseBtn,
             fixed ? null : btn('Restart', 'Start the room again', () => restart()),
-            fixed?.raid ? btn('Step back', 'Leave the room: the hero fights on in the auto-battle', () => abandon())
+            fixed?.raid ? null
                 : fixed ? btn('Abandon run', 'Head home now: everything earned so far is kept', () => abandon()) : btn('Close', 'Close the test room', () => close()),
             detailsBtn,
         ),
@@ -519,18 +527,19 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         const left = Math.ceil(raidSecondsLeft(state, run.raid!));
         const boss = arena.monsters.find(m => m.boss);
         const life = boss ? Math.max(0, boss.hp) / boss.maxHp : 0;
-        const member = heroRaid(state, hero.id);
-        const key = [Math.floor(life * 1000), left, run.erosion, member?.attempt.line.length, member?.attempt.queue.length, member?.attempt.down.length].join('|');
+        const a = state.raids?.[run.raid!]?.attempt;
+        const watch = watchText();
+        const key = [Math.floor(life * 1000), left, run.erosion, a?.line.length, a?.queue.length, a?.down.length, watch, run.result].join('|');
         if (key === stripKey && !force) return;
         stripKey = key;
         track.hidden = true;
         rulesEl.hidden = true;
         detailsBtn.hidden = true;
         detailsEl.hidden = true;
-        const a = member?.attempt;
         gainsEl.textContent = `${(life * 100).toFixed(1)}% life left · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left`
             + (run.erosion ? ` · Erosion ${run.erosion} (-${Math.round(100 * (1 - erosionFactor(run.erosion)))}% defenses)` : '')
-            + (a ? ` · ${a.line.length - 1} beside you, ${a.queue.length} waiting, ${a.down.length} recovering` : '');
+            + (a ? ` · ${Math.max(0, a.line.length - 1)} beside you, ${a.queue.length} waiting, ${a.down.length} recovering` : '')
+            + (watch ? ` · ${watch}` : '');
     }
 
     function restart() {
@@ -597,7 +606,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         const k = event.key.toLowerCase();
         if (event.type === 'keydown') {
             // Escape leaves practice; on a real run it only pauses, so a run is never lost to one key.
-            if (k === 'escape') { if (fixed && run.result === 'running') { if (!paused) togglePause(); } else close(); return; }
+            if (k === 'escape') { if (fixed && (run.result === 'running' || run.raid)) { if (!paused) togglePause(); } else close(); return; }
             if (k === ' ') { event.preventDefault(); if (!event.repeat) { autoFire = !autoFire; syncBar(); } return; }
             if (k === 'p') { if (!event.repeat) togglePause(); return; }
             if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) { event.preventDefault(); keys.add(k); }
@@ -927,14 +936,17 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             ailmentDots(m.ailments, m.x, m.y + m.radius + 12);
         }
         // Hero, with an aim marker; a red flash when hit.
-        drawSprite(heroImg, hb.x, hb.y, 52, Math.cos(hb.aim) < 0, false, '#4dabf7', HERO_RADIUS);
-        if (hb.hurt < 0.12) { ctx.fillStyle = 'rgba(255,60,60,0.35)'; ctx.beginPath(); ctx.arc(hb.x, hb.y - 14, 20, 0, Math.PI * 2); ctx.fill(); }
-        ctx.strokeStyle = 'rgba(165,216,255,0.8)';
-        ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(hb.x, hb.y, 26, hb.aim - 0.25, hb.aim + 0.25); ctx.stroke();
-        // Hitbox, so dodging is fair to read.
-        ctx.fillStyle = 'rgba(255,255,255,0.85)';
-        ctx.beginPath(); ctx.arc(hb.x, hb.y, 3, 0, Math.PI * 2); ctx.fill();
+        // (A raid's room with nobody in it yet: no hero to draw.)
+        if (!run.raid || run.result === 'running') {
+            drawSprite(heroImg, hb.x, hb.y, 52, Math.cos(hb.aim) < 0, false, '#4dabf7', HERO_RADIUS);
+            if (hb.hurt < 0.12) { ctx.fillStyle = 'rgba(255,60,60,0.35)'; ctx.beginPath(); ctx.arc(hb.x, hb.y - 14, 20, 0, Math.PI * 2); ctx.fill(); }
+            ctx.strokeStyle = 'rgba(165,216,255,0.8)';
+            ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.arc(hb.x, hb.y, 26, hb.aim - 0.25, hb.aim + 0.25); ctx.stroke();
+            // Hitbox, so dodging is fair to read.
+            ctx.fillStyle = 'rgba(255,255,255,0.85)';
+            ctx.beginPath(); ctx.arc(hb.x, hb.y, 3, 0, Math.PI * 2); ctx.fill();
+        }
         for (const s of arena.shots) drawShot(s);
         // Floating numbers.
         ctx.textAlign = 'center';
@@ -1025,6 +1037,14 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             ax += ctx.measureText(text).width + 10;
         }
         ctx.fillStyle = '#fff';
+        // A raid's room: a hero waiting or recovering that the player picked, and the wait for the
+        // next hero when nobody is fighting in the line.
+        const note = run.raid ? [run.result !== 'running' ? 'Waiting for the next hero to step in' : '', watchText()].filter(Boolean) : [];
+        note.forEach((text, i) => {
+            ctx.textAlign = 'center'; ctx.font = 'bold 15px system-ui,sans-serif';
+            ctx.fillStyle = '#000'; ctx.fillText(text, HW / 2 + 1, HH - 29 - i * 20);
+            ctx.fillStyle = '#d0ebff'; ctx.fillText(text, HW / 2, HH - 30 - i * 20);
+        });
         // Room banner.
         if (banner) {
             ctx.globalAlpha = Math.min(1, banner.life);
@@ -1117,10 +1137,8 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         if (host.scrollLeft || host.scrollTop) fit();
         wasShown = shown;
         bossRoom = arena.monsters.some(m => m.boss);
-        // A raid's hero is the player's only while the room is up and running; otherwise the
-        // auto-battle fights for them.
-        if (run.raid) setRaidHand(shown && !paused && !document.hidden && run.result === 'running' && !dialogUp() ? hero.id : null);
         held = !shown ? 'hidden' : dialogUp() ? 'dialog' : covered() ? 'covered' : away ? 'away' : '';
+        if (run.raid && !syncRaid()) return;
         if (held) { releaseKeys(); stick = null; }
         // The map in the room's place; on a phone an open panel fills the screen over the (paused) room.
         root.style.display = held === 'hidden' ? 'none' : '';
@@ -1152,14 +1170,66 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             flash = Math.max(0, flash - dt * 2.2);
             floaters = floaters.filter(f => f.life > 0);
             // A clear goes straight back to the guild; a defeat or a return shows the end box. A
-            // raid's room closes on any end (the raid view takes over).
-            if (wasRunning && (run.result === 'cleared' || run.raid && run.result !== 'running')) { close(); return; }
-            if (wasRunning && run.result !== 'running') showEnd();
+            // raid's room stays up through a defeat: the next hero in the line takes it over.
+            if (wasRunning && run.result === 'cleared') { close(); return; }
+            if (wasRunning && run.raid && run.result === 'lost') banner = {text: `${hero.name} is down`, life: 2};
+            else if (wasRunning && run.result !== 'running' && !run.raid) showEnd();
         }
         draw();
         syncStrip();
         if (!endBox.hidden) syncRecover();
         frame = requestAnimationFrame(loop);
+    }
+
+    // A raid's room, each frame. The raid runs only while the room is shown and running (paused,
+    // hidden or held, its clock, line and recovering heroes all wait), and it's the room's hero that
+    // leads the line. When that hero falls or leaves the line, whoever fights in it next steps in;
+    // with nobody there yet, the room waits (live) for the raid to bring the next one. The room
+    // closes only when the attempt ends. False when it closed.
+    function syncRaid(): boolean {
+        const attempt = state.raids?.[run.raid!]?.attempt;
+        if (!attempt) { close(); return false; }
+        if (run.result !== 'running') {
+            const next = raidFighters(state, attempt)[0];
+            if (next && takeOver(next, true)) banner = {text: `${next.name} steps in`, life: 2};
+        }
+        setRaidLive(shown && !paused && !held && !document.hidden ? run.raid! : null);
+        setRaidHand(run.result === 'running' ? hero.id : null);
+        return true;
+    }
+    function takeOver(next: Adventurer, fresh = false): boolean {
+        if (next === hero && run.result === 'running') return true;
+        if (!takeOverRaid(run, next, fresh)) return false;
+        hero = next;
+        runHero = next;
+        if (watching === next.id) watching = null;
+        heroImg = loadImage(heroSpriteUrl(next));
+        titleEl.textContent = `${next.name} · ${quest.name}`;
+        floaters = []; flash = 0;
+        stripKey = '';
+        return true;
+    }
+    // A hero waiting or recovering in the raid, selected: named over the room, which plays on as it was.
+    let watching: string | null = null;
+    if (fixed?.raid) {
+        raidTakeOver = id => {
+            const next = state.adventurers.find(a => a.id === id);
+            if (!next || !takeOver(next)) return false;
+            banner = {text: `${next.name} takes over`, life: 1.5};
+            return true;
+        };
+        raidWatch = id => { watching = id === hero.id ? null : id; };
+    }
+    const ordinal = (n: number) => `${n}${n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : n % 10 === 1 && n % 100 !== 11 ? 'st' : 'th'}`;
+    function watchText(): string {
+        const who = watching ? state.adventurers.find(a => a.id === watching) : undefined;
+        const attempt = state.raids?.[run.raid ?? '']?.attempt;
+        if (!who || !attempt) return '';
+        const q = attempt.queue.indexOf(who.id);
+        if (q >= 0) return `${who.name} is ${q ? `${ordinal(q + 1)} in the queue` : 'next in the queue'}`;
+        if (who.activity.kind === 'resting') return `${who.name} is recovering · ${Math.floor(100 * who.hp / Math.max(1, getCachedStats(state, who).maxHealth))}%`;
+        if (attempt.down.includes(who.id) || attempt.line.includes(who.id)) return `${who.name} is about to step in`;
+        return '';
     }
 
     // A story or tutorial dialog is up.
@@ -1179,11 +1249,11 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         return false;
     }
 
-    function close() {
+    function close(quiet = false) {
         if (!open) return;
         open = null;
         runOpen = false; shown = true; runHero = null;
-        if (run.raid) setRaidHand(null);
+        if (run.raid) { setRaidHand(null); setRaidLive(null); raidTakeOver = null; raidWatch = null; }
         runRaid = undefined;
         cancelAnimationFrame(frame);
         window.removeEventListener('keydown', onKey, true);
@@ -1196,7 +1266,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         window.removeEventListener('blur', releaseKeys);
         root.removeEventListener('contextmenu', blockMenu);
         root.remove();
-        onClose?.();
+        if (!quiet) onClose?.();
     }
     open = close;
     window.addEventListener('keydown', onKey, true);

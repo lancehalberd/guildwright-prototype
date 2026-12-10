@@ -24,7 +24,7 @@ import {heroRaid, raidBoss} from '../engine/raids';
 import {raidQuestKey} from '../data/raids';
 import {getCachedStats} from '../engine/stats';
 import type {Adventurer, GameState, PoolEntry, RaidHit, RewardBonuses, Tier} from '../engine/types';
-import {createArena, gapCenter, gapRect, type Gap, type Rect, heroStrikes, openGap, HERO_RADIUS, stepArena, TICK, type Arena, type ArenaInput, type ArenaOptions, type RuleStacks, type TestWeapon} from './sim';
+import {createArena, takeOverHero, gapCenter, gapRect, type Gap, type Rect, heroStrikes, openGap, HERO_RADIUS, stepArena, TICK, type Arena, type ArenaInput, type ArenaOptions, type RuleStacks, type TestWeapon} from './sim';
 
 export interface Loot {
     material: string
@@ -443,7 +443,11 @@ function nextRoom(run: RiftRun) {
 export function createRaidRun(state: GameState, hero: Adventurer, raidKey: string): RiftRun | null {
     const member = heroRaid(state, hero.id);
     const boss = member && raidBoss(member.attempt, member.def);
-    if (!member || member.def.key !== raidKey || !boss || !member.attempt.line.includes(hero.id)) return null;
+    if (!member || member.def.key !== raidKey || !boss) return null;
+    // The room is the line's: led by the hero asked for if they're fighting in it, else whoever is.
+    const fighter = raidFighters(state, member.attempt);
+    const lead = fighter.includes(hero) ? hero : fighter[0];
+    if (lead) hero = lead;
     const questKey = raidQuestKey(raidKey);
     const quest = quests[questKey];
     const room = quest.encounters.length - 1;
@@ -455,8 +459,28 @@ export function createRaidRun(state: GameState, hero: Adventurer, raidKey: strin
         earned: emptyHaul(), bags: [], roomDrops: 0, door: null, result: 'running', clock: 0, notes: [], looted: [], dropped: [], picked: [],
         raid: raidKey,
     };
+    // Nobody fighting just now (all down or still to step in): the room waits for the next one.
+    if (!lead) run.result = 'lost';
     syncRaidBoss(run);
     return run;
+}
+
+// The heroes fighting in an attempt's line, front first.
+export function raidFighters(state: GameState, attempt: {line: string[]}): Adventurer[] {
+    return attempt.line.map(id => state.adventurers.find(a => a.id === id)).filter((a): a is Adventurer => a?.activity.kind === 'fighting');
+}
+
+// Another of the line's heroes takes the room over: the player switched to them, or (`fresh`) they
+// step in after the room's last hero fell.
+export function takeOverRaid(run: RiftRun, hero: Adventurer, fresh = false): boolean {
+    const member = heroRaid(run.state, hero.id);
+    if (!run.raid || member?.def.key !== run.raid || !raidFighters(run.state, member.attempt).includes(hero)) return false;
+    run.hero = hero;
+    takeOverHero(run.arena, run.state, hero, fresh);
+    run.erosion = undefined;
+    run.result = 'running';
+    syncRaidBoss(run);
+    return true;
 }
 
 // The room's boss carries the attempt's boss's life: what the hero took off since the last step goes

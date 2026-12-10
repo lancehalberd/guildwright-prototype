@@ -27,6 +27,13 @@ import type {Adventurer, CraftedItem, GameState, MonsterState, RaidAttempt, Raid
 let handHero: string | null = null;
 export function setRaidHand(id: string | null) { handHero = id; }
 export function raidHand(): string | null { return handHero; }
+// Rift Walk: a raid only runs while its room is shown and not paused. Any other time its clock,
+// its line, its queue and its recovering heroes all hold still, like a quest run left paused.
+let liveRaid: string | null = null;
+export function setRaidLive(key: string | null) { liveRaid = key; }
+export function raidHeld(state: GameState, key: string): boolean {
+    return !!state.riftWalk && liveRaid !== key;
+}
 
 // The raid clock: raids ignore the game speed (see tick in runner.ts).
 export function raidNow(state: GameState): number {
@@ -105,6 +112,13 @@ export function raidBlocked(state: GameState, key: string): string | null {
     // A run played by hand can't be dropped from here: it ends in its own room.
     const busy = state.adventurers.find(a => [...rs.party, ...rs.queue].includes(a.id) && a.activity.kind === 'rift');
     if (busy) return `${busy.name} is on a Rift Walk run`;
+    // Rift Walk: one room at a time, and a raid runs only while its room is up.
+    if (state.riftWalk) {
+        const rift = state.adventurers.find(a => a.activity.kind === 'rift');
+        if (rift) return `Finish ${rift.name}'s Rift Walk run first`;
+        const other = raidList.find(d => d.key !== key && state.raids?.[d.key]?.attempt);
+        if (other) return `${other.name} is under way`;
+    }
     return null;
 }
 
@@ -229,6 +243,11 @@ export function tickRaidsBefore(state: GameState, dt: number, rng: Rng) {
         for (const id of [...attempt.line, ...attempt.queue, ...attempt.down]) {
             const hero = state.adventurers.find(a => a.id === id);
             if (!hero || hero.assignment?.questKey !== raidQuest) leaveAttempt(state, def, attempt, id);
+        }
+        // Held (Rift Walk, room hidden or paused): the deadline moves with the clock.
+        if (raidHeld(state, def.key)) {
+            attempt.endsAt += dt;
+            continue;
         }
         // Out of time: everyone back to their quests, and the boss heals to full.
         if (raidNow(state) >= attempt.endsAt) {
@@ -394,9 +413,9 @@ function endAttempt(state: GameState, def: RaidDef, rs: RaidState, killed: boole
     for (const id of [...attempt.line, ...attempt.queue, ...attempt.down]) {
         leaveAttempt(state, def, attempt, id);
         // After a kill everyone holds still while the victory plays out (main.ts ends it as the view
-        // hands back), so their quest starts fresh afterwards.
+        // hands back), so their quest starts fresh afterwards. Rift Walk shows no victory scene.
         const hero = state.adventurers.find(a => a.id === id);
-        if (killed && hero) hero.raidHold = raidNow(state) + VICTORY_HOLD;
+        if (killed && hero && !state.riftWalk) hero.raidHold = raidNow(state) + VICTORY_HOLD;
     }
     delete rs.attempt;
     // The attempt is over, so its heroes come off the roster too (Chris): the next one starts empty.

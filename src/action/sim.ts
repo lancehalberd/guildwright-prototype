@@ -635,6 +635,30 @@ export function createArena(state: GameState, hero: Adventurer, questKey = 'bram
     };
 }
 
+// Another hero takes the room's place (a raid's line: the player switches to them, or they step in
+// after the last one fell): their stats, weapons and life, where the body stands. `fresh`: stepping
+// in after a defeat, at the door, with the room's bullets cleared.
+export function takeOverHero(arena: Arena, state: GameState, hero: Adventurer, fresh = false) {
+    const baseStats = getCachedStats(state, hero);
+    const stats = corrode(baseStats, arena.stacks.corrosion);
+    const g = (k: keyof AdventurerStats['gear']) => stats.gear[k] ?? 0;
+    arena.heroId = hero.id;
+    arena.baseStats = baseStats;
+    arena.stats = stats;
+    arena.strikes = heroStrikes(state, hero, baseStats);
+    arena.ailmentBonus = {chance: {burn: g('igniteChance'), chill: g('chillChance'), shock: g('shockChance')}, effect: g('ailmentEffect')};
+    const b = arena.hero;
+    b.hp = Math.max(1, Math.min(stats.maxHealth, hero.hp));
+    b.ward = Math.min(stats.maxWard, hero.ward ?? 0);
+    b.cooldown = 0; b.strike = 0; b.exposed = 0; b.ailments = {}; b.hurt = 9; b.vx = 0; b.vy = 0;
+    if (fresh) {
+        b.x = WALL + 60; b.y = arena.h / 2;
+        arena.bullets = [];
+        arena.hazards = [];
+    }
+    arena.result = 'fighting';
+}
+
 // The nearest living monster, for auto-aim and homing.
 export function nearestMonster(arena: Arena, x = arena.hero.x, y = arena.hero.y): MonsterBody | undefined {
     let best: MonsterBody | undefined, bestD = Infinity;

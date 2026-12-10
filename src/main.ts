@@ -32,7 +32,7 @@ import {installTextures} from './ui/textures';
 import {guildHallSizes} from './ui/guildSizes';
 import {decoUrl, GROUND, mapGroundUrl, MOUNTAINS, BUSHES, ROCKS, SEA_X, siteArtUrl, SMALL, TREES} from './ui/mapArt';
 import {openCodex} from './ui/codex';
-import {arenaBossRoom, arenaOpen, arenaRaid, arenaRun, arenaRunOpen, closeArena, openArena, setArenaShown, setShowHitboxes, showHitboxes} from './ui/arena';
+import {arenaBossRoom, arenaOpen, arenaRaid, arenaRun, arenaRunOpen, arenaTakeOver, arenaWatch, dropArena, openArena, setArenaShown, setShowHitboxes, showHitboxes} from './ui/arena';
 import {revealCodex, syncCodex} from './engine/codex';
 import {activityText, clearFlag, currentRoom, heroCleared, clock, contractsOpen, selectHero, openGuildSection, renderBenchCompare, renderBenchPanel, renderGearPanel, renderPanel, renderPickerPanel, renderRecapPanel, renderRunPanel, renderRunStrip, renderStarterPick, type Ctx, type UiState} from './ui/panels';
 
@@ -339,6 +339,8 @@ function clearGameUi() {
 // import): queued events and drop cards from the old game, the map pan, the hero row's scroll, and
 // the tutorial's timers and current section, so the new game's tutorials start clean.
 function resetGameSession() {
+    // A room left open belongs to the old game.
+    dropArena();
     dropToasts = [];
     userPanned = false;
     drainDropEvents(); drainCombatEvents(); drainContractEvents(); drainPortalEvents(); drainRaidEvents();
@@ -797,6 +799,8 @@ setWorldSwitcher((target, options) => crossToWorld(target, options));
 setRunLauncher((hero, questKey) => {
     // One run at a time, and there's no small view for one: back to it, with a word on why.
     const current = arenaRun();
+    const raid = Object.keys(state.raids ?? {}).find(k => state.raids?.[k]?.attempt);
+    if (raid) { showToast(`${raids[raid].name} is under way. One room at a time: the run can start once the raid ends.`); return; }
     if (current) {
         // Another hero's run: say so and stay put (the room shows only with its own hero selected).
         if (current.hero.id !== hero.id) { showToast(`${current.hero.name} is in ${quests[current.questKey].name}. Finish or abandon that run first.`); return; }
@@ -1614,7 +1618,7 @@ function watchedRaid(heroId: string) {
 function startFinale(e: RaidEvent): boolean {
     const hero = state.adventurers.find(a => a.id === ui.hero) ?? state.adventurers[0];
     const a = e.snapshot;
-    if (ui.view !== 'battle' || !a || !hero || ![...a.line, ...a.queue, ...a.down].includes(hero.id)) return false;
+    if (state.riftWalk || ui.view !== 'battle' || !a || !hero || ![...a.line, ...a.queue, ...a.down].includes(hero.id)) return false;
     raidFinale = {e, attempt: a, start: performance.now(), storied: false};
     return true;
 }
@@ -1660,7 +1664,16 @@ function battleActive(): boolean {
     // Back on the map once a hero has no run, or is idle at home without a run for their quest
     // (recalled, an endless run done, or unable to pay a new quest's entry fee).
     // A raid keeps the battle view up for as long as the attempt runs, whatever its hero is doing.
-    if (hero && watchedRaid(hero.id)) return true;
+    // (In a Rift Walk world a raid shows only as its room: never the auto-battle's raid scene.)
+    if (hero && watchedRaid(hero.id)) {
+        if (!state.riftWalk) return true;
+        ui.view = 'map';
+        return false;
+    }
+    if (state.riftWalk && hero && (quests[hero.run?.questKey ?? '']?.raid || quests[hero.assignment?.questKey ?? '']?.raid)) {
+        ui.view = 'map';
+        return false;
+    }
     if (!hero?.run || hero.activity.kind === 'idle' && hero.assignment?.questKey !== hero.run.questKey) {
         ui.view = 'map';
         return false;
@@ -1902,48 +1915,33 @@ function runToShow(hero: Adventurer): boolean {
     return !!hero.run && (!!hero.assignment || hero.activity.kind === 'resting' || hero.activity.kind === 'expedition');
 }
 
-// Rift Walk worlds: a raid's battle view, for a hero fighting in its line, is a room played by hand
-// (action/run.ts createRaidRun). Picking another hero in the line moves the room to them; picking
-// one waiting or recovering hands the room back to the auto-battle and shows the raid as usual. The
-// room waits while a quest run's room is open (one room at a time).
-// Set when the hero in a raid's room falls: the room goes to whoever leads the line next, once the
-// raid has stepped them in.
-let raidFollow: string | null = null;
+// Rift Walk worlds: a raid's battle view is always its room, played by hand (action/run.ts
+// createRaidRun); the auto-battle's raid scene never shows. Picking another hero fighting in the line
+// hands them the room where it stands; picking one waiting or recovering names them over the room,
+// which plays on with its own hero. The room stays up (paused while hidden) until the attempt ends,
+// and waits while a quest run's room is open (one room at a time).
 function syncRaidRoom() {
-    if (raidFollow) {
-        const attempt = state.raids?.[raidFollow]?.attempt;
-        const next = attempt && state.adventurers.find(a => a.id === attempt.line.find(id => state.adventurers.find(x => x.id === id)?.activity.kind === 'fighting'));
-        if (!attempt || !state.riftWalk) raidFollow = null;
-        else if (next) {
-            raidFollow = null;
-            selectHero(ui, next.id);
-            ui.view = 'battle';
-            renderAll();
-            return;
-        }
-    }
+    if (!state.riftWalk) return;
     const raidRoom = arenaRaid();
     if (raidRoom === undefined && arenaRunOpen()) return;
     const hero = state.adventurers.find(a => a.id === ui.hero) ?? state.adventurers[0];
-    const member = hero && state.riftWalk && ui.view === 'battle' ? heroRaid(state, hero.id) : undefined;
-    const fighting = !!member && member.attempt.line.includes(hero!.id) && hero!.activity.kind === 'fighting';
-    if (raidRoom !== undefined && (!fighting || arenaRun()?.hero.id !== hero!.id)) closeArena();
-    if (!fighting || arenaOpen()) return;
-    const run = createRaidRun(state, hero!, member!.def.key);
+    const member = hero ? heroRaid(state, hero.id) : undefined;
+    if (raidRoom !== undefined) {
+        if (!member || member.def.key !== raidRoom) return;
+        const fighting = member.attempt.line.includes(hero!.id) && hero!.activity.kind === 'fighting';
+        if (fighting && arenaRun()?.hero.id !== hero!.id) arenaTakeOver(hero!.id);
+        arenaWatch(fighting ? null : hero!.id);
+        return;
+    }
+    if (!member || ui.view !== 'battle') return;
+    const run = createRaidRun(state, hero!, member.def.key);
     if (!run) return;
-    openArena(state, hero!, () => {
-        const m = heroRaid(state, hero!.id);
-        if (run.result === 'lost' && m) {
-            // Down: on to whoever leads the line next (the raid steps them in on its next tick).
-            raidFollow = m.def.key;
-        } else if (run.result === 'returned' && m) {
-            // Stepped back: the hero fights on in the auto-battle; the raid shows as usual.
-            ui.view = 'map';
-        }
-        saveGame(state);
-        renderAll();
-    }, run, world);
+    // Opened by the page loading (a reload): held until the room is clicked, as a quest run is.
+    openArena(state, run.hero, () => { saveGame(state); renderAll(); }, run, world, !booted);
+    if (run.hero !== hero) arenaWatch(hero!.id);
 }
+// Set once the page has loaded and the game loop starts.
+let booted = false;
 
 // On a quest: an auto-battle run, or the Rift Walk run that's open.
 function onQuest(hero: Adventurer): boolean {
@@ -1955,7 +1953,10 @@ function renderAll() {
     syncRaidRoom();
     // A Rift Walk run stands in for the battle view: the map in its place pauses it. It's that
     // hero's battle view only: with another hero selected, the map shows (and the run waits).
-    if (arenaRunOpen() && !arenaRaid() && ui.view === 'battle' && arenaRun()?.hero.id !== (ui.hero ?? state.adventurers[0]?.id)) ui.view = 'map';
+    // A raid's room is every raid hero's (fighting, waiting or recovering).
+    const selected = ui.hero ?? state.adventurers[0]?.id;
+    const raidRoom = arenaRaid();
+    if (arenaRunOpen() && ui.view === 'battle' && (raidRoom ? heroRaid(state, selected ?? '')?.def.key !== raidRoom : arenaRun()?.hero.id !== selected)) ui.view = 'map';
     if (arenaRunOpen()) setArenaShown(ui.view === 'battle');
     renderHud();
     updateMap();
@@ -2813,8 +2814,6 @@ function frame(now: number) {
     requestAnimationFrame(frame);
 }
 function frameStep(now: number) {
-    // A raid's room follows the line as heroes fall and step in.
-    if (raidFollow) syncRaidRoom();
     // Clamp long gaps (a hidden tab) so the game never fast-forwards. There is no offline progress.
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
@@ -3129,4 +3128,5 @@ if (state.notices?.length) {
     state.notices = [];
     window.setTimeout(() => showToast(text, 8000), 2500);
 }
+booted = true;
 requestAnimationFrame(frame);
