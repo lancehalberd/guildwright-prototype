@@ -132,6 +132,8 @@ export function startRaid(state: GameState, key: string, rng: Rng = Math.random)
 // place in the line.
 function enterAttempt(state: GameState, def: RaidDef, attempt: RaidAttempt, hero: Adventurer) {
     attempt.prior[hero.id] = hero.assignment?.questKey ?? null;
+    // An Expedition under way waits for them, as an assigned quest does.
+    if (hero.activity.kind === 'expedition') hero.pausedExpedition = {activity: {...hero.activity, modifiers: [...hero.activity.modifiers]}, run: hero.run};
     hero.assignment = {questKey: raidQuestKey(def.key)};
     if (hero.run?.stats) {
         hero.previousRunStats = hero.run.stats;
@@ -163,7 +165,20 @@ function leaveAttempt(state: GameState, def: RaidDef, attempt: RaidAttempt, id: 
     const a = hero.activity;
     if (a.kind === 'fighting' && a.questKey === raidQuest) startRest(state, hero, raidQuest, false);
     else if (a.kind === 'idle') hero.activity = {kind: 'idle'};
+    // Back to a paused Expedition: at once if they were waiting, else once their rest is over.
+    if (hero.activity.kind === 'idle') resumeExpedition(hero);
     delete attempt.prior[id];
+}
+
+// Picks a paused Expedition back up where it was (assigned elsewhere since: dropped).
+export function resumeExpedition(hero: Adventurer): boolean {
+    const p = hero.pausedExpedition;
+    if (!p) return false;
+    delete hero.pausedExpedition;
+    if (hero.assignment) return false;
+    hero.activity = p.activity;
+    if (p.run) hero.run = p.run;
+    return true;
 }
 
 // A fighting hero enters the line at the back.

@@ -16,7 +16,7 @@ import {BOLT_CRIT_LEVELS, BOLT_EVERY, BRAMBLE_BLOCK_SHARE, BRAMBLE_SHARE, CAPACI
 import {activeRules, corrode, corrosionFactor, corrosionStackChance, erode, erosionStacks, KARMA_DPS, REFLECT_SHARE} from './rules';
 import {raidList, raidOfQuest, raids, raidStorm} from '../data/raids';
 import {questPrestigeScale, raidPrestigeScale} from './prestige';
-import {heroRaid, raidHand, raidNow, tickRaidsAfter, tickRaidsBefore} from './raids';
+import {heroRaid, raidHand, raidNow, resumeExpedition, tickRaidsAfter, tickRaidsBefore} from './raids';
 // The takenBy key for reflected damage (monster keys never start with a colon).
 export const REFLECT_SOURCE = ':reflect';
 import {levelUpRestock} from './shop';
@@ -35,6 +35,8 @@ export function assignQuest(state: GameState, adventurer: Adventurer, questKey: 
     }
     const wasAssigned = adventurer.assignment?.questKey;
     adventurer.assignment = {questKey};
+    // Sent somewhere new: a paused Expedition is given up (a raid keeps it; see engine/raids.ts).
+    if (!raidOfQuest(questKey)) delete adventurer.pausedExpedition;
     if (adventurer.activity.kind === 'idle') {
         startRun(state, adventurer);
     } else if (adventurer.activity.kind === 'traveling' && wasAssigned !== questKey) {
@@ -1873,6 +1875,8 @@ export function tickAdventurer(state: GameState, adventurer: Adventurer, dt: num
                 // Waits at the end of the rest until the last fight's effects are done.
                 if (leaveGate(adventurer)) startRun(state, adventurer);
                 else activity.remaining = 0;
+            } else if (raidOfQuest(activity.questKey) && resumeExpedition(adventurer)) {
+                // Rested after a raid: back to the Expedition it called them away from.
             } else {
                 adventurer.activity = {kind: 'idle'};
             }

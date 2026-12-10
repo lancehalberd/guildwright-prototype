@@ -70,6 +70,7 @@ export function startExpedition(state: GameState, hero: Adventurer, entry: RunBo
     const block = expeditionBlock(state, hero, entry);
     if (block) return block;
     hero.assignment = null;
+    delete hero.pausedExpedition;
     beginRun(state, hero, entry.questKey, entry.modifiers);
     hero.activity = {kind: 'expedition', questKey: entry.questKey, modifiers: [...entry.modifiers], elapsed: 0, total: expeditionSeconds(entry), rooms: 0};
     return null;

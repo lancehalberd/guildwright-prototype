@@ -503,6 +503,8 @@ export interface Adventurer {
     run?: RunRecord
     // Rift Walk: the hero's most recent hand clears, newest first, one per quest and modifier set.
     runBook?: RunBookEntry[]
+    // An Expedition a raid called the hero away from, picked up where it was when the raid lets them go.
+    pausedExpedition?: {activity: Extract<Activity, {kind: 'expedition'}>, run?: RunRecord}
     // The previous run's recap, for comparing against the current one.
     previousRunStats?: RunStats
     // Which run that was and how it ended, for showing its recap while the next one runs.
