@@ -1401,7 +1401,18 @@ function tickRules(arena: Arena, dt: number) {
 
 // ---- Monster patterns ----
 
-function shoot(arena: Arena, m: {x: number, y: number, id: number}, attack: Attack, angle: number, speed: number, radius: number, life: number, extra: Partial<Bullet> = {}): Bullet {
+// Monster bullet reach (speed times seconds of flight). Patterns were tuned at long (650+), medium
+// (500 to 650) and short (under 500) reach; long and medium fly half as far, and short ones at most
+// SHORT_REACH, 80% of a typical medium shot's new reach (600 halved).
+const LONG_MEDIUM_REACH = 0.5, SHORT_FROM = 500, SHORT_REACH = 0.8 * 600 * LONG_MEDIUM_REACH;
+function bulletLife(speed: number, life: number): number {
+    const reach = speed * life;
+    return reach >= SHORT_FROM ? life * LONG_MEDIUM_REACH : Math.min(reach, SHORT_REACH) / speed;
+}
+
+// `lob`: thrown to land where the hero stands (puddles, boulders), so its flight time is its own.
+function shoot(arena: Arena, m: {x: number, y: number, id: number}, attack: Attack, angle: number, speed: number, radius: number, life: number, extra: Partial<Bullet> = {}, lob = false): Bullet {
+    if (!lob) life = bulletLife(speed, life);
     speed *= BULLET_SPEED;
     const b: Bullet = {x: m.x, y: m.y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, life: life / BULLET_SPEED, radius, damage: attack.bulletDamage, attack, from: m.id, ...extra};
     arena.bullets.push(b);
@@ -1559,7 +1570,7 @@ function firePattern(arena: Arena, m: MonsterBody, attack: Attack) {
         case 'puddle': {
             // A slow glob thrown at where the hero stands; it spreads into a lingering zone there.
             const d = dist(m.x, m.y, hero.x, hero.y);
-            shoot(arena, m, attack, a, 170, 11, Math.min(3, d / 170), {puddle: true});
+            shoot(arena, m, attack, a, 170, 11, Math.min(3, d / 170), {puddle: true}, true);
             break;
         }
         case 'homing':
@@ -1605,13 +1616,13 @@ function firePattern(arena: Arena, m: MonsterBody, attack: Attack) {
             // Lobbed at where the hero stands; it breaks into a ring there.
             const p = {x: hero.x, y: hero.y};
             const d = dist(m.x, m.y, p.x, p.y);
-            shoot(arena, m, attack, angleTo(m.x, m.y, p.x, p.y), BOULDER_SPEED, 13, Math.min(4.8, d / BOULDER_SPEED), {burst: 8, spiral: {every: SPIRAL_EVERY, t: SPIRAL_EVERY, angle: arena.rng() * Math.PI}});
+            shoot(arena, m, attack, angleTo(m.x, m.y, p.x, p.y), BOULDER_SPEED, 13, Math.min(4.8, d / BOULDER_SPEED), {burst: 8, spiral: {every: SPIRAL_EVERY, t: SPIRAL_EVERY, angle: arena.rng() * Math.PI}}, true);
             break;
         }
         case 'snipe': {
             // A thin aim line, then a very fast shot along it: step off the line.
             const la = leadAngle(arena, m, 650, 0.5);
-            arena.flashes.push({kind: 'aim', x: m.x, y: m.y, x2: m.x + Math.cos(la) * 1200, y2: m.y + Math.sin(la) * 1200, radius: 1, color: '#ff8787', t: 0.45, max: 0.45});
+            arena.flashes.push({kind: 'aim', x: m.x, y: m.y, x2: m.x + Math.cos(la) * 650, y2: m.y + Math.sin(la) * 650, radius: 1, color: '#ff8787', t: 0.45, max: 0.45});
             emit(arena, m, attack, 1, 0.45, (ar, mm) => { shoot(ar, {x: m.x, y: m.y, id: mm.id}, attack, la, 650, 5, 2); });
             break;
         }
