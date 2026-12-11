@@ -47,6 +47,8 @@ export interface PeddlerState {
     // The last visit's stock; held offers carry over to the next visit.
     stock: PeddlerOffer[]
     visits: number
+    // The last visit the player has looked at (opened the peddler during it); a newer one is marked as new.
+    seenVisit?: number
 }
 
 export function peddlerUnlocked(state: GameState): boolean {
@@ -142,6 +144,13 @@ export function offerPrice(state: GameState, offer: PeddlerOffer): number {
     // Counted on the plain material, so a premium costs exactly 5 times its plain version.
     const scarce = (state.obtained[plainKey(offer.material)] ?? 0) < RARE_FOUND ? RARE_MARKUP : 1;
     return Math.round(base * scarce * (isPremium(offer.material) ? PREMIUM_PRICE_MULTIPLIER : 1));
+}
+
+// New offers the player hasn't looked at yet: this visit's unsold, unheld stock until the peddler is opened.
+export function unseenOffers(state: GameState): number {
+    const p = state.peddler;
+    if (!p || !peddlerHere(state) || p.seenVisit === p.visits) return 0;
+    return p.stock.filter(o => !o.sold && !o.held).length;
 }
 
 export function holdCount(state: GameState): number {

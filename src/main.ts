@@ -27,7 +27,7 @@ import {drainRaidEvents, heroRaid, raidNow, raidState, type RaidEvent, raidBoss,
 import {salvageLevel, salvageVisible} from './engine/salvage';
 import {BENCH_PRICE, hasBench, setHoldLevelRestock, shopStock} from './engine/shop';
 import {portalSecondsLeft} from './engine/portal';
-import {peddlerHere, peddlerUnlocked, updatePeddler} from './engine/peddler';
+import {peddlerHere, peddlerUnlocked, unseenOffers, updatePeddler} from './engine/peddler';
 import {installTextures} from './ui/textures';
 import {guildHallSizes} from './ui/guildSizes';
 import {decoUrl, GROUND, mapGroundUrl, MOUNTAINS, BUSHES, ROCKS, SEA_X, siteArtUrl, SMALL, TREES} from './ui/mapArt';
@@ -1356,7 +1356,7 @@ function updateMap() {
         const p = state.peddler;
         const here = peddlerHere(state);
         peddlerEl.style.display = peddlerUnlocked(state) && p ? '' : 'none';
-        peddlerEl.className = 'site peddler' + (here ? ' visiting' : ' locked') + (ui.panel?.kind === 'peddler' ? ' open' : '');
+        peddlerEl.className = 'site peddler' + (here ? ' visiting' : ' locked') + (ui.panel?.kind === 'peddler' ? ' open' : '') + (unseenOffers(state) ? ' nbadge' : '');
         peddlerEl.querySelector('.sub')!.textContent = !p ? '' : here ? `Leaves in ${clock(p.leavesAt! - state.time)}` : `Back in ${clock(p.nextVisit - state.time)}`;
     }
     if (worldGateEl) {
@@ -2082,6 +2082,16 @@ function applyGuidePulse() {
         if (!el) continue;
         el.classList.toggle('xbadge', !!badge);
         el.classList.toggle('short', badge === 'short');
+    }
+    // The peddler's new stock: a count on the road site and the HUD button until it's opened.
+    if (state.peddler && ui.panel?.kind === 'peddler' && peddlerHere(state)) state.peddler.seenVisit = state.peddler.visits;
+    const fresh = unseenOffers(state);
+    // (The site's badge sits on its glyph, so the count goes there.)
+    for (const [el, label] of [[peddlerEl, peddlerEl?.querySelector<HTMLElement>('.glyph')], [hudActionEls.find(a => a.key === 'peddler')?.el, null]] as const) {
+        if (!el) continue;
+        el.classList.toggle('nbadge', fresh > 0);
+        const at = label ?? el;
+        if (fresh) at.dataset.fresh = String(fresh); else delete at.dataset.fresh;
     }
     // Controls inside open panels that finish the step.
     markGuide(document.body);

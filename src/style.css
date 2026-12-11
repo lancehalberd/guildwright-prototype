@@ -1862,6 +1862,13 @@ body.reduce-motion .dialogveil, body.reduce-motion .dialog { animation-duration:
 .site.xbadge .glyph.guildart::after { top: auto; bottom: calc(var(--gh) - 16px); right: calc(50% - var(--gw) / 2 - 4px); }
 .hudact.xbadge::after { width: 15px; height: 15px; top: -4px; right: -5px; font-size: 13px; line-height: 14px; border-width: 1.5px; }
 .site.xbadge.short .glyph::after, .hudact.xbadge.short::after { background: #8b8b8b; }
+/* New peddler stock not looked at yet: the count of new offers, in the same badge. */
+.site.nbadge .glyph::after, .hudact.nbadge::after {
+    content: attr(data-fresh); position: absolute; top: -5px; right: -5px; width: 20px; height: 20px; border-radius: 50%;
+    background: #d9822b; color: #fff; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+    font: 800 13px/16px system-ui, sans-serif; text-align: center; pointer-events: none; z-index: 2;
+}
+.hudact.nbadge::after { width: 15px; height: 15px; top: -4px; right: -5px; font-size: 10px; line-height: 12px; border-width: 1.5px; }
 
 /* v345: the next guild expansion as one clickable card: the hall as it stands with chevrons rising
    beside it, the fame bar, what it opens and the price. */
