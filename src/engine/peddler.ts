@@ -14,7 +14,7 @@ import type {GameState, Tier} from './types';
 // slot on 1 visit in 4 with a mythic-pool material (from quests the guild has cleared) or a premium uncommon. Rare and mythic stock is
 // premium only at the usual drop chance.
 //
-// Holds: an offer can be held so the next visit keeps it in its slot instead of rolling a new one.
+// Holds: an offer can be held so the next visit keeps it, on top of the visit's full new stock.
 // The first hold costs HOLD_BASE gold and each further one doubles for every hold already active.
 // Releasing is free; a released offer whose visit has ended leaves the stock at once.
 
@@ -47,6 +47,8 @@ export interface PeddlerState {
     // The last visit's stock; held offers carry over to the next visit.
     stock: PeddlerOffer[]
     visits: number
+    // The last visit the player has looked at (opened the peddler during it); a newer one is marked as new.
+    seenVisit?: number
 }
 
 export function peddlerUnlocked(state: GameState): boolean {
@@ -97,26 +99,19 @@ function rollOffer(state: GameState, slot: PeddlerOffer['slot'], exclude: Set<st
     return undefined;
 }
 
-// A new visit's stock: held offers keep their places, everything else rolls again.
+// A new visit's stock: held offers stay on top of a full new roll (two main slots and maybe a
+// bonus), so holding never costs a new offer. New offers skip materials already held.
 function rollStock(state: GameState, previous: PeddlerOffer[], rng: () => number): PeddlerOffer[] {
-    const held = previous.filter(o => o.held && !o.sold);
-    const used = new Set(held.map(o => plainKey(o.material)));
+    const stock = previous.filter(o => o.held && !o.sold);
+    const used = new Set(stock.map(o => plainKey(o.material)));
     const slots: PeddlerOffer['slot'][] = ['main', 'main', ...(rng() < BONUS_CHANCE ? ['bonus' as const] : [])];
-    const stock: PeddlerOffer[] = [];
     for (const slot of slots) {
-        const keep = held.find(o => o.slot === slot && !stock.includes(o));
-        if (keep) {
-            stock.push(keep);
-            continue;
-        }
         const offer = rollOffer(state, slot, used, rng);
         if (offer) {
             used.add(plainKey(offer.material));
             stock.push(offer);
         }
     }
-    // A held bonus offer stays even on a visit that wouldn't have rolled a bonus slot.
-    for (const o of held) if (!stock.includes(o)) stock.push(o);
     return stock;
 }
 
@@ -149,6 +144,13 @@ export function offerPrice(state: GameState, offer: PeddlerOffer): number {
     // Counted on the plain material, so a premium costs exactly 5 times its plain version.
     const scarce = (state.obtained[plainKey(offer.material)] ?? 0) < RARE_FOUND ? RARE_MARKUP : 1;
     return Math.round(base * scarce * (isPremium(offer.material) ? PREMIUM_PRICE_MULTIPLIER : 1));
+}
+
+// New offers the player hasn't looked at yet: this visit's unsold, unheld stock until the peddler is opened.
+export function unseenOffers(state: GameState): number {
+    const p = state.peddler;
+    if (!p || !peddlerHere(state) || p.seenVisit === p.visits) return 0;
+    return p.stock.filter(o => !o.sold && !o.held).length;
 }
 
 export function holdCount(state: GameState): number {

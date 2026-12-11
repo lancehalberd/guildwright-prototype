@@ -1,15 +1,18 @@
 import './style.css';
+import {getMusicVolume, getSfxVolume, isMusicOn, isMuted, isSfxOn, setMusicOn, setMusicScene, setMusicVolume, setMuted, setSfxOn, setSfxVolume, startMusic} from './ui/music';
 import {isPremium, materialOrder, premiumBonus, requireMaterial} from './data/materials';
-import {applyWorld, switchWorld, worldGateShown, worldIndex} from './engine/worlds';
-import {setWorldSwitcher} from './ui/panels';
+import {applyWorld, switchWorld, worldGateShown, worldIndex, type NewWorldOptions} from './engine/worlds';
+import {setRunLauncher, setWorldSwitcher} from './ui/panels';
+import {createRaidRun, resumeRun, startQuestRun} from './action/run';
 import {classes, endlessKey, questHiddenOnMap, questOrder, questShape, quests, unlockKeys, unlockMet, unlockQuestNames} from './data/quests';
 import {devDrop, devPremiumDrop, getAutoRecoverBudget, getRecoverCost, recoverInstantly, drainCombatEvents, drainPortalEvents, pendingExtraFight, drainContractEvents, drainDropEvents, hasPendingCombatEvents, setLeaveGate, tick, TICK_SECONDS} from './engine/runner';
 import {ensureGuildContracts, ensurePersonalContract} from './engine/contracts';
 import {CombatView, setCombatSpeed, timeScale, VICTORY_BANNER_AT} from './ui/combatView';
 import {closePreview, openPreview, previewOpen} from './ui/preview';
+import {openAudioLab} from './ui/audioLab';
 import {backgroundUrl} from './ui/backgrounds';
 import {clearSave, exportSave, importSave, loadGame, saveGame} from './engine/save';
-import {addMaterial, checkProgress, nextExpansion, createNewGame, getQuestProgress, isModifierUnlocked, isQuestCleared, isQuestUnlocked} from './engine/state';
+import {addMaterial, checkProgress, isDebugMode, nextExpansion, createNewGame, setDebugMode, getQuestProgress, isModifierUnlocked, isQuestCleared, isQuestUnlocked} from './engine/state';
 import {getCachedStats, invalidateStats, levelCap, totalXpForLevel} from './engine/stats';
 import type {Adventurer, GameState, QuestDef, RaidAttempt, Tier} from './engine/types';
 import {adoptHandlers, fontZoomFix, h, shortNumber, svg, type Listened} from './ui/dom';
@@ -24,13 +27,14 @@ import {drainRaidEvents, heroRaid, raidNow, raidState, type RaidEvent, raidBoss,
 import {salvageLevel, salvageVisible} from './engine/salvage';
 import {BENCH_PRICE, hasBench, setHoldLevelRestock, shopStock} from './engine/shop';
 import {portalSecondsLeft} from './engine/portal';
-import {peddlerHere, peddlerUnlocked, updatePeddler} from './engine/peddler';
+import {peddlerHere, peddlerUnlocked, unseenOffers, updatePeddler} from './engine/peddler';
 import {installTextures} from './ui/textures';
 import {guildHallSizes} from './ui/guildSizes';
 import {decoUrl, GROUND, mapGroundUrl, MOUNTAINS, BUSHES, ROCKS, SEA_X, siteArtUrl, SMALL, TREES} from './ui/mapArt';
 import {openCodex} from './ui/codex';
+import {arenaBossRoom, arenaOpen, arenaPlaying, pauseArena, arenaRaid, arenaRun, arenaRunOpen, arenaTakeOver, arenaWatch, dropArena, openArena, setArenaShown, setShowHitboxes, showHitboxes} from './ui/arena';
 import {revealCodex, syncCodex} from './engine/codex';
-import {activityText, clearFlag, heroCleared, clock, contractsOpen, selectHero, openGuildSection, renderBenchCompare, renderBenchPanel, renderGearPanel, renderPanel, renderPickerPanel, renderRecapPanel, renderRunPanel, renderRunStrip, renderStarterPick, type Ctx, type UiState} from './ui/panels';
+import {activityText, clearFlag, currentRoom, heroCleared, clock, contractsOpen, selectHero, openGuildSection, renderBenchCompare, renderBenchPanel, renderGearPanel, renderPanel, renderPickerPanel, renderRecapPanel, renderRunPanel, renderRunStrip, renderStarterPick, type Ctx, type UiState} from './ui/panels';
 
 const glyphs = {
     guild: '<svg viewBox="0 0 32 32"><path d="M5 15 16 6l11 9"/><path d="M8 13v13h16V13"/><path d="M13 26v-7h6v7"/><path d="M16 6V2l5 1.5L16 5"/></svg>',
@@ -109,7 +113,13 @@ const themeIcons: Record<Theme, string> = {
     light: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>',
     dark: '<svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg>',
 };
+const soundIcons = {
+    on: '<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>',
+    off: '<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l5 6M22 9l-5 6"/></svg>',
+};
 let devOpen = false;
+// Debug mode is a dev setting kept on this device, not in the save.
+try { setDebugMode(localStorage.getItem('gw-debug') === '1'); } catch { /* private mode */ }
 // Motion preference, kept per browser apart from the save (Chris, v410). Full is the default even
 // when the device asks for reduced motion: players met with that Windows setting on didn't know it
 // was. Reduced keeps the floating numbers drifting gently and stops lunges, shakes and pulses.
@@ -120,6 +130,7 @@ let motionPref: MotionPref = (() => { try { const v = localStorage.getItem(MOTIO
 const reducedMotion = () => motionPref === 'reduced' || (motionPref === 'device' && deviceReducedMotion.matches);
 function applyMotion() { document.body.classList.toggle('reduce-motion', reducedMotion()); }
 applyMotion();
+startMusic();
 deviceReducedMotion.addEventListener('change', applyMotion);
 function setMotionPref(pref: MotionPref) {
     motionPref = pref;
@@ -193,10 +204,11 @@ function renderHud() {
         ),
         h('button', {
             class: 'btn themebtn',
-            title: `Theme: ${theme === 'auto' ? 'follows your device' : theme}. Click to change.`,
-            'aria-label': `Theme: ${theme}. Change theme`,
-            onclick: () => { theme = theme === 'auto' ? 'light' : theme === 'light' ? 'dark' : 'auto'; applyTheme(); renderHud(); saveView(); },
-        }, svg(themeIcons[theme]), h('span', {class: 'themelabel'}, theme === 'auto' ? 'Auto' : theme === 'light' ? 'Light' : 'Dark')),
+            title: isMuted() ? 'Sound is muted. Click to unmute.' : 'Click to mute all sound. Music and effects settings are under Dev, Preferences.',
+            'aria-label': isMuted() ? 'Unmute sound' : 'Mute all sound',
+            'aria-pressed': String(isMuted()),
+            onclick: () => { setMuted(!isMuted()); renderHud(); },
+        }, svg(isMuted() ? soundIcons.off : soundIcons.on), h('span', {class: 'themelabel'}, isMuted() ? 'Muted' : 'Sound')),
         h('button', {class: 'btn devbtn', onclick: () => { devOpen = !devOpen; renderHud(); }}, 'Dev'),
         ...(devOpen ? [devMenu()] : []),
     );
@@ -280,8 +292,9 @@ function updateHudActions() {
             el.classList.toggle('open', split && ui.view === 'battle' && !panelsOpen());
             const battle = ui.view === 'battle' && !split;
             const hero = state.adventurers.find(a => a.id === ui.hero) ?? state.adventurers[0];
-            const onQuest = !!(hero?.run && hero.assignment);
-            const label = battle ? 'Back to the map (M)' : onQuest ? `Watch ${hero!.name}'s fight (B)` : `${hero?.name ?? 'The selected hero'} isn't on a quest`;
+            const rift = arenaRunOpen();
+            const onQuest = rift || !!(hero?.run && hero.assignment);
+            const label = battle ? 'Back to the map (M)' : rift ? 'Back to the run (B)' : onQuest ? `Watch ${hero!.name}'s fight (B)` : `${hero?.name ?? 'The selected hero'} isn't on a quest`;
             const glyph = battle ? 'map' : 'battle';
             if (el.dataset.glyph !== glyph) { el.dataset.glyph = glyph; el.replaceChildren(svg(glyphs[glyph])); }
             el.disabled = !battle && !onQuest;
@@ -326,6 +339,8 @@ function clearGameUi() {
 // import): queued events and drop cards from the old game, the map pan, the hero row's scroll, and
 // the tutorial's timers and current section, so the new game's tutorials start clean.
 function resetGameSession() {
+    // A room left open belongs to the old game.
+    dropArena();
     dropToasts = [];
     userPanned = false;
     drainDropEvents(); drainCombatEvents(); drainContractEvents(); drainPortalEvents(); drainRaidEvents();
@@ -396,6 +411,16 @@ function saveTools(): HTMLElement {
     );
 }
 
+// A sound preference: an on/off button and a volume slider (dimmed while off or muted).
+function soundRow(label: string, title: string, isOn: () => boolean, setOn: (on: boolean) => void, getVol: () => number, setVol: (v: number) => void) {
+    const slider = h('input', {type: 'range', min: '0', max: '100', step: '5', value: String(getVol()), 'aria-label': `${label} volume`,
+        oninput: (e: Event) => setVol(Number((e.target as HTMLInputElement).value))}) as HTMLInputElement;
+    slider.disabled = !isOn();
+    return h('div', {class: 'soundrow', title},
+        h('button', {class: 'btn', 'aria-pressed': String(isOn()), onclick: () => { setOn(!isOn()); renderHud(); }}, `${label}: ${isOn() ? 'on' : 'off'}`),
+        slider,
+    );
+}
 function devMenu(): HTMLElement {
     const confirmReset = h('button', {class: 'btn danger', onclick: () => {
         clearSave();
@@ -420,6 +445,11 @@ function devMenu(): HTMLElement {
         // Player preferences sit first. Add any new preference here, with the others, not among the
         // testing tools below.
         h('strong', null, 'Preferences'),
+        h('button', {class: 'btn themebtn', title: `Theme: ${theme === 'auto' ? 'follows your device' : theme}. Click to change.`, onclick: () => {
+            theme = theme === 'auto' ? 'light' : theme === 'light' ? 'dark' : 'auto'; applyTheme(); renderHud(); saveView();
+        }}, svg(themeIcons[theme]), `Theme: ${theme === 'auto' ? 'Auto' : theme === 'light' ? 'Light' : 'Dark'}`),
+        soundRow('Music', 'Background music. Off by default.', isMusicOn, setMusicOn, getMusicVolume, setMusicVolume),
+        soundRow('Effects', 'Rift Walk sound effects: hits, damage and loot.', isSfxOn, setSfxOn, getSfxVolume, setSfxVolume),
         h('button', {class: 'btn', title: 'Animation in battles and on the map. Full by default; Reduced keeps damage numbers drifting gently and stops lunges, shakes and pulses; Follow device uses the device\'s reduced motion setting.', onclick: () => {
             const order: MotionPref[] = ['full', 'reduced', 'device'];
             setMotionPref(order[(order.indexOf(motionPref) + 1) % order.length]);
@@ -432,6 +462,11 @@ function devMenu(): HTMLElement {
             showToast(hideDropToasts ? 'Item drop toasts are hidden' : 'Item drop toasts are back');
         }}, hideDropToasts ? 'Show item drop toasts' : 'Hide item drop toasts'),
         h('strong', null, 'Testing tools'),
+        h('button', {class: 'btn', 'aria-pressed': String(isDebugMode()), title: 'Debug mode: guild upgrades ignore fame and cost no gold, and in Rift Walk any encounter on the run strip can be clicked to jump straight to it', onclick: () => {
+            setDebugMode(!isDebugMode());
+            try { localStorage.setItem('gw-debug', isDebugMode() ? '1' : '0'); } catch { /* private mode */ }
+            renderAll();
+        }}, isDebugMode() ? 'Debug mode: on' : 'Debug mode: off'),
         h('button', {class: 'btn', onclick: () => { state.gold += 1000000; renderAll(); }}, '+1M gold'),
         h('button', {class: 'btn', onclick: () => { state.fame += 1000; renderAll(); }}, '+1000 fame'),
         h('button', {class: 'btn', onclick: () => {
@@ -453,6 +488,17 @@ function devMenu(): HTMLElement {
         // Later slots need a guild expansion, which needs fame.
         h('button', {class: 'btn', title: 'Raise fame to the next expansion and add its gold cost to your gold', onclick: () => { const next = nextExpansion(state); if (next) { state.fame = Math.max(state.fame, next.fame); state.gold += next.gold; } renderAll(); }}, 'Fame + gold to next expansion'),
         h('button', {class: 'btn', title: 'Step through every encounter as the battle view lays it out, and every class portrait and battle sprite', onclick: () => { devOpen = false; renderAll(); openPreview(document.body); }}, 'Art preview'),
+        h('button', {class: 'btn', title: 'Music tracks with their loop points (seek, hear the loop seam) and every sound effect', onclick: () => { devOpen = false; renderAll(); openAudioLab(document.body); }}, 'Audio lab'),
+        h('button', {class: 'btn', title: 'Rift Walk: pilot the selected hero through any quest room in real time. Practice only; nothing is saved.', onclick: () => {
+            const hero = state.adventurers.find(a => a.id === ui.hero) ?? state.adventurers[0];
+            if (!hero) { showToast('Hire a hero first'); return; }
+            devOpen = false;
+            renderAll();
+            openArena(state, hero, undefined, undefined, world);
+        }}, 'Rift Walk test room'),
+        // Only offered while this world walks the rifts.
+        state.riftWalk ? h('button', {class: 'btn', title: 'Draw the hero\'s, monsters\', bullets\' and zones\' hit boxes in Rift Walk rooms', onclick: () => { setShowHitboxes(!showHitboxes()); renderAll(); }},
+            showHitboxes() ? 'Hide hit boxes' : 'Show hit boxes') : null,
         h('button', {class: 'btn', title: 'Every source of a stat from bases, decorations and worn materials', onclick: () => { ui.panel = {kind: 'statExplorer'}; devOpen = false; renderAll(); }}, 'Stat explorer'),
         h('button', {class: 'btn', onclick: () => { showFuture = !showFuture; buildMap(); renderAll(); }}, showFuture ? 'Hide future map areas' : 'Preview future map areas'),
         h('button', {class: 'btn', title: 'Drag places to move them, add or remove roads and change their curves, then copy the layout', onclick: () => { devOpen = false; openLayoutEditor(); renderAll(); }}, 'Edit map layout'),
@@ -548,7 +594,7 @@ function heroBar(): HTMLElement {
             onclick: () => {
                 // In the battle view a card switches the battle to that hero, or back to the map when
                 // they aren't on a quest.
-                if (ui.view === 'battle' && !(hero.run && hero.assignment)) ui.view = 'map';
+                if (ui.view === 'battle' && !onQuest(hero)) ui.view = 'map';
                 const selected = (ui.hero ?? state.adventurers[0]?.id) === hero.id;
                 // Another hero's card only selects them: every open panel stays, and the ones that
                 // show the selected hero (character, run, bench) follow along.
@@ -568,7 +614,7 @@ function heroBar(): HTMLElement {
                     openPanel(raidKey ? {kind: 'raid', key: raidKey} : {kind: 'quest', key: questKey});
                     return;
                 }
-                if (!ui.runPanel && hero.run && hero.assignment) ui.runPanel = hero.id;
+                if (!ui.runPanel && runToShow(hero)) ui.runPanel = hero.id;
                 // Anything else showing (another panel, none, or on narrow screens the bench or
                 // merchant): their character panel takes its place.
                 if (ui.panel?.kind !== 'adventurer' || isNarrow() && (ui.benchOpen || ui.shopOpen)) {
@@ -748,10 +794,33 @@ function togglePanel(kind: 'guild' | 'peddler' | 'salvage') {
 // selected hero if they're in it, else the hero at the front. Phones show only the scene; the Raid
 // button in the strip or the hero's quest icon opens the panel there.
 // Crossing between worlds (the worlds panel): the whole game swaps, and the old world is stored.
-setWorldSwitcher(target => crossToWorld(target));
-function crossToWorld(target: number) {
+setWorldSwitcher((target, options) => crossToWorld(target, options));
+// Rift Walk worlds: sending a hero on a quest opens the run, played by hand.
+setRunLauncher((hero, questKey) => {
+    // One run at a time, and there's no small view for one: back to it, with a word on why.
+    const current = arenaRun();
+    const raid = Object.keys(state.raids ?? {}).find(k => state.raids?.[k]?.attempt);
+    if (raid) { showToast(`${raids[raid].name} is under way. One room at a time: the run can start once the raid ends.`); return; }
+    if (current) {
+        // Another hero's run: say so and stay put (the room shows only with its own hero selected).
+        if (current.hero.id !== hero.id) { showToast(`${current.hero.name} is in ${quests[current.questKey].name}. Finish or abandon that run first.`); return; }
+        if (current.questKey !== questKey) showToast(`${hero.name} is already in ${quests[current.questKey].name}. Abandon that run first.`);
+        ui.panel = null;
+        ui.view = 'battle';
+        renderAll();
+        return;
+    }
+    const run = startQuestRun(state, hero, questKey);
+    if (typeof run === 'string') { showToast(run); return; }
+    ui.panel = null;
+    openArena(state, hero, () => { saveGame(state); renderAll(); }, run, world);
+    // The run is the battle view: always show it, even when sent from the map.
+    ui.view = 'battle';
+    renderAll();
+});
+function crossToWorld(target: number, options?: NewWorldOptions) {
     saveGame(state);
-    state = switchWorld(state, target);
+    state = switchWorld(state, target, options);
     applyWorld(state);
     clearGameUi();
     resetGameSession();
@@ -835,7 +904,7 @@ function buildMap() {
         const hero = state.adventurers[index];
         if (!hero) return;
         selectHero(ui, hero.id);
-        if (hero.run && hero.assignment) ui.runPanel = hero.id;
+        if (runToShow(hero)) ui.runPanel = hero.id;
         openPanel({kind: 'adventurer', id: hero.id});
     }}));
     const future = showFuture ? futureSites.map(f => h('div', {class: 'site locked future', 'data-key': f.key, style: pos(f)},
@@ -1241,6 +1310,8 @@ function mapSpotOf(hero: GameState['adventurers'][number]): MapSpot {
     // In a raid: at the raid's site, faded unless fighting.
     if (assigned && raidOfQuest(assigned)) return {place: assigned, travel: false, faded: a.kind !== 'fighting'};
     if (a.kind === 'fighting') return {place: a.questKey, travel: false, faded: false};
+    // On an Expedition or a Rift Walk run: at the quest, like a hero fighting there.
+    if (a.kind === 'expedition' || a.kind === 'rift') return {place: a.questKey, travel: false, faded: false};
     // Setting out again from where the token already stands: no walk from the guild.
     if (a.kind === 'traveling') return last === a.questKey ? {place: a.questKey, travel: false, faded: false} : {place: a.questKey, travel: true, faded: false};
     if (a.kind === 'resting') {
@@ -1285,7 +1356,7 @@ function updateMap() {
         const p = state.peddler;
         const here = peddlerHere(state);
         peddlerEl.style.display = peddlerUnlocked(state) && p ? '' : 'none';
-        peddlerEl.className = 'site peddler' + (here ? ' visiting' : ' locked') + (ui.panel?.kind === 'peddler' ? ' open' : '');
+        peddlerEl.className = 'site peddler' + (here ? ' visiting' : ' locked') + (ui.panel?.kind === 'peddler' ? ' open' : '') + (unseenOffers(state) ? ' nbadge' : '');
         peddlerEl.querySelector('.sub')!.textContent = !p ? '' : here ? `Leaves in ${clock(p.leavesAt! - state.time)}` : `Back in ${clock(p.nextVisit - state.time)}`;
     }
     if (worldGateEl) {
@@ -1318,7 +1389,7 @@ function updateMap() {
         const el = questSiteEls[key];
         const unlocked = isQuestUnlocked(state, key);
         const progress = getQuestProgress(state, key);
-        const fightingAt = new Set(state.adventurers.map(a => a.activity.kind === 'fighting' && a.activity.questKey === key ? a.activity.encounterIndex : -1));
+        const fightingAt = new Set(state.adventurers.map(a => currentRoom(a.activity, key)));
         // The pulse class is kept, and the contents are rebuilt only when they change, so a guidance
         // pulse on the glyph runs on smoothly.
         el.className = 'site' + (unlocked ? '' : ' locked') + (ui.panel?.kind === 'quest' && ui.panel.key === key ? ' open' : '') + (el.classList.contains('pulse') ? ' pulse' : '');
@@ -1547,7 +1618,7 @@ function watchedRaid(heroId: string) {
 function startFinale(e: RaidEvent): boolean {
     const hero = state.adventurers.find(a => a.id === ui.hero) ?? state.adventurers[0];
     const a = e.snapshot;
-    if (ui.view !== 'battle' || !a || !hero || ![...a.line, ...a.queue, ...a.down].includes(hero.id)) return false;
+    if (state.riftWalk || ui.view !== 'battle' || !a || !hero || ![...a.line, ...a.queue, ...a.down].includes(hero.id)) return false;
     raidFinale = {e, attempt: a, start: performance.now(), storied: false};
     return true;
 }
@@ -1588,12 +1659,21 @@ function victoryStoryReady(key: string): boolean {
 
 // The battle view shows when chosen and the selected hero has a run to show.
 function battleActive(): boolean {
-    if (ui.view !== 'battle') return false;
+    if (ui.view !== 'battle' || arenaRunOpen()) return false;
     const hero = state.adventurers.find(a => a.id === ui.hero) ?? state.adventurers[0];
     // Back on the map once a hero has no run, or is idle at home without a run for their quest
     // (recalled, an endless run done, or unable to pay a new quest's entry fee).
     // A raid keeps the battle view up for as long as the attempt runs, whatever its hero is doing.
-    if (hero && watchedRaid(hero.id)) return true;
+    // (In a Rift Walk world a raid shows only as its room: never the auto-battle's raid scene.)
+    if (hero && watchedRaid(hero.id)) {
+        if (!state.riftWalk) return true;
+        ui.view = 'map';
+        return false;
+    }
+    if (state.riftWalk && hero && (quests[hero.run?.questKey ?? '']?.raid || quests[hero.assignment?.questKey ?? '']?.raid)) {
+        ui.view = 'map';
+        return false;
+    }
     if (!hero?.run || hero.activity.kind === 'idle' && hero.assignment?.questKey !== hero.run.questKey) {
         ui.view = 'map';
         return false;
@@ -1829,13 +1909,83 @@ function restoreView() {
     });
 }
 
+// Whether a hero's card opens their run panel: on a quest, or back from one and resting (a Rift
+// Walk run or Expedition has no assignment, but its rest and recovery show there all the same).
+function runToShow(hero: Adventurer): boolean {
+    // (Rift Walk: a hand-played run's recap stays on show once it's over, however it ended.)
+    return !!hero.run && (!!hero.assignment || hero.activity.kind === 'resting' || hero.activity.kind === 'expedition'
+        || !!state.riftWalk && hero.activity.kind === 'idle' && !!hero.run.stats);
+}
+
+// Rift Walk worlds: a raid's battle view is always its room, played by hand (action/run.ts
+// createRaidRun); the auto-battle's raid scene never shows. Picking another hero fighting in the line
+// hands them the room where it stands; picking one waiting or recovering names them over the room,
+// which plays on with its own hero. The room stays up (paused while hidden) until the attempt ends,
+// and waits while a quest run's room is open (one room at a time).
+function syncRaidRoom() {
+    if (!state.riftWalk) return;
+    const raidRoom = arenaRaid();
+    if (raidRoom === undefined && arenaRunOpen()) return;
+    const hero = state.adventurers.find(a => a.id === ui.hero) ?? state.adventurers[0];
+    const member = hero ? heroRaid(state, hero.id) : undefined;
+    if (raidRoom !== undefined) {
+        if (!member || member.def.key !== raidRoom) return;
+        const fighting = member.attempt.line.includes(hero!.id) && hero!.activity.kind === 'fighting';
+        if (fighting && arenaRun()?.hero.id !== hero!.id) arenaTakeOver(hero!.id);
+        arenaWatch(fighting ? null : hero!.id);
+        return;
+    }
+    if (!member || ui.view !== 'battle') return;
+    const run = createRaidRun(state, hero!, member.def.key);
+    if (!run) return;
+    // Opened by the page loading (a reload): held until the room is clicked, as a quest run is.
+    openArena(state, run.hero, () => { saveGame(state); renderAll(); }, run, world, !booted);
+    if (run.hero !== hero) arenaWatch(hero!.id);
+}
+// Set once the page has loaded and the game loop starts.
+let booted = false;
+
+// On a quest: an auto-battle run, or the Rift Walk run that's open.
+function onQuest(hero: Adventurer): boolean {
+    return !!(hero.run && hero.assignment) || hero.activity.kind === 'rift' || arenaRun()?.hero.id === hero.id;
+}
+
 function renderAll() {
     document.body.classList.toggle('no-item-icons', !!ui.hideItemIcons);
+    syncRaidRoom();
+    // A Rift Walk run stands in for the battle view: the map in its place pauses it. It's that
+    // hero's battle view only: with another hero selected, the map shows (and the run waits).
+    // A raid's room is every raid hero's (fighting, waiting or recovering).
+    const selected = ui.hero ?? state.adventurers[0]?.id;
+    const raidRoom = arenaRaid();
+    if (arenaRunOpen() && ui.view === 'battle' && (raidRoom ? heroRaid(state, selected ?? '')?.def.key !== raidRoom : arenaRun()?.hero.id !== selected)) ui.view = 'map';
+    if (arenaRunOpen()) setArenaShown(ui.view === 'battle');
     renderHud();
     updateMap();
     renderPanelNow();
     renderGuide();
+    // A quest's fight in view (battle view, Rift Walk room, or the run panel's small viewer over the
+    // map) plays the quest track; anything else the map track.
+    syncMusicScene();
 }
+// The quest track while a quest's fight is in view (battle view, Rift Walk room, or the run panel's
+// small viewer over the map), the boss track when that fight is a boss's, else the map track.
+// Checked on every render and twice a second (fights move on without a render).
+function syncMusicScene() {
+    const rift = arenaRunOpen() && ui.view === 'battle';
+    const watched = battleActive() || !!runEl?.querySelector('.arena-slot');
+    if (!rift && !watched) { setMusicScene('map'); return; }
+    let boss = rift && arenaBossRoom();
+    if (!rift) {
+        const a = (state.adventurers.find(x => x.id === ui.hero) ?? state.adventurers[0])?.activity;
+        if (a?.kind === 'fighting') {
+            const q = quests[a.questKey];
+            boss = q?.encounters[a.encounterIndex]?.tier === 'R' || a.monsters.some(m => m.key === q?.boss?.monster);
+        }
+    }
+    setMusicScene(boss ? 'boss' : 'quest');
+}
+setInterval(syncMusicScene, 500);
 
 // ---------------- Opening guidance ----------------
 // The map site (or hero card) the current guidance card points to pulses.
@@ -1933,6 +2083,16 @@ function applyGuidePulse() {
         el.classList.toggle('xbadge', !!badge);
         el.classList.toggle('short', badge === 'short');
     }
+    // The peddler's new stock: a count on the road site and the HUD button until it's opened.
+    if (state.peddler && ui.panel?.kind === 'peddler' && peddlerHere(state)) state.peddler.seenVisit = state.peddler.visits;
+    const fresh = unseenOffers(state);
+    // (The site's badge sits on its glyph, so the count goes there.)
+    for (const [el, label] of [[peddlerEl, peddlerEl?.querySelector<HTMLElement>('.glyph')], [hudActionEls.find(a => a.key === 'peddler')?.el, null]] as const) {
+        if (!el) continue;
+        el.classList.toggle('nbadge', fresh > 0);
+        const at = label ?? el;
+        if (fresh) at.dataset.fresh = String(fresh); else delete at.dataset.fresh;
+    }
     // Controls inside open panels that finish the step.
     markGuide(document.body);
     document.querySelectorAll<HTMLElement>('.guide-hl:not([data-guide])').forEach(el => el.classList.remove('guide-hl'));
@@ -1970,6 +2130,8 @@ function guideStep(ignoreDialogs = false): GuideStep | null {
         || a.run.number > 1 || (a.activity.kind !== 'fighting' && a.activity.kind !== 'traveling')))) {
         g.firstRunDone = true;
     }
+    // Rift Walk worlds skip the auto-battle's guided steps, and none show over the room.
+    if (state.riftWalk || arenaOpen()) return null;
     // A story or tutorial dialog comes first; the steps wait until it's dismissed.
     if (!ignoreDialogs && pendingDialog()) return null;
     const tutorials = !g.skipAll;
@@ -2361,7 +2523,7 @@ const dialogs: DialogDef[] = [
     // Bramble Road's also explains how a run works (it replaced the "Off to Fight" dialog).
     ...questOrder.filter(k => questStory[k]).flatMap((k): DialogDef[] => [
         {key: `start:${k}`, story: true, title: questStory[k].start.title, button: k === 'brambleRoad' ? 'Got it' : 'Onward',
-            text: () => questStory[k].start.text + (k === 'brambleRoad' ? `\n\n${heroName()} will fight monster after monster until they are defeated or recalled. The gold and materials they win come back with them.` : ''),
+            text: () => questStory[k].start.text + (k === 'brambleRoad' && !state.riftWalk ? `\n\n${heroName()} will fight monster after monster until they are defeated or recalled. The gold and materials they win come back with them.` : ''),
             when: () => storyReady() && (getQuestProgress(state, k).runs > 0 || state.adventurers.some(a => a.run?.questKey === k)),
             // A moment after the hero sets out, so it doesn't snap up on the Send press.
             ready: () => dueFor(`start:${k}`, STORY_DELAY_MS)},
@@ -2410,7 +2572,8 @@ function dueFor(key: string, ms: number): boolean {
 }
 function pendingDialog(): DialogDef | null {
     const g = state.guide ?? {};
-    return dialogs.find(d => !g.seen?.[d.key] && (d.story || !g.skipAll) && d.when()) ?? null;
+    // Rift Walk worlds keep the story but skip the auto-battle's tutorials.
+    return dialogs.find(d => !g.seen?.[d.key] && (d.story || (!g.skipAll && !state.riftWalk)) && d.when()) ?? null;
 }
 let dialogEl: HTMLElement | null = null;
 let dialogKey: string | null = null;
@@ -2629,15 +2792,21 @@ function renderDrops() {
     );
     dropsEl?.remove();
     dropsEl = cards.length || notes.length ? next : null;
-    if (dropsEl) world.appendChild(dropsEl);
+    if (dropsEl) { if (arenaPlaying()) dropsEl.style.display = 'none'; world.appendChild(dropsEl); }
 }
 
 let toastEl: HTMLElement | null = null;
+// The toast paused a Rift Walk room to be read; resuming the room dismisses it.
+let toastPausedRoom = false;
 // A toast at the bottom of the map. It takes its own taps (nothing behind it gets them), and with
 // onActivate, tapping the message itself runs it and dismisses the toast.
-function showToast(message: string | Node, ms = 2200, onActivate?: () => void) {
+// While a Rift Walk room is being fought, toasts are skipped so they don't cover the fight; an
+// `important` one pauses the room instead, and goes away when the room is resumed.
+function showToast(message: string | Node, ms = 2200, onActivate?: () => void, important = false) {
+    const pausing = arenaPlaying();
+    if (pausing && !important) return;
     toastEl?.remove();
-    const close = () => { window.clearTimeout(toastTimer); toastEl?.remove(); toastEl = null; };
+    const close = () => { window.clearTimeout(toastTimer); toastEl?.remove(); toastEl = null; toastPausedRoom = false; };
     const stop = (e: Event) => e.stopPropagation();
     toastEl = h('div', {class: 'toast' + (onActivate ? ' action' : ''), role: onActivate ? 'button' : 'status',
         onpointerdown: stop, onmousedown: stop, ontouchstart: stop, onwheel: stop,
@@ -2646,7 +2815,17 @@ function showToast(message: string | Node, ms = 2200, onActivate?: () => void) {
         h('button', {class: 'toastclose', 'aria-label': 'Dismiss', title: 'Dismiss', onclick: (e: Event) => { e.stopPropagation(); close(); }}, '×'));
     map.appendChild(toastEl);
     window.clearTimeout(toastTimer);
-    toastTimer = window.setTimeout(() => { toastEl?.remove(); toastEl = null; }, ms);
+    toastPausedRoom = pausing;
+    if (pausing) pauseArena();
+    // A paused room's toast waits to be read: it goes when the room resumes (or is dismissed).
+    else toastTimer = window.setTimeout(close, ms);
+}
+// Each frame: a room resumed after an important toast takes the toast away; material and trophy
+// cards hide while a room is fought (they come back, if still due, once it isn't).
+function syncToastsWithRoom() {
+    const playing = arenaPlaying();
+    if (toastPausedRoom && playing) { toastEl?.remove(); toastEl = null; toastPausedRoom = false; }
+    if (dropsEl) dropsEl.style.display = playing ? 'none' : '';
 }
 
 // ---------------- Loop ----------------
@@ -2680,14 +2859,15 @@ function frameStep(now: number) {
         accumulator -= TICK_SECONDS;
         ticks++;
     }
+    syncToastsWithRoom();
     const peddler = updatePeddler(state);
     if (peddler === 'unlocked') showToast('A travelling peddler has started visiting. Watch the road out of the guild.', 6000);
     for (const e of drainPortalEvents()) {
         const who = state.adventurers.find(a => a.id === e.adventurerId)?.name ?? 'Someone';
-        if (e.kind === 'opened') showToast(`${who} completed the Oracle's Rite. The portal to the Shattered Throne is open for 30 minutes.`, 8000);
-        if (e.kind === 'extended') showToast(`${who} completed the Oracle's Rite again. The portal stays open 30 minutes longer.`, 8000);
-        if (e.kind === 'noKeys') showToast(`${who} beat the Veiled Oracle, but the keys were already spent. The portal stays shut.`, 8000);
-        if (e.kind === 'closed') showToast('The portal to the Shattered Throne has closed. Everyone there was recalled.', 8000);
+        if (e.kind === 'opened') showToast(`${who} completed the Oracle's Rite. The portal to the Shattered Throne is open for 30 minutes.`, 8000, undefined, true);
+        if (e.kind === 'extended') showToast(`${who} completed the Oracle's Rite again. The portal stays open 30 minutes longer.`, 8000, undefined, true);
+        if (e.kind === 'noKeys') showToast(`${who} beat the Veiled Oracle, but the keys were already spent. The portal stays shut.`, 8000, undefined, true);
+        if (e.kind === 'closed') showToast('The portal to the Shattered Throne has closed. Everyone there was recalled.', 8000, undefined, true);
     }
     for (const e of drainRaidEvents()) {
         const r = raids[e.raid];
@@ -2878,7 +3058,7 @@ function hudShortcut(action: string): boolean {
     const button = (key: string) => hudActionEls.find(a => a.key === key)?.el;
     switch (action) {
         case 'battle': {
-            if (!hero?.run || !hero.assignment) return false;
+            if (!arenaRunOpen() && (!hero?.run || !hero.assignment)) return false;
             if (isNarrow()) closePanels();
             ui.view = 'battle';
             renderAll();
@@ -2916,7 +3096,7 @@ document.addEventListener('keydown', event => {
         const next = list[(at + (event.key === 'ArrowRight' ? 1 : list.length - 1)) % list.length];
         selectHero(ui, next.id);
         // In the battle view, a hero who isn't fighting has no battle to show.
-        if (ui.view === 'battle' && !(next.run && next.assignment)) ui.view = 'map';
+        if (ui.view === 'battle' && !onQuest(next)) ui.view = 'map';
         renderAll();
         event.preventDefault();
         return;
@@ -2961,10 +3141,21 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) { sav
 
 buildMap();
 restoreView();
+// A Rift Walk run cut off by a reload (a new build): back at the start of its last room, held until
+// the room is clicked. It shows if the battle view was up; otherwise it waits behind the map.
+if (state.riftWalk && state.riftResume) {
+    const run = resumeRun(state);
+    if (run) {
+        openArena(state, run.hero, () => { saveGame(state); renderAll(); }, run, world, true);
+        if (ui.view === 'battle') ui.hero = run.hero.id;
+        renderAll();
+    }
+}
 if (state.notices?.length) {
     // After the toasts that loading itself can raise, so this one isn't replaced right away.
     const text = state.notices.join('. ') + '.';
     state.notices = [];
     window.setTimeout(() => showToast(text, 8000), 2500);
 }
+booted = true;
 requestAnimationFrame(frame);

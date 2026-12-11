@@ -34,3 +34,9 @@ Progress saves to local storage every 5 seconds. The Dev button in the top bar h
 | `scripts/` | Balance simulations and data checks that reuse the engine (run with `npx tsx`). |
 
 The engine has no DOM dependencies, so the scripts can drive it directly.
+
+## Publishing the playable build
+
+Every playable build goes to **one** artifact, the shared "Guildwright" artifact (slug `1e177641-4baa-433d-8335-c7a19435d595`), so everyone it's shared with keeps getting updates. Build with `npm run build:artifact` and republish `dist-artifact/` to that slug (keep its sharing as it is). Never create a new artifact for the game: a new one forks the link people have. Rough prototypes that testers shouldn't see yet can use a private scratch artifact, but the shared one is the only place a release goes.
+
+Always publish `index.html` together with every `images-N.js` from the same build: image numbers are assigned per build, so a new `index.html` with older image scripts shows the wrong pictures. Publish `music/` too whenever a track changes.

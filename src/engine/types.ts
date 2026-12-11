@@ -426,6 +426,11 @@ export interface RaidHit {
 export type Activity =
     {kind: 'idle', reason?: string}
     | {kind: 'traveling', questKey: string, remaining: number, total: number}
+    // Rift Walk: repeating one of the hero's own hand clears from their run book (engine/expeditions.ts).
+    // Each room's rewards land at every 1/12 of the total.
+    | {kind: 'expedition', questKey: string, modifiers: string[], elapsed: number, total: number, rooms: number}
+    // Rift Walk by hand (action/run.ts): on a real run, in this room (0-based), until it ends.
+    | {kind: 'rift', questKey: string, room: number}
     | {kind: 'fighting', questKey: string, encounterIndex: number, monsters: MonsterState[], cooldown: number, bonus?: boolean,
         // Seconds left of the entrance pause before anyone acts.
         entrance?: number,
@@ -496,6 +501,10 @@ export interface Adventurer {
     activity: Activity
     // The current or most recent run, for the run panel.
     run?: RunRecord
+    // Rift Walk: the hero's most recent hand clears, newest first, one per quest and modifier set.
+    runBook?: RunBookEntry[]
+    // An Expedition a raid called the hero away from, picked up where it was when the raid lets them go.
+    pausedExpedition?: {activity: Extract<Activity, {kind: 'expedition'}>, run?: RunRecord}
     // The previous run's recap, for comparing against the current one.
     previousRunStats?: RunStats
     // Which run that was and how it ended, for showing its recap while the next one runs.
@@ -625,6 +634,15 @@ export interface RunRecord {
     clearPending?: boolean
 }
 
+export interface RunBookEntry {
+    questKey: string
+    modifiers: string[]
+    // Fastest hand clear, in seconds.
+    seconds: number
+    // Sum of the item power the hero wore for it.
+    gearPower: number
+}
+
 export interface RunStats {
     fightSeconds: number
     kills: number
@@ -746,6 +764,15 @@ export interface GameState {
     prestige?: number
     // The other worlds, stored whole while this one is played (engine/worlds.ts), and which one this is.
     worlds?: {index: number, others: Record<number, GameState>}
+    // The world this one was founded from (missing on older saves: the one before it in order).
+    parentWorld?: number
+    // Rift Walk: quests are played by hand (src/action). Founded at the world gate; every world
+    // founded from a Rift Walk world has it too.
+    riftWalk?: boolean
+    // Rift Walk: the room a real run was last in, so a reload resumes it from that room's start
+    // (action/run.ts). Cleared when the run ends.
+    riftResume?: {heroId: string, questKey: string, room: number, extra: 'rite' | 'boss' | 'bonus' | null, extras: ('rite' | 'boss' | 'bonus')[],
+        seed: number, modifiers: string[], challenge: string[], stacks: {corrosion: number, karma: number}, hp: number}
     // Materials found in any world: informational (codex, material cards), never functional.
     knownMaterials?: string[]
     // Materials held without being found (bought from the peddler or salvaged): their uses are known,

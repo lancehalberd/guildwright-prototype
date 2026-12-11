@@ -1,6 +1,7 @@
 import {materialFound, materialHeld} from '../engine/codex';
 import {QUEST_PRESTIGE_STEP, questPrestigeScale, RAID_PRESTIGE_STEP, raidPrestigeScale} from '../engine/prestige';
-import {canOpenNewWorld, newWorldIndex, newWorldPrestige, worldList} from '../engine/worlds';
+import {expeditionBlock, expeditionSeconds, recallExpedition, startExpedition} from '../engine/expeditions';
+import {canOpenNewWorld, childSlots, isRiftWalk, newWorldIndex, newWorldPrestige, worldList, type NewWorldOptions} from '../engine/worlds';
 import {statExplorerPanel, type StatExplorerState} from './statExplorer';
 import {raidPanel} from './raidPanel';
 import {heroRaid, raidBoss, raidNow, raidSecondsLeft, raidState} from '../engine/raids';
@@ -18,8 +19,8 @@ import {ACCURACY_GROWTH, classPassive, damageStats, questXpLevel, classes, encou
 import {kitHit, monsterKit, SPELL_DAMAGE} from '../engine/abilities';
 import {itemStatRound, craftItem, DECORATION_TIER_LEAD, maxDecorationPower, getBaseLimit, getDecorationLimit, isAccessory, getBaseStats, getCraftedItemStats, getDecorationStats, getSellValue, previewCraft, decorationScale, statScale} from '../engine/crafting';
 import {baseStatEntries, CAP_RULE, elements, resistStat, familyLabel, formatStat, formatStats, formatStatValue, roundStat, statDefs, statFamily, statOrder} from '../data/stats';
-import {assignQuest, challengeKeys, trialLevel, trialMax, encounterLineup, fightStats, pendingExtraFight, getAutoRecoverBudget, getEntryFee, getMonsterStats, getRecoverCost, typicalAttack, getRewardBonuses, recall, recoverInstantly, restSpeed, runOutcome, setStopAt, MONSTER_RESIST_CAP, REFLECT_SOURCE} from '../engine/runner';
-import {canEquipInSlot, canHire, chooseStarter, equip, equipTrophy, itemLevelRequirement, levelForPower, retireAdventurer, getActiveModifiers, getQuestProgress, hireApplicant, isQuestCleared, isItemEquipped, isModifierUnlocked, isQuestUnlocked, modifierUnlockText, buySlot, expandGuild, nextExpansion, nextSlot, sellItem, setActiveModifiers, unequip} from '../engine/state';
+import {assignQuest, challengeKeys, trialLevel, trialMax, encounterLineup, fightStats, pendingExtraFight, getAutoRecoverBudget, getEntryFee, getMonsterStats, getRecoverCost, typicalAttack, getModifierDefs, getRewardBonuses, recall, recoverInstantly, restSpeed, runOutcome, setStopAt, MONSTER_RESIST_CAP, REFLECT_SOURCE} from '../engine/runner';
+import {canEquipInSlot, canHire, chooseStarter, equip, equipTrophy, itemLevelRequirement, levelForPower, retireAdventurer, getActiveModifiers, getQuestProgress, hireApplicant, isQuestCleared, isItemEquipped, isModifierUnlocked, isQuestUnlocked, modifierUnlockText, buySlot, expandGuild, isDebugMode, nextExpansion, nextSlot, sellItem, setActiveModifiers, unequip} from '../engine/state';
 import {formatMod} from '../engine/mods';
 import {expansions, slotUnlocks, trackNames, unlockFame, type SlotTrack} from '../data/milestones';
 import {earnedText, equippedBonuses, MAX_TROPHY_SLOTS, tierFor, trophies, trophyList, trophyTierName, type TrophyDef} from '../data/trophies';
@@ -354,7 +355,17 @@ export function baseStatsText(base: BaseStats, itemType: ItemTypeKey): string {
     return baseStatEntries(base, stat => statScale(itemType, stat), (stat, v) => itemStatRound(stat, v, itemType)).map(e => e.text).join(', ');
 }
 
-export function activityText(state: GameState, adventurer: Adventurer): string {
+// `here`: the quest the text sits beside (a quest panel), whose name it can leave out.
+// The encounter a hero is in on this quest, whichever way they're playing it (auto-battle,
+// Expedition or Rift Walk), or -1.
+export function currentRoom(a: Adventurer['activity'], questKey: string): number {
+    if (a.kind === 'fighting' && a.questKey === questKey) return a.encounterIndex;
+    if (a.kind === 'rift' && a.questKey === questKey) return a.room;
+    if (a.kind === 'expedition' && a.questKey === questKey) return Math.min(a.rooms, quests[questKey].encounters.length - 1);
+    return -1;
+}
+
+export function activityText(state: GameState, adventurer: Adventurer, here?: string): string {
     const a = adventurer.activity;
     const inRaid = heroRaid(state, adventurer.id);
     if (inRaid) {
@@ -374,7 +385,15 @@ export function activityText(state: GameState, adventurer: Adventurer): string {
         return `${where} · ${front ? monsters[front.key].name : 'cleared'}`;
     }
     if (a.kind === 'traveling') {
-        return `Traveling to ${quests[a.questKey].name} · ${Math.ceil(a.remaining)}s`;
+        return `Traveling${a.questKey === here ? '' : ` to ${quests[a.questKey].name}`} · ${Math.ceil(a.remaining)}s`;
+    }
+    if (a.kind === 'expedition') {
+        const left = Math.max(0, a.total - a.elapsed);
+        return `Expedition${a.questKey === here ? '' : ` to ${quests[a.questKey].name}`} · room ${Math.min(a.rooms + 1, quests[a.questKey].encounters.length)}/${quests[a.questKey].encounters.length} · ${fmtSeconds(left)}`;
+    }
+    if (a.kind === 'rift') {
+        const n = quests[a.questKey].encounters.length;
+        return `Rift Walk${a.questKey === here ? '' : ` in ${quests[a.questKey].name}`} · room ${Math.min(a.room + 1, n)}/${n}`;
     }
     if (a.kind === 'resting') {
         const stats = getCachedStats(state, adventurer);
@@ -383,6 +402,11 @@ export function activityText(state: GameState, adventurer: Adventurer): string {
         return `${label} · ${Math.ceil(a.remaining / restSpeed(stats.maxHealth, stats.lifeRegen, adventurer.level))}s`;
     }
     return a.reason ?? (state.adventurers.length ? 'Idle at the guild' : '');
+}
+
+export function fmtSeconds(sec: number): string {
+    const s = Math.ceil(sec);
+    return s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`;
 }
 
 // ---------------- Adventurer ----------------
@@ -508,8 +532,17 @@ function adventurerPanel(ctx: Ctx, adventurer: Adventurer): HTMLElement {
         h('span', {class: 'grow muted'}, adventurer.assignment
             ? `On ${quests[adventurer.assignment.questKey].name} · ${activityText(state, adventurer)}`
             : activityText(state, adventurer) + '. Open a quest on the map to send them out.'),
-        adventurer.run ? h('button', {class: 'btn small', 'data-guide': 'showrun', onclick: () => { showRun(ui, adventurer.id); ctx.refresh(); }}, 'Show run') : null,
+        adventurer.activity.kind === 'rift'
+            ? h('button', {class: 'btn small', onclick: () => sendOnQuest(ctx, adventurer, (adventurer.activity as {questKey: string}).questKey)}, 'Back to the run')
+            : adventurer.run ? h('button', {class: 'btn small', 'data-guide': 'showrun', onclick: () => { showRun(ui, adventurer.id); ctx.refresh(); }}, 'Show run') : null,
     );
+    // Resting (from any mode): recover now here too; the run panel has the auto recover budget.
+    const rest = adventurer.activity;
+    const recoverCost = getRecoverCost(state, adventurer);
+    const recoverRow = rest.kind === 'resting' && rest.remaining > 0 && !quests[rest.questKey]?.raid ? h('div', {class: 'row small'},
+        h('span', {class: 'grow muted'}, rest.defeated ? 'Wounded: recovering at the guild' : 'Resting at the guild'),
+        h('button', {class: 'btn small', disabled: state.gold < recoverCost, onclick: () => { recoverInstantly(state, adventurer); ctx.refresh(); }}, `Recover now (${recoverCost} gold)`),
+    ) : null;
 
     const equipList = h('div', {id: 'equipment'},
         h('div', {class: 'row h3row'},
@@ -601,6 +634,7 @@ function adventurerPanel(ctx: Ctx, adventurer: Adventurer): HTMLElement {
         // The portrait sits beside the class passive at the top of the character panel.
         h('div', {class: 'herohead'}, heroPortrait(adventurer, 'large'), passive),
         assignment,
+        recoverRow,
         equipList,
         equipDetail,
         ambitionSection,
@@ -630,6 +664,7 @@ function startContract(ctx: Ctx, adventurer: Adventurer, kind: 'personal' | 'gui
     if (adventurer.assignment?.questKey === quest.key && adventurer.activity.kind !== 'idle' && adventurer.activity.kind !== 'resting') {
         recall(state, adventurer);
     }
+    if (isRiftWalk(state) && runLauncher) { runLauncher(adventurer, quest.key); return; }
     assignQuest(state, adventurer, quest.key);
     showRun(ui, adventurer.id, state);
 }
@@ -717,7 +752,7 @@ export function runTrack(ctx: Ctx, adventurer: Adventurer): HTMLElement {
     const quest = quests[run.questKey];
     if (quest.raid) return raidTrack(ctx, adventurer, quest.raid);
     const activity = adventurer.activity;
-    const fighting = activity.kind === 'fighting' && activity.questKey === run.questKey ? activity.encounterIndex : -1;
+    const fighting = currentRoom(activity, run.questKey);
     const last = quest.encounters.length - 1;
     // Endless runs show the current stretch of the pattern; there is no stopping point to set.
     const endlessAt = Math.max(0, fighting >= 0 ? fighting : run.defeatedAt ?? run.cleared + 1);
@@ -1001,7 +1036,7 @@ export function renderRunPanel(ctx: Ctx): HTMLElement | null {
     }
     const quest = quests[run.questKey];
     const activity = adventurer.activity;
-    const fighting = activity.kind === 'fighting' && activity.questKey === run.questKey ? activity.encounterIndex : -1;
+    const fighting = currentRoom(activity, run.questKey);
     const last = quest.encounters.length - 1;
     const recoverCost = getRecoverCost(state, adventurer);
 
@@ -1071,8 +1106,9 @@ export function renderRunPanel(ctx: Ctx): HTMLElement | null {
                 h('h3', null, 'Now'),
                 hpXpBars(state, adventurer),
                 h('div', {style: 'margin-top:6px'}, restRow),
-                // The combat view is a persistent element that main.ts moves in here.
-                h('div', {class: 'arena-slot', style: 'margin-top:6px'}),
+                // The combat view is a persistent element that main.ts moves in here (not for a Rift
+                // Walk raid, which shows only as its room).
+                quest.raid && isRiftWalk(state) ? null : h('div', {class: 'arena-slot', style: 'margin-top:6px'}),
             ),
         ),
     );
@@ -1141,9 +1177,10 @@ function renderRunRecap(stats: RunStats, full: boolean, opts: {onDetails?: () =>
     const pct = (n: number, d: number) => d > 0 ? `${fmt(100 * n / d)}%` : '-';
     const dealt = sum(stats.dealt), taken = sum(stats.taken);
     const secs = Math.max(1, stats.fightSeconds);
-    const healed = stats.healed.regen + stats.healed.leech + stats.healed.onHit + stats.healed.encounter;
+    // Healing between encounters isn't shown (Chris): only healing in the fights.
+    const healed = stats.healed.regen + stats.healed.leech + stats.healed.onHit;
     const physicalIn = (stats.taken.physical ?? 0) + stats.preventedArmor;
-    const healParts = ([['regen', stats.healed.regen], ['leech', stats.healed.leech], ['on hit', stats.healed.onHit], ['per enc', stats.healed.encounter]] as [string, number][])
+    const healParts = ([['regen', stats.healed.regen], ['leech', stats.healed.leech], ['on hit', stats.healed.onHit]] as [string, number][])
         .filter(([, v]) => v >= 0.5).map(([k, v]) => `${k} ${fmt(v)}`).join(' · ');
     const bars = [
         damageBar(stats.dealt, 'Dealt', dealt, `${fmt(dealt / secs, 1)}/s · ${stats.kills} kill${stats.kills === 1 ? '' : 's'}`),
@@ -1172,7 +1209,7 @@ function renderRunRecap(stats: RunStats, full: boolean, opts: {onDetails?: () =>
             stats.preventedBlock >= 0.5 ? h('div', null, h('span', null, 'Block prevented'), h('span', {class: 'num'}, fmt(stats.preventedBlock))) : null,
             stats.reflected ? h('div', {title: `Reflection sends ${Math.round(REFLECT_SHARE * 100)}% of each hit you land back at you, after the monster's armor and resistances. Your evasion, block, armor and resistances then apply. Damage before ward.`}, h('span', null, 'Reflected at you'), h('span', {class: 'num'}, `${fmt(stats.reflected.taken)} · ${stats.reflected.hits} hits`)) : null,
             h('div', {title: healParts}, h('span', null, 'Healed'), h('span', {class: 'num'}, fmt(healed))),
-            stats.wardGained >= 0.5 ? h('div', {title: 'Ward refilled during fights, from kills or HP lost.'}, h('span', null, 'Ward regained'), h('span', {class: 'num'}, fmt(stats.wardGained))) : null,
+            stats.wardGained >= 0.5 ? h('div', {title: 'Ward gained: on dodge or block, HP lost as ward, Siphon ward, Spellward and other effects, and the refill between encounters.'}, h('span', null, 'Ward regained'), h('span', {class: 'num'}, fmt(stats.wardGained))) : null,
             h('div', null, h('span', null, 'Lowest HP'), h('span', {class: 'num'}, `${fmt(100 * stats.lowestHp)}%`)),
             h('div', null, h('span', null, 'Time fighting'), h('span', {class: 'num'}, `${fmt(stats.fightSeconds)}s`)),
         ),
@@ -1701,6 +1738,13 @@ function questNav(ctx: Ctx, questKey: string, panel: HTMLElement): HTMLElement {
     return panel;
 }
 
+// How many of a material the guild holds, after its name in a reward pool: none stands out, so a
+// pool's missing materials are easy to spot.
+function ownedCount(state: GameState, material: string): HTMLElement {
+    const owned = state.materials[material] ?? 0;
+    return h('span', {class: owned ? 'owned muted num' : 'owned none num', title: owned ? `You have ${fmt(owned)}` : 'You have none'}, ` (${shortNumber(owned)})`);
+}
+
 function questPanel(ctx: Ctx, questKey: string): HTMLElement {
     const {state, ui} = ctx;
     const quest = quests[questKey];
@@ -1718,7 +1762,7 @@ function questPanel(ctx: Ctx, questKey: string): HTMLElement {
     if (!unlocked && endlessOpen) {
         // A portal area whose portal is closed: its Endless mode stays open.
         return questNav(ctx, questKey, shell(ctx, quest.name, 'The portal is closed, but Endless stays open: it gives no items, gold or XP, and only records depth. Complete the Oracle\'s Rite in the Sundered Sanctum to reopen the portal for normal runs.',
-            hero ? h('div', {class: 'forhero muted small'}, `For ${hero.name}, level ${hero.level} ${classes[hero.classKey].name} · ${activityText(state, hero)}`) : null,
+            hero ? h('div', {class: 'forhero muted small'}, `${hero.name}, Lv ${hero.level} ${classes[hero.classKey].name} · ${activityText(state, hero, questKey)}`) : null,
             ...endlessBody(ctx, quest, hero)));
     }
     if (!unlocked) {
@@ -1771,6 +1815,7 @@ function questPanel(ctx: Ctx, questKey: string): HTMLElement {
                         materialLink(ctx, e.material),
                         // Drops are one at a time, so a plain ×1 is left off.
                         e.min === 1 && e.max === 1 ? null : h('span', {class: 'muted num'}, e.min === e.max ? ` ×${e.min}` : ` ×${e.min}-${e.max}`),
+                        ownedCount(state, e.material),
                     )),
                     hidden ? h('div', {class: 'hidden'}, `${'? '.repeat(hidden).trim()}`) : h('div', {class: 'muted small'}, 'All found'),
                     tier === 'M' && !revealed.length ? h('div', {class: 'muted small'}, 'Only from rarity upgrades on rare drops') : null,
@@ -1778,7 +1823,7 @@ function questPanel(ctx: Ctx, questKey: string): HTMLElement {
             }),
             bossKnown && quest.boss ? h('div', {class: 'pool'},
                 h('div', null, h('span', {class: 'tag L'}, 'L'), ' Legendary'),
-                materialFound(state, quest.boss.legendary) || progress.legendaryRevealed ? h('div', null, materialLink(ctx, quest.boss.legendary)) : h('div', {class: 'hidden'}, '?'),
+                materialFound(state, quest.boss.legendary) || progress.legendaryRevealed ? h('div', null, materialLink(ctx, quest.boss.legendary), ownedCount(state, quest.boss.legendary)) : h('div', {class: 'hidden'}, '?'),
                 h('div', {class: 'muted small'}, `Only from ${monsters[quest.boss.monster].name}, who appears for adventurers with the ambition to defeat it, once each`),
             ) : null,
         ),
@@ -1797,19 +1842,35 @@ function questPanel(ctx: Ctx, questKey: string): HTMLElement {
     const fee = getEntryFee(quest, heroMods);
     const assigned = hero?.assignment?.questKey === questKey;
     const elsewhere = hero?.assignment && !assigned ? quests[hero.assignment.questKey].name : null;
+    // One Rift Walk run at a time: another hero's run in progress holds this one back.
+    const riftBusy = isRiftWalk(state) ? state.adventurers.find(a => a.id !== hero?.id && a.activity.kind === 'rift') : undefined;
     // The selected hero (picked in the HUD) is who this panel plans for. Each keeps their own modifiers.
     const picker = hero ? h('div', {class: 'forhero muted small'},
-        `For ${hero.name}, level ${hero.level} ${classes[hero.classKey].name} · ${activityText(state, hero)}`) : null;
+        `${hero.name}, Lv ${hero.level} ${classes[hero.classKey].name} · ${activityText(state, hero, questKey)}`) : null;
     const actions = h('div', {class: 'row'},
-        assigned
+        hero?.activity.kind === 'expedition'
+            ? h('button', {class: 'btn', onclick: () => { recallExpedition(hero); ctx.refresh(); }}, `Recall ${hero.name}`)
+        : hero?.activity.kind === 'rift'
+            ? h('button', {class: 'btn primary', onclick: () => sendOnQuest(ctx, hero, (hero.activity as {questKey: string}).questKey)}, `Back to ${hero.name}'s run`)
+        : assigned
             ? h('button', {class: 'btn', onclick: () => { recall(state, hero); ctx.refresh(); }}, `Recall ${hero.name}`)
             : inRaid(hero) ? recallFromRaid(ctx, hero!)
-            : h('button', {class: 'btn primary', 'data-guide': 'send', disabled: !hero, onclick: () => { assignQuest(state, hero, questKey); showRun(ui, hero.id, state); ctx.refresh(); }}, `Send ${hero?.name ?? ''}`),
+            // Rift Walk: a recovering hero can't be led in yet, so the panel offers the recovery.
+            : isRiftWalk(state) && hero?.activity.kind === 'resting' && hero.activity.remaining > 0
+            ? h('button', {class: 'btn primary', disabled: state.gold < getRecoverCost(state, hero), title: `${hero.name} is recovering at the guild. Pay to have them ready now.`,
+                onclick: () => { recoverInstantly(state, hero); ctx.refresh(); }}, `Recover ${hero.name} now (${getRecoverCost(state, hero)} gold)`)
+            : riftBusy
+            ? h('button', {class: 'btn primary', disabled: true, title: `${riftBusy.name} is on a Rift Walk run. Finish or abandon it first.`}, `Lead ${hero?.name ?? ''} in`)
+            : h('button', {class: 'btn primary', 'data-guide': 'send', disabled: !hero, onclick: () => sendOnQuest(ctx, hero, questKey)}, isRiftWalk(state) ? `Lead ${hero?.name ?? ''} in` : `Send ${hero?.name ?? ''}`),
         h('span', {class: 'muted small grow'}, [
+            riftBusy ? `${riftBusy.name} is on a run: finish or abandon it first` : '',
             fee ? `Entry fee ${fee} gold per run` : 'No entry fee',
             elsewhere ? `${hero!.name} will leave ${elsewhere}` : '',
         ].filter(Boolean).join(' · ')),
     );
+
+    // Rift Walk: the selected hero's hand clears here, each one an Expedition they can repeat idle.
+    const expeditions = isRiftWalk(state) && hero ? expeditionRows(ctx, hero, questKey) : null;
 
     const record = h('div', {class: 'statgrid small'},
         statRow('Runs', progress.runs),
@@ -1828,7 +1889,7 @@ function questPanel(ctx: Ctx, questKey: string): HTMLElement {
         // Same title row as Normal (name, arrows, clear flag), so switching tabs doesn't move it.
         return questNav(ctx, questKey, withClearFlag(hero, questKey, shell(ctx, quest.name, `Endless: how deep can an adventurer get? No items, gold or XP: it only records depth.`, tabs, picker, ...endlessBody(ctx, quest, hero))));
     }
-    return questNav(ctx, questKey, withClearFlag(hero, questKey, shell(ctx, quest.name, quest.description, tabs, areaRules(quest, state), picker, actions, hero && (isQuestCleared(state, quest.key) || grantedModifiers(state, hero, quest.key).length) ? modifiersSection(ctx, quest, hero) : null, track, detail, pools, record,
+    return questNav(ctx, questKey, withClearFlag(hero, questKey, shell(ctx, quest.name, quest.description, tabs, areaRules(quest, state), picker, actions, expeditions, hero && (isQuestCleared(state, quest.key) || grantedModifiers(state, hero, quest.key).length) ? modifiersSection(ctx, quest, hero) : null, track, detail, pools, record,
         endlessOpen ? null : h('p', {class: 'muted small'}, `Endless opens after the first full clear of ${quest.name}.`), log)));
 }
 
@@ -2494,9 +2555,50 @@ function salvageBox(ctx: Ctx, itemId: string, salvaging: {itemId: string, picks:
 }
 
 // The salvage yard on the map: build it, upgrade it, and how salvaging works.
+// Rift Walk worlds play quests by hand: main.ts hands the panels its launcher for the arena.
+// The hero's run book entries for this quest, each with a button to send them on it.
+function expeditionRows(ctx: Ctx, hero: Adventurer, questKey: string): HTMLElement | null {
+    const {state} = ctx;
+    const entries = (hero.runBook ?? []).filter(e => e.questKey === questKey);
+    const quest = quests[questKey];
+    const head = h('h3', null, 'Expeditions');
+    if (!entries.length) return h('div', null, head, h('div', {class: 'muted small'}, `Clear ${quest.name} by hand and ${hero.name} can repeat that clear while idle, at twice the time.`));
+    return h('div', null, head,
+        h('div', {class: 'muted small'}, `${hero.name} repeats a hand clear while idle: twice the time, the entry fee each run, each room's rewards as it goes.`),
+        ...entries.map(entry => {
+            const mods = getModifierDefs(quest, entry.modifiers).map(m => m.name);
+            const block = expeditionBlock(state, hero, entry);
+            const here = hero.activity.kind === 'expedition' && hero.activity.questKey === questKey && hero.activity.modifiers.join() === entry.modifiers.join();
+            return h('div', {class: 'row'},
+                h('button', {class: 'btn', disabled: !!block || here, title: block ?? '', onclick: () => {
+                    const why = startExpedition(state, hero, entry);
+                    if (why) ctx.toast(why);
+                    ctx.refresh();
+                }}, here ? 'On this expedition' : 'Send on expedition'),
+                h('span', {class: 'muted small grow'}, [
+                    mods.length ? mods.join(', ') : 'No modifiers',
+                    `${fmtSeconds(expeditionSeconds(entry))} a run (best ${fmtSeconds(entry.seconds)})`,
+                    block && !here ? block : '',
+                ].filter(Boolean).join(' · ')),
+            );
+        }),
+    );
+}
+
+let runLauncher: ((hero: Adventurer, questKey: string) => void) | null = null;
+export function setRunLauncher(fn: (hero: Adventurer, questKey: string) => void) {
+    runLauncher = fn;
+}
+// Sends a hero on a quest: the auto-battle, or in a Rift Walk world a run the player pilots.
+function sendOnQuest(ctx: Ctx, hero: Adventurer, questKey: string) {
+    if (isRiftWalk(ctx.state) && runLauncher) { runLauncher(hero, questKey); return; }
+    assignQuest(ctx.state, hero, questKey);
+    showRun(ctx.ui, hero.id, ctx.state);
+    ctx.refresh();
+}
 // Worlds (prestige): main.ts swaps the whole game, so it hands the panel its switcher.
-let worldSwitcher: ((target: number) => void) | null = null;
-export function setWorldSwitcher(fn: (target: number) => void) {
+let worldSwitcher: ((target: number, options?: NewWorldOptions) => void) | null = null;
+export function setWorldSwitcher(fn: (target: number, options?: NewWorldOptions) => void) {
     worldSwitcher = fn;
 }
 
@@ -2511,29 +2613,43 @@ function prestigeLines(prestige: number): string[] {
 function worldsPanel(ctx: Ctx): HTMLElement {
     const {state} = ctx;
     const list = worldList(state);
-    const go = (target: number) => { ctx.ui.panel = null; worldSwitcher?.(target); };
+    const go = (target: number, options?: NewWorldOptions) => { ctx.ui.panel = null; worldSwitcher?.(target, options); };
     // Prestige effects stay a surprise: none is named until the guild has entered a world that has them.
     const reached = Math.max(0, ...list.map(w => w.prestige));
     const rows = list.map(w => {
         const bonuses = prestigeLines(w.prestige);
         return h('div', {class: 'row worldrow' + (w.current ? ' current' : '')},
             h('span', {class: 'grow'},
-                h('div', null, h('strong', null, `World ${w.index + 1}`), w.prestige ? h('span', {class: 'muted'}, ` · prestige ${w.prestige}`) : null, w.current ? h('span', {class: 'muted'}, ' · you are here') : null),
+                h('div', null, h('strong', null, `World ${w.index + 1}`), w.prestige ? h('span', {class: 'muted'}, ` · prestige ${w.prestige}`) : null,
+                    w.riftWalk ? h('span', {class: 'muted'}, ' · Rift Walk') : null, w.parent !== null ? h('span', {class: 'muted'}, ` · founded from world ${w.parent + 1}`) : null,
+                    w.current ? h('span', {class: 'muted'}, ' · you are here') : null),
                 h('div', {class: 'small'}, `${shortNumber(w.gold)} gold · ${shortNumber(w.fame)} fame · ${w.heroes} hero${w.heroes === 1 ? '' : 'es'}${w.heroes ? `, best level ${w.bestLevel}` : ''}${w.heartBeaten ? ' · Heart of the Void beaten' : ''}`),
                 reached ? h('div', {class: 'mods small'}, bonuses.length ? 'Prestige: ' + bonuses.join('; ') : 'No prestige effects (the original world)') : null),
             w.current ? null : h('button', {class: 'btn small primary', onclick: () => go(w.index)}, 'Travel here'));
     });
     const nextIndex = newWorldIndex(state), nextPrestige = newWorldPrestige(state);
+    // Founding a child world. Rift Walk is offered here, where the guild first meets it; a Rift
+    // Walk world's children always have it.
+    const inherited = isRiftWalk(state);
     const newRow = canOpenNewWorld(state) ? h('div', {class: 'row worldrow new'},
         h('span', {class: 'grow'},
-            h('div', null, h('strong', null, `World ${nextIndex + 1}`), h('span', {class: 'muted'}, nextPrestige <= reached ? ` · prestige ${nextPrestige} · not yet entered` : ' · not yet entered')),
+            h('div', null, h('strong', null, `World ${nextIndex + 1}`), h('span', {class: 'muted'}, nextPrestige <= reached ? ` · prestige ${nextPrestige} · not yet entered` : ' · not yet entered'),
+                h('span', {class: 'muted'}, ` · founded from world ${(state.worlds?.index ?? 0) + 1}`)),
             h('div', {class: 'small'}, 'A young, unclaimed world. Your guild starts again from nothing: no gold, heroes, gear, trophies or unlocks.'),
-            nextPrestige <= reached ? h('div', {class: 'mods small'}, 'Prestige: ' + prestigeLines(nextPrestige).join('; ')) : h('div', {class: 'mods small muted'}, 'What else is different there, your guild will find out when it arrives.')),
-        h('button', {class: 'btn small primary', onclick: () => go(nextIndex)}, 'Cross over')) : null;
+            nextPrestige <= reached ? h('div', {class: 'mods small'}, 'Prestige: ' + prestigeLines(nextPrestige).join('; ')) : h('div', {class: 'mods small muted'}, 'What else is different there, your guild will find out when it arrives.'),
+            h('div', {class: 'mods small'}, inherited
+                ? 'Rift Walk: this world walks the rifts, so its children do too. You pilot each hero through every quest by hand, room by room, and the auto-battle gives way to your own aim and footwork.'
+                : 'Rift Walk (optional): step through the rift with your heroes. Every quest is played by hand, one hero at a time, as a real-time fight room by room: dodge, aim, carry loot home. Worlds founded from a Rift Walk world walk the rifts too.')),
+        h('span', {style: 'display:flex;flex-direction:column;gap:6px'},
+            inherited ? null : h('button', {class: 'btn small primary', onclick: () => go(nextIndex)}, 'Cross over'),
+            h('button', {class: 'btn small primary', onclick: () => go(nextIndex, {riftWalk: true})}, inherited ? 'Cross over' : 'Cross over with Rift Walk'))) : null;
+    const slots = childSlots(state);
     return shell(ctx, 'World gate', 'Every world your guild has reached',
         h('p', {class: 'muted small'}, 'Each world keeps its own guild, heroes, gear, trophies and unlocks exactly as you left them. What your guild has learned is shared by all of them: the Codex, revealed reward pools and encounters, and every material and unique found.'),
         h('div', {class: 'list'}, ...rows, newRow),
-        canOpenNewWorld(state) ? null : h('p', {class: 'muted small'}, 'Beat the Heart of the Void in your newest world to open the way to another.'));
+        canOpenNewWorld(state) ? null : h('p', {class: 'muted small'}, slots
+            ? 'This world has already founded its child world. Travel to another world with a free slot, or beat a world quest line here to open another.'
+            : 'Beat the Heart of the Void in this world to open the way to a new one.'));
 }
 
 function salvagePanel(ctx: Ctx): HTMLElement {
@@ -2977,7 +3093,7 @@ function heroPassives(hero: {classKey: string, passives?: HeroPassive[], bonuses
     // The Borrowed Crown, worn, enhances every passive the hero has.
     const crown = 'equipment' in hero && wornSignatures(hero as Adventurer).pretendersClaim ? ENHANCED_EFFECT : 0;
     const increased = crown + (!state ? 0 : equippedBonuses(state).reduce((sum, b) => sum + (b.stats?.corePassiveEffect ?? 0), 0));
-    const line = (key: PassiveKey, enhanced?: boolean) => h('div', null, h('strong', null, `${enhanced ? 'Enhanced ' : ''}${passiveDefs[key].name}: `), passiveDefs[key].text(passiveScale(hero, key, classPassive, increased)));
+    const line = (key: PassiveKey, enhanced?: boolean) => h('div', null, h('strong', null, `${enhanced ? 'Enhanced ' : ''}${passiveDefs[key].name}: `), passiveDefs[key].text(passiveScale(hero, key, classPassive, increased), !!(state ?? rowCtx?.state)?.riftWalk));
     const lines = hero.passives
         ? hero.passives.map(p => line(p.key, p.enhanced))
         : c.passiveKey ? [line(c.passiveKey)] : [h('div', null, h('strong', null, `${c.passive.name}: `), c.passive.description)];
@@ -3300,7 +3416,7 @@ function expansionSection(ctx: Ctx): HTMLElement | null {
             return `${x.name} applicants from ${x.at} fame${newClasses.length ? ` (${newClasses.join(', ')})` : ''}`;
         });
     const afford = state.gold >= e.gold;
-    const can = ready && afford;
+    const can = ready && afford || isDebugMode();
     const level = Math.max(0, Math.min(guildHallSizes.length - 1, state.expansion ?? 0));
     const url = siteArtUrl(`guild-${level}`) ?? siteArtUrl('guild');
     const [w, hgt] = guildHallSizes[level];

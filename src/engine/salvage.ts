@@ -1,5 +1,5 @@
 import {requireMaterial} from '../data/materials';
-import {unequip} from './state';
+import {isDebugMode, unequip} from './state';
 import {noteHeld} from './codex';
 import type {SlotKey} from './types';
 import type {GameState} from './types';
@@ -31,14 +31,14 @@ export function nextSalvageLevel(state: GameState): {level: number, gold: number
     if (level > SALVAGE_MAX) return undefined;
     const expansion = SALVAGE_EXPANSION + level - 1;
     const gold = SALVAGE_LEVEL_GOLD[level];
-    const blocked = (state.expansion ?? 0) < expansion ? `Requires Guild Expansion ${expansion}` : state.gold < gold ? `Needs ${gold} gold` : null;
+    const blocked = (state.expansion ?? 0) < expansion ? `Requires Guild Expansion ${expansion}` : state.gold < gold && !isDebugMode() ? `Needs ${gold} gold` : null;
     return {level, gold, expansion, blocked};
 }
 
 export function upgradeSalvage(state: GameState): boolean {
     const next = nextSalvageLevel(state);
     if (!next || next.blocked) return false;
-    state.gold -= next.gold;
+    if (!isDebugMode()) state.gold -= next.gold;
     state.salvageLevel = next.level;
     return true;
 }
