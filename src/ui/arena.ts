@@ -289,6 +289,12 @@ let raidTakeOver: ((id: string) => boolean) | null = null;
 let raidWatch: ((id: string | null) => void) | null = null;
 export const arenaTakeOver = (id: string) => raidTakeOver?.(id) ?? false;
 export const arenaWatch = (id: string | null) => raidWatch?.(id);
+// A room is being fought right now: shown, running, not paused or held. Toasts stay out of its way.
+let live = false;
+export const arenaPlaying = () => !!open && live;
+// Pauses the room that's up (an important message is shown over it).
+let pauseRoom: (() => void) | null = null;
+export const pauseArena = () => pauseRoom?.();
 // Whether the open run's room holds a boss (for the music).
 let bossRoom = false;
 export const arenaBossRoom = () => arenaRunOpen() && bossRoom;
@@ -1142,6 +1148,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         held = !shown ? 'hidden' : dialogUp() ? 'dialog' : covered() ? 'covered' : away ? 'away' : '';
         if (run.raid && !syncRaid()) return;
         if (held) { releaseKeys(); stick = null; }
+        live = !document.hidden && !paused && !held && (run.result === 'running' || !!run.raid);
         // The map in the room's place; on a phone an open panel fills the screen over the (paused) room.
         root.style.display = held === 'hidden' ? 'none' : '';
         root.style.visibility = held === 'covered' ? 'hidden' : '';
@@ -1253,7 +1260,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
 
     function close(quiet = false) {
         if (!open) return;
-        open = null;
+        open = null; live = false; pauseRoom = null;
         runOpen = false; shown = true; runHero = null;
         if (run.raid) { setRaidHand(null); setRaidLive(null); raidTakeOver = null; raidWatch = null; }
         runRaid = undefined;
@@ -1271,6 +1278,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         if (!quiet) onClose?.();
     }
     open = close;
+    pauseRoom = () => { if (!paused) togglePause(); live = false; };
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('keyup', onKey, true);
     window.addEventListener('pointerdown', onPointerDown, true);

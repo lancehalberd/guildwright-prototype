@@ -32,7 +32,7 @@ import {installTextures} from './ui/textures';
 import {guildHallSizes} from './ui/guildSizes';
 import {decoUrl, GROUND, mapGroundUrl, MOUNTAINS, BUSHES, ROCKS, SEA_X, siteArtUrl, SMALL, TREES} from './ui/mapArt';
 import {openCodex} from './ui/codex';
-import {arenaBossRoom, arenaOpen, arenaRaid, arenaRun, arenaRunOpen, arenaTakeOver, arenaWatch, dropArena, openArena, setArenaShown, setShowHitboxes, showHitboxes} from './ui/arena';
+import {arenaBossRoom, arenaOpen, arenaPlaying, pauseArena, arenaRaid, arenaRun, arenaRunOpen, arenaTakeOver, arenaWatch, dropArena, openArena, setArenaShown, setShowHitboxes, showHitboxes} from './ui/arena';
 import {revealCodex, syncCodex} from './engine/codex';
 import {activityText, clearFlag, currentRoom, heroCleared, clock, contractsOpen, selectHero, openGuildSection, renderBenchCompare, renderBenchPanel, renderGearPanel, renderPanel, renderPickerPanel, renderRecapPanel, renderRunPanel, renderRunStrip, renderStarterPick, type Ctx, type UiState} from './ui/panels';
 
@@ -2782,15 +2782,21 @@ function renderDrops() {
     );
     dropsEl?.remove();
     dropsEl = cards.length || notes.length ? next : null;
-    if (dropsEl) world.appendChild(dropsEl);
+    if (dropsEl) { if (arenaPlaying()) dropsEl.style.display = 'none'; world.appendChild(dropsEl); }
 }
 
 let toastEl: HTMLElement | null = null;
+// The toast paused a Rift Walk room to be read; resuming the room dismisses it.
+let toastPausedRoom = false;
 // A toast at the bottom of the map. It takes its own taps (nothing behind it gets them), and with
 // onActivate, tapping the message itself runs it and dismisses the toast.
-function showToast(message: string | Node, ms = 2200, onActivate?: () => void) {
+// While a Rift Walk room is being fought, toasts are skipped so they don't cover the fight; an
+// `important` one pauses the room instead, and goes away when the room is resumed.
+function showToast(message: string | Node, ms = 2200, onActivate?: () => void, important = false) {
+    const pausing = arenaPlaying();
+    if (pausing && !important) return;
     toastEl?.remove();
-    const close = () => { window.clearTimeout(toastTimer); toastEl?.remove(); toastEl = null; };
+    const close = () => { window.clearTimeout(toastTimer); toastEl?.remove(); toastEl = null; toastPausedRoom = false; };
     const stop = (e: Event) => e.stopPropagation();
     toastEl = h('div', {class: 'toast' + (onActivate ? ' action' : ''), role: onActivate ? 'button' : 'status',
         onpointerdown: stop, onmousedown: stop, ontouchstart: stop, onwheel: stop,
@@ -2799,7 +2805,17 @@ function showToast(message: string | Node, ms = 2200, onActivate?: () => void) {
         h('button', {class: 'toastclose', 'aria-label': 'Dismiss', title: 'Dismiss', onclick: (e: Event) => { e.stopPropagation(); close(); }}, '×'));
     map.appendChild(toastEl);
     window.clearTimeout(toastTimer);
-    toastTimer = window.setTimeout(() => { toastEl?.remove(); toastEl = null; }, ms);
+    toastPausedRoom = pausing;
+    if (pausing) pauseArena();
+    // A paused room's toast waits to be read: it goes when the room resumes (or is dismissed).
+    else toastTimer = window.setTimeout(close, ms);
+}
+// Each frame: a room resumed after an important toast takes the toast away; material and trophy
+// cards hide while a room is fought (they come back, if still due, once it isn't).
+function syncToastsWithRoom() {
+    const playing = arenaPlaying();
+    if (toastPausedRoom && playing) { toastEl?.remove(); toastEl = null; toastPausedRoom = false; }
+    if (dropsEl) dropsEl.style.display = playing ? 'none' : '';
 }
 
 // ---------------- Loop ----------------
@@ -2833,14 +2849,15 @@ function frameStep(now: number) {
         accumulator -= TICK_SECONDS;
         ticks++;
     }
+    syncToastsWithRoom();
     const peddler = updatePeddler(state);
     if (peddler === 'unlocked') showToast('A travelling peddler has started visiting. Watch the road out of the guild.', 6000);
     for (const e of drainPortalEvents()) {
         const who = state.adventurers.find(a => a.id === e.adventurerId)?.name ?? 'Someone';
-        if (e.kind === 'opened') showToast(`${who} completed the Oracle's Rite. The portal to the Shattered Throne is open for 30 minutes.`, 8000);
-        if (e.kind === 'extended') showToast(`${who} completed the Oracle's Rite again. The portal stays open 30 minutes longer.`, 8000);
-        if (e.kind === 'noKeys') showToast(`${who} beat the Veiled Oracle, but the keys were already spent. The portal stays shut.`, 8000);
-        if (e.kind === 'closed') showToast('The portal to the Shattered Throne has closed. Everyone there was recalled.', 8000);
+        if (e.kind === 'opened') showToast(`${who} completed the Oracle's Rite. The portal to the Shattered Throne is open for 30 minutes.`, 8000, undefined, true);
+        if (e.kind === 'extended') showToast(`${who} completed the Oracle's Rite again. The portal stays open 30 minutes longer.`, 8000, undefined, true);
+        if (e.kind === 'noKeys') showToast(`${who} beat the Veiled Oracle, but the keys were already spent. The portal stays shut.`, 8000, undefined, true);
+        if (e.kind === 'closed') showToast('The portal to the Shattered Throne has closed. Everyone there was recalled.', 8000, undefined, true);
     }
     for (const e of drainRaidEvents()) {
         const r = raids[e.raid];
