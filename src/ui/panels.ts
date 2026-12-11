@@ -1738,6 +1738,13 @@ function questNav(ctx: Ctx, questKey: string, panel: HTMLElement): HTMLElement {
     return panel;
 }
 
+// How many of a material the guild holds, after its name in a reward pool: none stands out, so a
+// pool's missing materials are easy to spot.
+function ownedCount(state: GameState, material: string): HTMLElement {
+    const owned = state.materials[material] ?? 0;
+    return h('span', {class: owned ? 'owned muted num' : 'owned none num', title: owned ? `You have ${fmt(owned)}` : 'You have none'}, ` (${shortNumber(owned)})`);
+}
+
 function questPanel(ctx: Ctx, questKey: string): HTMLElement {
     const {state, ui} = ctx;
     const quest = quests[questKey];
@@ -1808,6 +1815,7 @@ function questPanel(ctx: Ctx, questKey: string): HTMLElement {
                         materialLink(ctx, e.material),
                         // Drops are one at a time, so a plain ×1 is left off.
                         e.min === 1 && e.max === 1 ? null : h('span', {class: 'muted num'}, e.min === e.max ? ` ×${e.min}` : ` ×${e.min}-${e.max}`),
+                        ownedCount(state, e.material),
                     )),
                     hidden ? h('div', {class: 'hidden'}, `${'? '.repeat(hidden).trim()}`) : h('div', {class: 'muted small'}, 'All found'),
                     tier === 'M' && !revealed.length ? h('div', {class: 'muted small'}, 'Only from rarity upgrades on rare drops') : null,
@@ -1815,7 +1823,7 @@ function questPanel(ctx: Ctx, questKey: string): HTMLElement {
             }),
             bossKnown && quest.boss ? h('div', {class: 'pool'},
                 h('div', null, h('span', {class: 'tag L'}, 'L'), ' Legendary'),
-                materialFound(state, quest.boss.legendary) || progress.legendaryRevealed ? h('div', null, materialLink(ctx, quest.boss.legendary)) : h('div', {class: 'hidden'}, '?'),
+                materialFound(state, quest.boss.legendary) || progress.legendaryRevealed ? h('div', null, materialLink(ctx, quest.boss.legendary), ownedCount(state, quest.boss.legendary)) : h('div', {class: 'hidden'}, '?'),
                 h('div', {class: 'muted small'}, `Only from ${monsters[quest.boss.monster].name}, who appears for adventurers with the ambition to defeat it, once each`),
             ) : null,
         ),

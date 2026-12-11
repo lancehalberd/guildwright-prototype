@@ -409,6 +409,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .pool { border: 1px solid var(--line); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
 .pool .hidden { color: var(--ink-soft); letter-spacing: 0.1em; }
+.pool .owned.none { color: var(--bad); font-weight: 600; }
 .log { font-size: 13px; display: flex; flex-direction: column; gap: 2px; }
 .log .win { color: var(--ink); }
 .log .loot { color: var(--tier-u); }
