@@ -464,7 +464,7 @@ function devMenu(): HTMLElement {
             showToast(hideDropToasts ? 'Item drop toasts are hidden' : 'Item drop toasts are back');
         }}, hideDropToasts ? 'Show item drop toasts' : 'Hide item drop toasts'),
         h('strong', null, 'Testing tools'),
-        h('button', {class: 'btn', 'aria-pressed': String(isDebugMode()), title: 'Debug mode: guild upgrades ignore fame and cost no gold, and in Rift Walk any encounter on the run strip can be clicked to jump straight to it', onclick: () => {
+        h('button', {class: 'btn', 'aria-pressed': String(isDebugMode()), title: 'Debug mode: guild upgrades ignore fame and cost no gold, in Rift Walk any encounter on the run strip can be clicked to jump straight to it, and clicking a hero recovering in a raid heals them in full', onclick: () => {
             setDebugMode(!isDebugMode());
             try { localStorage.setItem('gw-debug', isDebugMode() ? '1' : '0'); } catch { /* private mode */ }
             renderAll();
@@ -594,6 +594,14 @@ function heroBar(): HTMLElement {
         const el = h('button', {
             class: 'herocard',
             onclick: () => {
+                // Debug mode: a hero recovering in a raid is healed in full and back in the queue at once.
+                if (isDebugMode() && hero.activity.kind === 'resting' && heroRaid(state, hero.id)) {
+                    hero.hp = getCachedStats(state, hero).maxHealth;
+                    hero.activity.remaining = 0;
+                    showToast(`${hero.name} is fully healed (debug)`);
+                    renderAll();
+                    return;
+                }
                 // In the battle view a card switches the battle to that hero, or back to the map when
                 // they aren't on a quest.
                 if (ui.view === 'battle' && !onQuest(hero)) ui.view = 'map';

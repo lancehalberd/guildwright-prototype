@@ -3,7 +3,7 @@ import {uniques, type UniqueDef} from '../data/uniques';
 import {monsters} from '../data/quests';
 import {formatStat, formatStatValue, statDefs} from '../data/stats';
 import {itemTypes} from '../data/items';
-import {abandonRaid, heroRaid, heroRoster, raidBlocked, raidBoss, raidBossStats, raidGold, raidReady, raidSecondsAway, raidSecondsLeft, raidState, uniqueFound, raidUnlocked, setRaidRoster, startRaid} from '../engine/raids';
+import {abandonRaid, heroRaid, heroRoster, raidBlocked, raidBoss, raidBossStats, raidGold, raidReady, raidSecondsAway, raidSecondsLeft, raidState, raidTimeLimit, uniqueFound, raidUnlocked, setRaidRoster, startRaid} from '../engine/raids';
 import {levelForPower} from '../engine/state';
 import {ruleInfo} from '../engine/rules';
 import {getCachedStats} from '../engine/stats';
@@ -95,7 +95,7 @@ export function raidPanel(ctx: RaidCtx, key: string, shell: (title: string, subt
     });
     const others = state.adventurers.filter(a => !roster.includes(a.id));
     const steps = rs.steps;
-    const send = h('button', {class: 'btn primary', disabled: !!raidBlocked(state, key), title: raidBlocked(state, key) ?? `Send the party. The clock starts now: ${def.timeLimit / 60} minutes.`,
+    const send = h('button', {class: 'btn primary', disabled: !!raidBlocked(state, key), title: raidBlocked(state, key) ?? `Send the party. The clock starts now: ${raidTimeLimit(state, def) / 60} minutes.`,
         onclick: () => {
             const err = startRaid(state, key);
             if (err) { ctx.toast(err); ctx.refresh(); return; }

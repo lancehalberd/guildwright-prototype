@@ -122,6 +122,13 @@ export function raidBlocked(state: GameState, key: string): string | null {
     return null;
 }
 
+// Rift Walk worlds give every raid this many seconds more: its bosses dive, burrow and change
+// phase, and every blow has to be dodged by hand.
+export const RIFT_RAID_EXTRA_TIME = 2 * 60;
+export function raidTimeLimit(state: GameState, def: {timeLimit: number}): number {
+    return def.timeLimit + (state.riftWalk ? RIFT_RAID_EXTRA_TIME : 0);
+}
+
 // Starts an attempt with the roster: the boss at full life and the clock running.
 export function startRaid(state: GameState, key: string, rng: Rng = Math.random): string | null {
     const blocked = raidBlocked(state, key);
@@ -130,7 +137,7 @@ export function startRaid(state: GameState, key: string, rng: Rng = Math.random)
     const rs = raidState(state, key);
     const stats = raidBossStats(def);
     const boss: MonsterState = {key: def.boss, slot: 0, hp: stats.hp, maxHp: stats.hp, cooldown: (1 + rng()) / stats.attacksPerSecond};
-    const attempt: RaidAttempt = {startedAt: raidNow(state), endsAt: raidNow(state) + def.timeLimit, monsters: [boss], lineup: [def.boss], line: [], queue: [], down: [], joined: [], prior: {},
+    const attempt: RaidAttempt = {startedAt: raidNow(state), endsAt: raidNow(state) + raidTimeLimit(state, def), monsters: [boss], lineup: [def.boss], line: [], queue: [], down: [], joined: [], prior: {},
         next: def.abilities.map(a => a.first ?? a.every), clock: 0};
     rs.attempt = attempt;
     for (const id of [...rs.party, ...rs.queue]) {

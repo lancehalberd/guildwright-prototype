@@ -12,7 +12,7 @@ import {formatStats, statDefs} from '../data/stats';
 import {tierNames as trophyTiers, trophyBonusText, trophyList} from '../data/trophies';
 import {uniqueList, uniques} from '../data/uniques';
 import {classStatus, materialStatus, monsterHomes, monsterStatus, questStatus, raidStatus, uniqueStatus, type Discovery} from '../engine/codex';
-import {raidBossStats} from '../engine/raids';
+import {raidBossStats, raidTimeLimit} from '../engine/raids';
 import {getQuestProgress, isQuestUnlocked} from '../engine/state';
 import type {QuestDef, StatKey, Tier} from '../engine/types';
 import {h} from './dom';
@@ -300,7 +300,7 @@ function renderEntry(ctx: Ctx, id: string, status: Discovery, hint?: string): No
             const poolEl = h('span', null); pool.forEach((p, i) => { if (i) poolEl.append(', '); poolEl.append(p); });
             return [
                 para(`${r.name}, ${r.title}.`),
-                facts([['Boss', codexLink(ctx, `monsters:${r.boss}`, monsters[r.boss].name)], ['Party', `${r.party} at a time`], ['Time limit', `${r.timeLimit / 60} minutes`],
+                facts([['Boss', codexLink(ctx, `monsters:${r.boss}`, monsters[r.boss].name)], ['Party', `${r.party} at a time`], ['Time limit', `${raidTimeLimit(ctx.state, r) / 60} minutes`],
                     ['Away after a kill', `${r.cooldown / 60} minutes`], ['Abilities', r.abilities.map(a => a.name).join(', ')], ['Uniques', r.pool.length ? poolEl : 'None'],
                     ['Record', rs ? `${Math.round((rs.best ?? 0) * 100)}% of its life · ${rs.kills ?? 0} kill${rs.kills === 1 ? '' : 's'}` : 'Not challenged']]),
                 h('div', {class: 'row'}, goButton('Open raid', () => { ctx.ui.panel = {kind: 'raid', key}; ctx.refresh(); })),

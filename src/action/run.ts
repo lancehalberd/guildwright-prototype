@@ -507,7 +507,8 @@ function raidStrike(run: RiftRun, hit: RaidHit) {
     const {arena} = run;
     const body = arena.monsters.find(m => m.boss);
     const base = body && arena.monsterStats[body.key]?.plan.regular[0];
-    if (!body || !base) return;
+    // Gloamjaw's burrowing is the room's own fight (sim.ts tickWorm), not strikes on the hero.
+    if (!body || !base || body.key === 'gloamjaw') return;
     const attack = {...base, name: hit.name, spell: !!hit.spell, types: hit.type ? {[hit.type]: 1} : base.types, applies: hit.applies, turnDamage: base.turnDamage * hit.damage};
     arena.hazards.push({kind: 'circle', x: arena.hero.x, y: arena.hero.y, x2: arena.hero.x, y2: arena.hero.y, radius: 80, warn: 1, maxWarn: 1, linger: 0, tick: 0,
         damage: base.turnDamage * hit.damage, attack, from: body.id});

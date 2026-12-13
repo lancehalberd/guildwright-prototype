@@ -182,6 +182,10 @@ export interface MonsterBody {
     // A boss (the boss room's monster): roars passed (see BOSS_SIGNATURE).
     boss?: boolean
     rage?: number
+    // Underground: can't be seen, hit or targeted (Gloamjaw burrowing).
+    hidden?: boolean
+    // Gloamjaw's fight (see tickWorm).
+    worm?: WormState
 }
 
 // What the auto-battle keeps on a hero's fight, kept here for the room: passives' and signatures'
@@ -541,6 +545,14 @@ export function defaultLayout(w: number, h: number, tier: 'C' | 'U' | 'R', rng: 
     return {walls: walls.filter(r => r.w > 0 && r.h > 0), entry, exits: [exit]};
 }
 
+// Gloamjaw's cavern: open floor for its collapses. Its sealed tunnel mouths (rock that stops
+// bullets but not falling rock) are added by the fight itself (see tickWorm).
+export function wormLayout(w: number, h: number, rng: Rng): RoomLayout {
+    const base = defaultLayout(w, h, 'R', rng);
+    const interior = (r: Rect) => r.x > 0 && r.y > 0 && r.x + r.w < w && r.y + r.h < h;
+    return {...base, walls: base.walls.filter(r => !interior(r))};
+}
+
 const inRect = (r: Rect, x: number, y: number) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 // Pushes a circle out of every solid it overlaps.
 function pushOut(arena: Arena, body: {x: number, y: number}, radius: number) {
@@ -663,7 +675,7 @@ export function createArena(state: GameState, hero: Adventurer, questKey = 'bram
     const {w, h} = ROOM_SIZE[tier];
     const modifiers = options.modifiers ?? [];
     const lineup = options.lineup ?? encounterLineup(quest, encounterIndex, modifiers);
-    const layout = options.layout ?? defaultLayout(w, h, tier as 'C' | 'U' | 'R', rng);
+    const layout = options.layout ?? (lineup.includes('gloamjaw') ? wormLayout(w, h, rng) : defaultLayout(w, h, tier as 'C' | 'U' | 'R', rng));
     const solid = [...layout.walls, ...[layout.entry, ...layout.exits].map(g => gapRect(g, w, h))];
     const monsterStats: Arena['monsterStats'] = {};
     for (const key of new Set(lineup)) monsterStats[key] = monsterInfo(questKey, encounterIndex, key, pack, danger, modifiers);
@@ -728,7 +740,7 @@ export function takeOverHero(arena: Arena, state: GameState, hero: Adventurer, f
 export function nearestMonster(arena: Arena, x = arena.hero.x, y = arena.hero.y): MonsterBody | undefined {
     let best: MonsterBody | undefined, bestD = Infinity;
     for (const m of arena.monsters) {
-        if (m.hp <= 0) continue;
+        if (m.hp <= 0 || m.hidden) continue;
         const d = dist(m.x, m.y, x, y);
         if (d < bestD) { bestD = d; best = m; }
     }
@@ -963,7 +975,7 @@ function fire(arena: Arena, mult = 1) {
         arena.flashes.push({kind: 'cleave', x: hero.x, y: hero.y, radius: reach, angle: aim, arc: w.arc, color: 'rgba(230,240,255,0.8)', t: 0.14, max: 0.14});
         let landed = false;
         for (const m of arena.monsters) {
-            if (m.hp <= 0) continue;
+            if (m.hp <= 0 || m.hidden) continue;
             const d = dist(m.x, m.y, hero.x, hero.y);
             const off = Math.abs(Math.atan2(Math.sin(angleTo(hero.x, hero.y, m.x, m.y) - aim), Math.cos(angleTo(hero.x, hero.y, m.x, m.y) - aim)));
             if (d - m.radius <= reach && (off <= w.arc || d < m.radius + HERO_RADIUS + 6) && sightClear(arena, hero.x, hero.y, m.x, m.y)) {
@@ -1062,6 +1074,7 @@ export function shielded(arena: Arena, m: MonsterBody): boolean {
 // Damage to a monster from any source: its guard, shock and shatter shield, then its ward. Summons
 // and shatter go off at their life thresholds; a hit can't carry a shattering boss past one.
 function hurtMonster(arena: Arena, m: MonsterBody, amount: number, ignoreGuard = false): number {
+    if (m.hidden) return 0;
     const def = monsterDefs[m.key];
     const shatter = def?.shatter;
     let dmg = amount * shockFactor(m.ailments) * (1 + hexFactor(arena, m)) * (ignoreGuard ? 1 : 1 - (m.guard?.amount ?? 0)) * (shielded(arena, m) ? shatter!.damageTaken : 1);
@@ -1073,6 +1086,9 @@ function hurtMonster(arena: Arena, m: MonsterBody, amount: number, ignoreGuard =
     const at = shatter?.at ?? def?.summon?.at;
     const next = at?.[m.thresholds];
     if (shatter && next !== undefined) dmg = Math.min(dmg, Math.max(0, m.hp - next * m.maxHp));
+    // Gloamjaw stops at each dive's mark until it has dived.
+    const dive = m.worm ? WORM_DIVES[m.worm.dives] : undefined;
+    if (dive !== undefined) dmg = Math.min(dmg, Math.max(0, m.hp - dive * m.maxHp));
     const dealt = Math.min(dmg, Math.max(0, m.hp));
     const alive = m.hp > 0;
     m.hp -= dmg;
@@ -1119,7 +1135,7 @@ function fork(arena: Arena, s: Shot, from: MonsterBody) {
     const chance = FORK_CHANCE * scale;
     const pairs = Math.floor(chance) + (arena.rng() < chance % 1 ? 1 : 0);
     if (!pairs) return;
-    const others = arena.monsters.filter(m => m.hp > 0 && m.id !== from.id).sort((a, b) => dist(a.x, a.y, from.x, from.y) - dist(b.x, b.y, from.x, from.y));
+    const others = arena.monsters.filter(m => m.hp > 0 && !m.hidden && m.id !== from.id).sort((a, b) => dist(a.x, a.y, from.x, from.y) - dist(b.x, b.y, from.x, from.y));
     if (!others.length) return;
     const speed = Math.hypot(s.vx, s.vy);
     for (let p = 0; p < pairs; p++) for (const side of [-1, 1]) {
@@ -1768,7 +1784,7 @@ function tickMonster(arena: Arena, m: MonsterBody, dt: number) {
     const willPace = will ? 1 + will.growth * Math.floor(m.age / will.every) : 1;
     // A boss roars as it passes two thirds and one third of its life: a telegraphed cast, then a
     // gapped nova; from then on it is quicker.
-    if (m.boss && m.parent === undefined && m.phase === 'move' && plan.regular.length) {
+    if (m.boss && m.parent === undefined && m.phase === 'move' && plan.regular.length && m.key !== 'gloamjaw') {
         const want = m.hp <= m.maxHp / 3 ? 2 : m.hp <= m.maxHp * 2 / 3 ? 1 : 0;
         if (want > (m.rage ?? 0)) {
             m.rage = want;
@@ -1787,6 +1803,7 @@ function tickMonster(arena: Arena, m: MonsterBody, dt: number) {
         arena.tally.dealt += hurtMonster(arena, m, burn);
         if (m.hp <= 0) { arena.events.push({kind: 'kill', x: m.x, y: m.y}); return; }
     }
+    if (m.key === 'gloamjaw') { tickWorm(arena, m, dt, pace); return; }
     const toX = hero.x - m.x, toY = hero.y - m.y;
     const d = Math.hypot(toX, toY) || 1;
     m.timer -= dt * pace;
@@ -1866,6 +1883,258 @@ function tickMonster(arena: Arena, m: MonsterBody, dt: number) {
     m.x = Math.max(m.radius, Math.min(arena.w - m.radius, m.x));
     m.y = Math.max(m.radius, Math.min(arena.h - m.radius, m.y));
     pushOut(arena, m, m.radius * 0.8);
+}
+
+// ---- Gloamjaw, the Deep Burrower ----
+// It never walks: it surfaces from tunnel mouths around the room, fights from there for a while,
+// then burrows (a ring of bullets) and tunnels to another mouth. A crack runs ahead of it to where
+// it will come up; a slam warning marks the spot, then it bursts out with another ring. A hero who
+// stands still too long has it come up beneath them. At each quarter of its life lost it dives
+// deep, out of reach, and the room itself caves in around the hero in set patterns.
+export interface WormState {
+    // 'up': surfaced at a mouth. 'under': tunnelling to the next. 'dive': deep, running a collapse.
+    state: 'up' | 'under' | 'dive'
+    // Seconds left in this state.
+    t: number
+    // Tunnel mouths, and the trail of the current tunnel (from, to). A sealed mouth is capped with
+    // rock (`rock`, solid: cover from bullets) until Gloamjaw bursts up through it after a dive.
+    holes: {x: number, y: number, rock?: Rect}[]
+    from: {x: number, y: number}
+    to: {x: number, y: number}
+    travel: number
+    // Dives done (one per WORM_DIVES mark passed), and the collapse running.
+    dives: number
+    collapse?: 'bands' | 'checker' | 'tunnel'
+    // Seconds the hero has stood still (tremor sense), where they were, and the slam warned yet.
+    still: number
+    lx: number
+    ly: number
+    warned: boolean
+    // Surface attacks: seconds to the next, which next, and seconds to the next tremor lines.
+    beat: number
+    turn: number
+    lines: number
+}
+// Life marks (share of max life) where Gloamjaw dives; damage stops at each until it has.
+export const WORM_DIVES = [0.75, 0.5, 0.25];
+const WORM_UP = 9, WORM_TRAVEL = 2.2, WORM_SLAM_WARN = 1, WORM_DIVE = 7.5, WORM_RING = 16;
+// The crack reaches the spot this many seconds before it comes up (as the slam warns).
+export const WORM_TRAIL_LEAD = 1;
+// Seconds standing still (moving slower than WORM_STILL_SPEED) before it comes up underfoot.
+const WORM_SENSE = 2, WORM_STILL_SPEED = 25;
+// Tremor lines on the surface: seconds between them, from the first dive on.
+const WORM_LINES_EVERY = 8;
+const COLLAPSES: NonNullable<WormState['collapse']>[] = ['bands', 'checker', 'tunnel'];
+// Mouths open at the start (the rest are sealed, one breaking open at the end of each dive).
+const WORM_OPEN = [1, 3, 5];
+
+// Its attacks, from its first regular attack (as a boss's signature is), cached per plan.
+const wormKits = new WeakMap<object, Record<string, Attack>>();
+function wormKit(plan: MonsterPlan): Record<string, Attack> {
+    let kit = wormKits.get(plan);
+    if (!kit) {
+        const base = plan.regular[0] ?? plan.abilities[0]?.attack;
+        const as = (p: PatternKind, name: string, expect: number, extra: Partial<Attack> = {}): Attack =>
+            ({...base, name, pattern: p, spell: false, heavy: false, volleys: 1, bulletDamage: base.turnDamage / expect, ...extra});
+        kit = {
+            bite: as('cone', 'Bite', PATTERN_EXPECT.cone),
+            glowbite: as('sweep', 'Glowbite', PATTERN_EXPECT.sweep, {types: {cold: 1}, color: '#74c0fc'}),
+            spit: as('aimed', 'Rock Spit', 0.6, {applies: {ailment: 'weaken', amount: 0.2} as Attack['applies']}),
+            ring: as('ring', 'Burrow', 2),
+            slam: as('smash', 'Eruption', PATTERN_EXPECT.smash),
+            // The room's collapses: many bullets and zones, each a modest hit.
+            rubble: as('ring', 'Cave-in', 1.6, {color: '#c8a27a'}),
+            tremor: as('ring', 'Tremor', 2.5, {color: '#c8a27a'}),
+        };
+        wormKits.set(plan, kit);
+    }
+    return kit;
+}
+
+// Tunnel mouths: six around the room, kept off walls and solid rock.
+function wormHoles(arena: Arena): WormState['holes'] {
+    const spots = [[0.2, 0.25], [0.5, 0.18], [0.8, 0.25], [0.2, 0.75], [0.5, 0.82], [0.8, 0.75]];
+    return spots.map(([fx, fy]) => {
+        let x = fx * arena.w, y = fy * arena.h;
+        for (let i = 0; i < 20 && blocked(arena, x, y); i++) { x += (arena.w / 2 - x) * 0.15; y += (arena.h / 2 - y) * 0.15; }
+        return {x, y};
+    });
+}
+
+function wormRing(arena: Arena, m: MonsterBody, attack: Attack, off: number) {
+    for (let i = 0; i < WORM_RING; i++) shoot(arena, m, attack, off + i * Math.PI * 2 / WORM_RING, 150, 7, 1.7, {}, true);
+}
+
+// Goes under: a ring where it was, then tunnels to `to` (a mouth, or under a hero who stood still).
+function wormBurrow(arena: Arena, m: MonsterBody, w: WormState, kit: Record<string, Attack>, dive: boolean) {
+    wormRing(arena, m, kit.ring, arena.rng() * Math.PI);
+    arena.flashes.push({kind: 'burst', x: m.x, y: m.y, radius: m.radius + 20, color: '#c8a27a', t: 0.35, max: 0.35});
+    m.hidden = true;
+    w.from = {x: m.x, y: m.y};
+    w.warned = false;
+    if (dive) {
+        w.state = 'dive';
+        w.t = WORM_DIVE;
+        w.collapse = COLLAPSES[Math.min(COLLAPSES.length - 1, w.dives - 1)];
+        // It comes back up through a sealed mouth, breaking it open, while any are left.
+        const sealed = w.holes.filter(h => h.rock);
+        w.to = sealed.length ? sealed[Math.floor(arena.rng() * sealed.length)] : wormPick(arena, w, m);
+        w.travel = WORM_DIVE;
+        startCollapse(arena, m, w, kit);
+        arena.events.push({kind: 'ailment', x: m.x, y: m.y - m.radius - 30, text: 'Dives deep!', color: '#c8a27a'});
+    } else {
+        w.state = 'under';
+        w.t = w.travel = WORM_TRAVEL;
+        w.to = wormPick(arena, w, m);
+    }
+}
+
+// Where it comes up next: under a hero who has stood still, else a mouth that isn't this one,
+// at a fair distance from the hero.
+function wormPick(arena: Arena, w: WormState, m: MonsterBody): {x: number, y: number} {
+    const {hero} = arena;
+    if (w.still >= WORM_SENSE) return {x: hero.x, y: hero.y};
+    const options = w.holes.filter(h => !h.rock && dist(h.x, h.y, m.x, m.y) > 40);
+    const fair = options.filter(h => { const d = dist(h.x, h.y, hero.x, hero.y); return d > 180 && d < 520; });
+    const pool = fair.length ? fair : options;
+    return pool[Math.floor(arena.rng() * pool.length)];
+}
+
+function tickWorm(arena: Arena, m: MonsterBody, dt: number, pace: number) {
+    const {hero} = arena;
+    const plan = arena.monsterStats[m.key].plan;
+    const kit = wormKit(plan);
+    // First step: the mouths, and the dives already behind it (a raid's boss carries its life over).
+    if (!m.worm) {
+        const holes = wormHoles(arena);
+        const frac = m.hp / m.maxHp;
+        const dives = WORM_DIVES.filter(d => frac <= d).length;
+        // Sealed mouths: all but the open ones, less one for each dive already behind it.
+        const sealed = holes.map((_, i) => i).filter(i => !WORM_OPEN.includes(i)).slice(dives);
+        for (const i of sealed) {
+            const rock = {x: Math.round(holes[i].x - 34), y: Math.round(holes[i].y - 20), w: 68, h: 44};
+            holes[i].rock = rock;
+            arena.solid.push(rock);
+        }
+        m.worm = {state: 'under', t: 1.2, travel: 1.2, holes, from: {x: m.x, y: m.y}, to: holes[WORM_OPEN[1]], dives,
+            still: 0, lx: hero.x, ly: hero.y, warned: false, beat: 1.5, turn: 0, lines: WORM_LINES_EVERY};
+        m.hidden = true;
+    }
+    const w = m.worm;
+    // Tremor sense: how long the hero has stood still.
+    const moved = dist(hero.x, hero.y, w.lx, w.ly);
+    w.still = moved < WORM_STILL_SPEED * dt ? w.still + dt : 0;
+    w.lx = hero.x; w.ly = hero.y;
+    w.t -= dt;
+    if (w.state === 'up') {
+        // Past a dive mark: down it goes.
+        const mark = WORM_DIVES[w.dives];
+        if (mark !== undefined && m.hp <= mark * m.maxHp + 1e-6) { w.dives++; wormBurrow(arena, m, w, kit, true); return; }
+        w.beat -= dt * pace;
+        if (w.beat <= 0) {
+            w.beat += Math.max(0.9, plan.regularEvery);
+            const attack = [kit.bite, kit.glowbite, kit.spit][w.turn++ % 3];
+            if (attack === kit.spit) {
+                // Rock Spit: lobbed at where the hero stands; it bursts there into a small ring.
+                const d = dist(m.x, m.y, hero.x, hero.y);
+                shoot(arena, m, attack, angleTo(m.x, m.y, hero.x, hero.y), 170, 11, Math.min(3, d / 170), {burst: 6}, true);
+            } else firePattern(arena, m, attack);
+        }
+        if (w.dives > 0) {
+            w.lines -= dt * pace;
+            if (w.lines <= 0) { w.lines += WORM_LINES_EVERY; tremorLines(arena, m, w, kit, 1); }
+        }
+        if (w.t <= 0) wormBurrow(arena, m, w, kit, false);
+        return;
+    }
+    // Under (or deep): the crack runs ahead to the spot; a slam warns there before it comes up.
+    if (w.state === 'under' && w.still >= WORM_SENSE && !w.warned) w.to = {x: hero.x, y: hero.y};
+    m.x = w.to.x; m.y = w.to.y;
+    if (!w.warned && w.t <= WORM_SLAM_WARN) {
+        w.warned = true;
+        hazard(arena, m, kit.slam, {kind: 'circle', x: w.to.x, y: w.to.y, radius: m.radius + 34, warn: WORM_SLAM_WARN});
+    }
+    if (w.t <= 0) {
+        // Bursts out: the second ring, and a while on the surface. Through a sealed mouth, the rock shatters.
+        const hole = w.holes.find(h => h.rock && h.x === w.to.x && h.y === w.to.y);
+        if (hole?.rock) {
+            const rock = hole.rock;
+            arena.solid = arena.solid.filter(r => r !== rock);
+            delete hole.rock;
+            arena.flashes.push({kind: 'burst', x: hole.x, y: hole.y, radius: 70, color: '#8d6e4f', t: 0.5, max: 0.5});
+            arena.events.push({kind: 'ailment', x: hole.x, y: hole.y - 50, text: 'The rock gives way!', color: '#c8a27a'});
+        }
+        m.hidden = false;
+        w.state = 'up';
+        w.t = WORM_UP * (m.hp <= m.maxHp / 2 ? 0.85 : 1);
+        w.beat = 1.2;
+        w.still = 0;
+        wormRing(arena, m, kit.ring, arena.rng() * Math.PI);
+        arena.flashes.push({kind: 'burst', x: m.x, y: m.y, radius: m.radius + 24, color: '#c8a27a', t: 0.35, max: 0.35});
+    }
+}
+
+// Tremor lines: cracks between pairs of mouths that burst, point after point, into small rings.
+function tremorLines(arena: Arena, m: MonsterBody, w: WormState, kit: Record<string, Attack>, count: number, delay = 0) {
+    const holes = w.holes;
+    for (let k = 0; k < count; k++) {
+        const a = holes[Math.floor(arena.rng() * holes.length)];
+        let b = holes[Math.floor(arena.rng() * holes.length)];
+        if (b === a) b = holes[(holes.indexOf(a) + 3) % holes.length];
+        const len = dist(a.x, a.y, b.x, b.y), n = Math.max(3, Math.floor(len / 70));
+        for (let i = 0; i <= n; i++) {
+            const x = a.x + (b.x - a.x) * i / n, y = a.y + (b.y - a.y) * i / n;
+            hazard(arena, m, kit.tremor, {kind: 'circle', x, y, radius: 14, warn: delay + 0.9 + i * 0.1, ring: 6, strike: false});
+        }
+    }
+}
+
+// The collapse for this dive, laid out over its seconds below.
+function startCollapse(arena: Arena, m: MonsterBody, w: WormState, kit: Record<string, Attack>) {
+    const L = WALL + 8, R = arena.w - WALL - 8, T = WALL + 8, B = arena.h - WALL - 8;
+    if (w.collapse === 'bands') {
+        // Cave-in bands: rows of falling rock sweep down the room and back up, each with a gap
+        // that drifts a little from the last, so the hero walks a lane through them. Each row
+        // warns for a second, the next following close behind.
+        const rows = 7, gap = 130, band = (B - T) / rows / 2 - 4;
+        let center = (L + R) / 2;
+        emit(arena, m, kit.rubble, rows * 2, 0.45, (ar, mm, i) => {
+            const r = i % rows, up = i >= rows;
+            const y = up ? B - (r + 0.5) * (B - T) / rows : T + (r + 0.5) * (B - T) / rows;
+            center = Math.max(L + gap, Math.min(R - gap, center + (ar.rng() - 0.5) * 260));
+            hazard(ar, mm, kit.rubble, {kind: 'line', x: L, y, x2: center - gap / 2, y2: y, radius: band, warn: 1});
+            hazard(ar, mm, kit.rubble, {kind: 'line', x: center + gap / 2, y, x2: R, y2: y, radius: band, warn: 1});
+        });
+    } else if (w.collapse === 'checker') {
+        // Checkerboard: the floor drops in alternating squares, one colour then the other, while
+        // tremor lines cut across it.
+        const size = 120, cols = Math.ceil((R - L) / size), rowsN = Math.ceil((B - T) / size);
+        emit(arena, m, kit.rubble, 5, 1.25, (ar, mm, wave) => {
+            for (let i = 0; i < cols; i++) for (let j = 0; j < rowsN; j++) {
+                if ((i + j + wave) % 2) continue;
+                hazard(ar, mm, kit.rubble, {kind: 'circle', x: L + (i + 0.5) * size, y: T + (j + 0.5) * size, radius: size * 0.47, warn: 1.1});
+            }
+            if (wave === 2) tremorLines(ar, mm, w, kit, 2);
+        });
+    } else {
+        // Closing tunnel: walls of rubble slide in from both sides, each with a gap at its own
+        // height; and a drill turns from the middle of the room, reversing halfway.
+        const speed = 115, life = (R - L) / speed, spacing = 28, gapH = 110;
+        emit(arena, m, kit.rubble, 4, 1.6, (ar, mm) => {
+            for (const side of [0, 1]) {
+                const g = T + gapH / 2 + ar.rng() * (B - T - gapH);
+                for (let y = T + spacing / 2; y < B; y += spacing) {
+                    if (Math.abs(y - g) < gapH / 2) continue;
+                    shoot(ar, {x: side ? R : L, y, id: mm.id}, kit.rubble, side ? Math.PI : 0, speed / BULLET_SPEED, 7, life * BULLET_SPEED, {}, true);
+                }
+            }
+        });
+        const cx = arena.w / 2, cy = arena.h / 2, spin = 1.0, steps = 90;
+        emit(arena, m, kit.rubble, steps, 0.075, (ar, mm, i) => {
+            const t = i * 0.075, turn = i < steps / 2 ? spin * t : spin * (2 * (steps / 2) * 0.075 - t);
+            for (const arm of [0, Math.PI]) shoot(ar, {x: cx, y: cy, id: mm.id}, kit.rubble, turn + arm, 190, 6, 1.6, {}, true);
+        });
+    }
 }
 
 // Monsters push apart so packs don't stack into one sprite.
@@ -2044,7 +2313,7 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
         // Walls stop shots (a staff orb bursts there).
         if (blocked(arena, s.x, s.y)) { s.x -= s.vx * dt; s.y -= s.vy * dt; s.range = Math.min(s.range, 0); }
         for (const m of arena.monsters) {
-            if (m.hp <= 0 || s.hit.includes(m.id) || dist(m.x, m.y, s.x, s.y) >= m.radius + s.radius) continue;
+            if (m.hp <= 0 || m.hidden || s.hit.includes(m.id) || dist(m.x, m.y, s.x, s.y) >= m.radius + s.radius) continue;
             if (w.explode) { s.range = 0; break; }
             shotLands(arena, m, s.strike, s.share, s, !s.hit.length);
             s.hit.push(m.id);
@@ -2056,7 +2325,7 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
             const burst = w.explode * (s.size ?? 1);
             arena.flashes.push({kind: 'burst', x: s.x, y: s.y, radius: burst, color: 'rgba(200,170,255,0.7)', t: 0.2, max: 0.2});
             let first = true;
-            for (const m of arena.monsters) if (m.hp > 0 && dist(m.x, m.y, s.x, s.y) < burst + m.radius && sightClear(arena, s.x, s.y, m.x, m.y)) { shotLands(arena, m, s.strike, s.share, s, first); first = false; }
+            for (const m of arena.monsters) if (m.hp > 0 && !m.hidden && dist(m.x, m.y, s.x, s.y) < burst + m.radius && sightClear(arena, s.x, s.y, m.x, m.y)) { shotLands(arena, m, s.strike, s.share, s, first); first = false; }
         }
     }
     arena.shots = arena.shots.filter(s => s.range > 0);

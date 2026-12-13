@@ -10,7 +10,7 @@
 // nearest monster and fires on their own.
 import {isSfxOn, setSfxOn, sfxGain} from './music';
 import {monsters, quests} from '../data/quests';
-import {drainArenaEvents, GAP, gapCenter, gapRect, ROOM_SIZE, WALL, HERO_RADIUS, nearestMonster, TEST_WEAPONS, TICK, type Arena, type ArenaInput, type Bullet, type Shot, type TestWeapon} from '../action/sim';
+import {drainArenaEvents, WORM_TRAIL_LEAD, GAP, gapCenter, gapRect, ROOM_SIZE, WALL, HERO_RADIUS, nearestMonster, TEST_WEAPONS, TICK, type Arena, type ArenaInput, type Bullet, type Shot, type TestWeapon} from '../action/sim';
 import {raidSecondsLeft, setRaidHand, setRaidLive} from '../engine/raids';
 import {abandonRun, BAG_RADIUS, raidFighters, takeOverRaid, canRunForReal, createRun, drainRunLoot, drainRunNotes, EXTRA_NAME, jumpToRoom, stepRun, type Haul, type RiftRun} from '../action/run';
 import {erosionFactor, ruleInfo} from '../engine/rules';
@@ -270,6 +270,7 @@ function paintBullet(ctx: CanvasRenderingContext2D, b: Bullet, now: number) {
     ctx.restore();
 }
 
+const dist2 = (ax: number, ay: number, bx: number, by: number) => Math.hypot(ax - bx, ay - by);
 let open: ((quiet?: boolean) => void) | null = null;
 export function arenaOpen(): boolean { return !!open; }
 // A quest run (not the test room) is open: the game's map can be shown in its place, which pauses it.
@@ -911,12 +912,51 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
                 ctx.beginPath(); ctx.arc(b.x, b.y - 4 + bob, BAG_RADIUS - 2, 0, Math.PI * 2); ctx.fill();
             }
         }
+        // Gloamjaw's tunnel mouths, and the crack running ahead of it while it tunnels.
+        for (const m of arena.monsters) {
+            const w = m.worm;
+            if (!w) continue;
+            for (const hole of w.holes) {
+                if (hole.rock) {
+                    // A sealed mouth: a heap of rock over it.
+                    const r = hole.rock;
+                    ctx.fillStyle = '#5c4a3a';
+                    ctx.beginPath(); ctx.ellipse(r.x + r.w / 2, r.y + r.h / 2 + 4, r.w / 2 + 4, r.h / 2 + 2, 0, 0, Math.PI * 2); ctx.fill();
+                    for (const [ox, oy, rr, c] of [[-16, 2, 14, '#7a6450'], [12, 4, 15, '#6e5a48'], [-2, -8, 13, '#8a735d'], [20, -6, 9, '#7a6450'], [-22, -8, 8, '#8a735d']] as const) {
+                        ctx.fillStyle = c; ctx.beginPath(); ctx.arc(r.x + r.w / 2 + ox, r.y + r.h / 2 + oy, rr, 0, Math.PI * 2); ctx.fill();
+                    }
+                    continue;
+                }
+                ctx.fillStyle = 'rgba(20,12,6,0.75)';
+                ctx.beginPath(); ctx.ellipse(hole.x, hole.y + 6, 30, 13, 0, 0, Math.PI * 2); ctx.fill();
+                ctx.strokeStyle = 'rgba(200,162,122,0.55)'; ctx.lineWidth = 2;
+                ctx.beginPath(); ctx.ellipse(hole.x, hole.y + 6, 33, 15, 0, 0, Math.PI * 2); ctx.stroke();
+            }
+            if (w.state === 'under' || w.state === 'dive') {
+                const f = Math.min(1, 1 - Math.max(0, w.t - WORM_TRAIL_LEAD) / Math.max(0.01, w.travel - WORM_TRAIL_LEAD));
+                const hx = w.from.x + (w.to.x - w.from.x) * f, hy = w.from.y + (w.to.y - w.from.y) * f;
+                ctx.strokeStyle = 'rgba(200,162,122,0.8)'; ctx.lineWidth = 3; ctx.setLineDash([10, 6]);
+                ctx.beginPath(); ctx.moveTo(w.from.x, w.from.y);
+                // A jagged crack: small zigzags along the way.
+                const n = Math.max(2, Math.floor(dist2(w.from.x, w.from.y, hx, hy) / 24));
+                for (let i = 1; i <= n; i++) {
+                    const t = i / n, jx = (i % 2 ? 1 : -1) * 5 * (i < n ? 1 : 0);
+                    const ang = Math.atan2(hy - w.from.y, hx - w.from.x);
+                    ctx.lineTo(w.from.x + (hx - w.from.x) * t - Math.sin(ang) * jx, w.from.y + (hy - w.from.y) * t + Math.cos(ang) * jx);
+                }
+                ctx.stroke(); ctx.setLineDash([]);
+                // The mound where it is.
+                ctx.fillStyle = 'rgba(120,90,60,0.85)';
+                ctx.beginPath(); ctx.ellipse(hx, hy + 4, 16 + Math.sin(arena.clock * 18) * 2, 8, 0, 0, Math.PI * 2); ctx.fill();
+            }
+        }
         // Shadows.
         ctx.fillStyle = 'rgba(0,0,0,0.3)';
-        for (const m of arena.monsters) { ctx.beginPath(); ctx.ellipse(m.x, m.y + m.radius - 2, m.radius, m.radius * 0.4, 0, 0, Math.PI * 2); ctx.fill(); }
+        for (const m of arena.monsters) { if (m.hidden) continue; ctx.beginPath(); ctx.ellipse(m.x, m.y + m.radius - 2, m.radius, m.radius * 0.4, 0, 0, Math.PI * 2); ctx.fill(); }
         ctx.beginPath(); ctx.ellipse(hb.x, hb.y + HERO_RADIUS, HERO_RADIUS + 3, 4, 0, 0, Math.PI * 2); ctx.fill();
         const big = quest.encounters[arena.encounterIndex].tier === 'R';
         for (const m of arena.monsters) {
+            if (m.hidden) continue;
             // Wind-ups: a red ring and the line it will lunge along. Casts: a glow in the spell's color.
             if (m.phase === 'windup') {
                 ctx.strokeStyle = 'rgba(255,80,60,0.8)';
