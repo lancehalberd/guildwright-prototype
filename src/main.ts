@@ -354,6 +354,8 @@ function resetGameSession() {
     for (const key of Object.keys(dueAt)) delete dueAt[key];
     shownSection = waitingSection = null;
     sectionGapUntil = 0;
+    // The new game's modifiers are its own, not news.
+    knownModifiers = unlockedModifierKeys();
 }
 
 // Export and import through the clipboard. Where the page can't use the clipboard, the save text
@@ -2937,10 +2939,10 @@ function announceUnlocks() {
     const now = unlockedModifierKeys();
     const fresh = [...now].filter(k => !knownModifiers.has(k));
     knownModifiers = now;
-    if (fresh.length) {
-        const [questKey] = fresh[0].split(':');
-        messages.push(`${fresh.length} new modifier${fresh.length > 1 ? 's' : ''} unlocked for ${quests[questKey].name}`);
-    }
+    // Named per quest (one unlock can open modifiers in several).
+    const byQuest = new Map<string, number>();
+    for (const k of fresh) { const q = k.split(':')[0]; byQuest.set(q, (byQuest.get(q) ?? 0) + 1); }
+    for (const [questKey, n] of byQuest) messages.push(`${n} new modifier${n > 1 ? 's' : ''} unlocked for ${quests[questKey].name}`);
     if (messages.length) {
         showToast(messages.join(' · '));
     }
