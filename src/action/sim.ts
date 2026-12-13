@@ -302,9 +302,12 @@ export interface Flash {
 
 // The boulder's spiral: a four-way nova every SPIRAL_EVERY seconds, turning SPIRAL_TURN radians each time,
 // each bullet dealing SPIRAL_DAMAGE of the boulder's own hit.
-const SPIRAL_EVERY = 0.16, SPIRAL_TURN = 0.55 * 0.25, SPIRAL_DAMAGE = 0.3;
-// The boulder flies at half the usual bullet pace, so its spiral lasts.
-const BOULDER_SPEED = 95;
+// (Turning 0.43 radians a second: a quarter of its first pace, kept when it began firing twice as often.)
+const SPIRAL_EVERY = 0.08, SPIRAL_TURN = 0.55 * 0.25 / 2, SPIRAL_DAMAGE = 0.3;
+// The boulder flies at a quarter of the usual bullet pace, so its spiral lasts.
+const BOULDER_SPEED = 47.5;
+// The farthest it is thrown (seconds of flight times its speed).
+const BOULDER_REACH = 456;
 // Bosses whose remote, telegraphed novas (a ground strike's ring) slow to a stop and rest on the
 // ground as area denial: how far out they stop, and seconds resting. Novas fired from the boss
 // itself keep their speed.
@@ -1616,7 +1619,7 @@ function firePattern(arena: Arena, m: MonsterBody, attack: Attack) {
             // Lobbed at where the hero stands; it breaks into a ring there.
             const p = {x: hero.x, y: hero.y};
             const d = dist(m.x, m.y, p.x, p.y);
-            shoot(arena, m, attack, angleTo(m.x, m.y, p.x, p.y), BOULDER_SPEED, 13, Math.min(4.8, d / BOULDER_SPEED), {burst: 8, spiral: {every: SPIRAL_EVERY, t: SPIRAL_EVERY, angle: arena.rng() * Math.PI}}, true);
+            shoot(arena, m, attack, angleTo(m.x, m.y, p.x, p.y), BOULDER_SPEED, 13, Math.min(BOULDER_REACH, d) / BOULDER_SPEED, {burst: 8, spiral: {every: SPIRAL_EVERY, t: SPIRAL_EVERY, angle: arena.rng() * Math.PI}}, true);
             break;
         }
         case 'snipe': {
