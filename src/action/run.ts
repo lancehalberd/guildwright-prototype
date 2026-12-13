@@ -664,13 +664,15 @@ export function lootAll(run: RiftRun) {
     run.bags = [];
 }
 
-// Debug mode: straight into another of the quest's rooms (any bags left are looted), life as it is.
+// Debug mode: straight into another of the quest's rooms (any bags left are looted), with full life and ward.
 export function jumpToRoom(run: RiftRun, room: number) {
     if (run.result !== 'running') return;
     lootAll(run);
     run.room = Math.max(0, Math.min(quests[run.questKey].encounters.length - 1, room));
     run.extras = [];
-    enterRoom(run, null, run.arena.hero.hp);
+    enterRoom(run, null, Infinity);
+    run.arena.hero.hp = run.arena.stats.maxHealth;
+    run.arena.hero.ward = run.arena.stats.maxWard;
     run.notes.push(`Room ${run.room + 1}`);
 }
 
