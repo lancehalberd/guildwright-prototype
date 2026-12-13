@@ -1,8 +1,8 @@
 import './style.css';
 import {getMusicVolume, getSfxVolume, isMusicOn, isMuted, isSfxOn, setMusicOn, setMusicScene, setMusicVolume, setMuted, setSfxOn, setSfxVolume, startMusic} from './ui/music';
 import {isPremium, materialOrder, premiumBonus, requireMaterial} from './data/materials';
-import {applyWorld, switchWorld, worldGateShown, worldIndex, type NewWorldOptions} from './engine/worlds';
-import {setRunLauncher, setWorldSwitcher} from './ui/panels';
+import {applyWorld, restartWorld, switchWorld, worldGateShown, worldIndex, type NewWorldOptions} from './engine/worlds';
+import {setRunLauncher, setWorldRestarter, setWorldSwitcher} from './ui/panels';
 import {createRaidRun, resumeRun, startQuestRun} from './action/run';
 import {classes, endlessKey, questHiddenOnMap, questOrder, questShape, quests, unlockKeys, unlockMet, unlockQuestNames} from './data/quests';
 import {devDrop, devPremiumDrop, getAutoRecoverBudget, getRecoverCost, recoverInstantly, drainCombatEvents, drainPortalEvents, pendingExtraFight, drainContractEvents, drainDropEvents, hasPendingCombatEvents, setLeaveGate, tick, TICK_SECONDS} from './engine/runner';
@@ -331,7 +331,7 @@ function updateHudActions() {
 function clearGameUi() {
     Object.assign(ui, {view: 'map', panel: null, benchOpen: false, shopOpen: false, picker: null, decoSkipped: false, runPanel: null,
         selectedSlot: null, selectedEncounter: {}, bench: {itemType: 'sword', base: [], decorations: []}, materialDetail: null,
-        hero: null, confirmRetire: null, trophyPick: null, recap: null, salvaging: null, scrollTo: null, questTab: {}});
+        hero: null, confirmRetire: null, confirmWorldRestart: null, trophyPick: null, recap: null, salvaging: null, scrollTo: null, questTab: {}});
     saveView();
 }
 
@@ -797,6 +797,18 @@ function togglePanel(kind: 'guild' | 'peddler' | 'salvage') {
 // button in the strip or the hero's quest icon opens the panel there.
 // Crossing between worlds (the worlds panel): the whole game swaps, and the old world is stored.
 setWorldSwitcher((target, options) => crossToWorld(target, options));
+setWorldRestarter(target => {
+    state = restartWorld(state, target);
+    applyWorld(state);
+    clearGameUi();
+    resetGameSession();
+    devOpen = false;
+    saveGame(state);
+    buildMap();
+    renderAll();
+    renderDialog();
+    showToast(`World ${target + 1} starts over.`);
+});
 // Rift Walk worlds: sending a hero on a quest opens the run, played by hand.
 setRunLauncher((hero, questKey) => {
     // One run at a time, and there's no small view for one: back to it, with a word on why.

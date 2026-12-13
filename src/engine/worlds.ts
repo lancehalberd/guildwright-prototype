@@ -123,3 +123,24 @@ export function applyWorld(state: GameState) {
     clearCraftCache();
     invalidateStats();
 }
+
+// Starts world `target` over: a fresh game with the same place among the worlds (its prestige, the
+// world it was founded from, Rift Walk). What the guild has learned stays, as everywhere. Worlds it
+// founded are kept. Returns the game to play (a fresh one if `target` is the current world).
+export function restartWorld(state: GameState, target: number): GameState {
+    const current = target === worldIndex(state);
+    const old = current ? state : state.worlds?.others[target];
+    if (!old) return state;
+    const fresh = createNewGame();
+    if (old.prestige) fresh.prestige = old.prestige;
+    if (old.parentWorld !== undefined) fresh.parentWorld = old.parentWorld;
+    if (old.riftWalk) fresh.riftWalk = true;
+    shareKnowledge(old, fresh);
+    if (current) {
+        if (state.worlds) fresh.worlds = state.worlds;
+        invalidateStats();
+        return fresh;
+    }
+    state.worlds = {index: worldIndex(state), others: {...state.worlds!.others, [target]: fresh}};
+    return state;
+}

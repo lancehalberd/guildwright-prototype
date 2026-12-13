@@ -1,7 +1,7 @@
 import {materialFound, materialHeld} from '../engine/codex';
 import {QUEST_PRESTIGE_STEP, questPrestigeScale, RAID_PRESTIGE_STEP, raidPrestigeScale} from '../engine/prestige';
 import {expeditionBlock, expeditionSeconds, recallExpedition, startExpedition} from '../engine/expeditions';
-import {canOpenNewWorld, childCount, childSlots, isRiftWalk, newWorldIndex, newWorldPrestige, worldList, type NewWorldOptions} from '../engine/worlds';
+import {canOpenNewWorld, childCount, childSlots, isRiftWalk, restartWorld, newWorldIndex, newWorldPrestige, worldList, type NewWorldOptions} from '../engine/worlds';
 import {statExplorerPanel, type StatExplorerState} from './statExplorer';
 import {raidPanel} from './raidPanel';
 import {heroRaid, raidBoss, raidNow, raidSecondsLeft, raidState} from '../engine/raids';
@@ -78,6 +78,8 @@ export interface UiState {
     materialDetail: string | null
     // Member waiting on the retire confirmation.
     confirmRetire?: string | null
+    // World waiting on the restart confirmation.
+    confirmWorldRestart?: number | null
     // Trophy slot whose picker is open.
     trophyPick?: number | null
     // Material ledger search in the guild panel (substring of the name, any case). Cleared when the guild panel closes.
@@ -2601,6 +2603,11 @@ let worldSwitcher: ((target: number, options?: NewWorldOptions) => void) | null 
 export function setWorldSwitcher(fn: (target: number, options?: NewWorldOptions) => void) {
     worldSwitcher = fn;
 }
+// Restarting the world being played swaps the whole game too.
+let worldRestarter: ((target: number) => void) | null = null;
+export function setWorldRestarter(fn: (target: number) => void) {
+    worldRestarter = fn;
+}
 
 // What a world's prestige gives, line by line (the first world has none).
 function prestigeLines(prestige: number): string[] {
@@ -2625,7 +2632,9 @@ function worldsPanel(ctx: Ctx): HTMLElement {
                     w.current ? h('span', {class: 'muted'}, ' · you are here') : null),
                 h('div', {class: 'small'}, `${shortNumber(w.gold)} gold · ${shortNumber(w.fame)} fame · ${w.heroes} hero${w.heroes === 1 ? '' : 'es'}${w.heroes ? `, best level ${w.bestLevel}` : ''}${w.heartBeaten ? ' · Heart of the Void beaten' : ''}`),
                 reached ? h('div', {class: 'mods small'}, bonuses.length ? 'Prestige: ' + bonuses.join('; ') : 'No prestige effects (the original world)') : null),
-            w.current ? null : h('button', {class: 'btn small primary', onclick: () => go(w.index)}, 'Travel here'));
+            h('span', {style: 'display:flex;flex-direction:column;gap:6px'},
+                w.current ? null : h('button', {class: 'btn small primary', onclick: () => go(w.index)}, 'Travel here'),
+                h('button', {class: 'btn small', title: 'Start this world over from nothing (asks first)', onclick: () => { ctx.ui.confirmWorldRestart = w.index; ctx.refresh(); }}, 'Restart')));
     });
     const nextIndex = newWorldIndex(state), nextPrestige = newWorldPrestige(state);
     // Founding a child world. Rift Walk is offered here, where the guild first meets it; a Rift
@@ -2650,7 +2659,34 @@ function worldsPanel(ctx: Ctx): HTMLElement {
         h('div', {class: 'list'}, ...rows, newRow),
         canOpenNewWorld(state) ? null : h('p', {class: 'muted small'}, slots
             ? `This world has already founded its ${slots} child worlds. Travel to another world with a free slot, or beat a world quest line here to open more.`
-            : 'Beat the Heart of the Void in this world to open the way to a new one.'));
+            : 'Beat the Heart of the Void in this world to open the way to a new one.'),
+        ctx.ui.confirmWorldRestart != null ? restartWorldDialog(ctx, list.find(w => w.index === ctx.ui.confirmWorldRestart)) : null);
+}
+
+function restartWorldDialog(ctx: Ctx, w: ReturnType<typeof worldList>[number] | undefined): HTMLElement | null {
+    const {ui} = ctx;
+    if (!w) { ui.confirmWorldRestart = null; return null; }
+    const cancel = () => { ui.confirmWorldRestart = null; ctx.refresh(); };
+    const kids = worldList(ctx.state).filter(x => x.parent === w.index).length;
+    return h('div', {class: 'modal-backdrop', onclick: (e: Event) => { if (e.target === e.currentTarget) cancel(); }},
+        h('div', {class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Restart world ${w.index + 1}`},
+            h('h3', {style: 'margin-top:0'}, `Restart world ${w.index + 1}?`),
+            h('p', {class: 'small'}, `World ${w.index + 1} starts over from nothing: its ${shortNumber(w.gold)} gold, ${shortNumber(w.fame)} fame, ${w.heroes} hero${w.heroes === 1 ? '' : 'es'}, `
+                + 'gear, materials, trophies, raids and unlocks are gone for good. This can\'t be undone.'),
+            h('p', {class: 'small'}, `It keeps its place: ${w.prestige ? `prestige ${w.prestige}` : 'no prestige'}${w.riftWalk ? ', Rift Walk' : ''}${w.parent !== null ? `, founded from world ${w.parent + 1}` : ''}. `
+                + 'What your guild has learned (the Codex, revealed reward pools and encounters, materials and uniques found) stays.'
+                + (kids ? ` The ${kids === 1 ? 'world' : `${kids} worlds`} it founded ${kids === 1 ? 'is' : 'are'} kept as ${kids === 1 ? 'it is' : 'they are'}.` : '')),
+            h('div', {class: 'row', style: 'justify-content:flex-end'},
+                h('button', {class: 'btn', onclick: cancel}, 'Cancel'),
+                h('button', {class: 'btn danger', onclick: () => {
+                    ui.confirmWorldRestart = null;
+                    if (w.current) { ui.panel = null; worldRestarter?.(w.index); return; }
+                    restartWorld(ctx.state, w.index);
+                    ctx.refresh();
+                }}, `Restart world ${w.index + 1}`),
+            ),
+        ),
+    );
 }
 
 function salvagePanel(ctx: Ctx): HTMLElement {
