@@ -208,9 +208,20 @@ export interface HeroFx {
     recovered: {at: number, amount: number}[]
     // Rebirth used (practice runs, where there's no run record).
     reborn?: boolean
+    // Rift Walk's answer to face-tanking. Winded (0 to 1): each recovery adds its share of the pool
+    // (max HP + max ward), cuts later recovery by that much and caps it at (1 - winded) of the pool a
+    // second; it falls WINDED_DECAY a second once WINDED_PAUSE has passed without a hit.
+    winded: number
+    // Recovery in the last second, for Winded's cap.
+    winds: {at: number, amount: number}[]
+    // Rattled: hits within RATTLED_WINDOW of the one before; each cuts evasion, dodge and block.
+    rattled: number
+    // When the last bullet, zone or lunge touched the hero (avoided or not).
+    touchedAt: number
 }
 export function heroFx(arena: Arena): HeroFx {
-    return arena.fx ??= {rage: 0, dodges: [], tailwind: [], counters: 0, hive: 0, bolts: 0, charge: 0, chargeHits: 0, stored: 0, leech: [], recovered: []};
+    return arena.fx ??= {rage: 0, dodges: [], tailwind: [], counters: 0, hive: 0, bolts: 0, charge: 0, chargeHits: 0, stored: 0, leech: [], recovered: [],
+        winded: 0, winds: [], rattled: 0, touchedAt: -Infinity};
 }
 
 export interface Shot {
@@ -283,6 +294,8 @@ export interface Hazard {
     strike?: boolean
     // A beam from the monster itself: it holds still while it warns, and the beam is gone if it falls first.
     beam?: boolean
+    // A lingering zone: whether the hero stood in it last step (stepping in counts as a touch).
+    stoodIn?: boolean
 }
 
 // Effects with no rules, for the view: cleaves, bursts, zone flashes, casts.
@@ -776,6 +789,43 @@ function loneGuard(arena: Arena): number {
 }
 // Hex: monsters deal less and take more for each second of ailments on them.
 const hexFactor = (arena: Arena, m: MonsterBody) => HEX_PER_SECOND * sc(arena.stats, 'hex') * ailmentSeconds(m.ailments);
+// ---- Winded and Rattled: dodging matters however tough the hero is ----
+// Winded falls this much a second, once this long has passed since the last touch.
+export const WINDED_DECAY = 0.05, WINDED_PAUSE = 0.4;
+// Rattled: a touch within this many seconds of the last adds a stack (up to RATTLED_MAX); each stack
+// multiplies evasion, dodge chance and block chance by RATTLED_STEP. A clear window drops them all.
+export const RATTLED_WINDOW = 4, RATTLED_STEP = 0.85, RATTLED_MAX = 6;
+const recoveryPool = (stats: AdventurerStats) => Math.max(1, stats.maxHealth + stats.maxWard);
+// What's left of a recovery after Winded: cut by it, and held to (1 - winded) of the pool over the last second.
+function windedAllows(arena: Arena, amount: number): number {
+    const fx = heroFx(arena);
+    if (!fx.winded) return amount;
+    fx.winds = fx.winds.filter(w => arena.clock - w.at < 1);
+    const recent = fx.winds.reduce((sum, w) => sum + w.amount, 0);
+    return Math.max(0, Math.min(amount * (1 - fx.winded), (1 - fx.winded) * recoveryPool(arena.stats) - recent));
+}
+// A recovery landed: it winds the hero by its share of the pool.
+function wind(arena: Arena, gained: number) {
+    if (gained <= 0) return;
+    const fx = heroFx(arena);
+    fx.winded = Math.min(1, fx.winded + gained / recoveryPool(arena.stats));
+    fx.winds.push({at: arena.clock, amount: gained});
+}
+// A bullet, zone or lunge touched the hero (avoided or not).
+function touched(arena: Arena) {
+    const fx = heroFx(arena);
+    fx.rattled = arena.clock - fx.touchedAt <= RATTLED_WINDOW ? Math.min(RATTLED_MAX, fx.rattled + 1) : 0;
+    fx.touchedAt = arena.clock;
+}
+export const rattledFactor = (arena: Arena) => Math.pow(RATTLED_STEP, arena.fx?.rattled ?? 0);
+// Each step: Winded wears off after the pause, and Rattled clears after a clear window.
+function tickStrain(arena: Arena, dt: number) {
+    const fx = heroFx(arena);
+    const since = arena.clock - fx.touchedAt;
+    if (fx.winded && since >= WINDED_PAUSE) fx.winded = Math.max(0, fx.winded - WINDED_DECAY * dt);
+    if (fx.rattled && since > RATTLED_WINDOW) fx.rattled = 0;
+}
+
 // Ward soaks damage first; Death Held In lets part of it through. Returns what reached HP.
 function soakWard(arena: Arena, taken: number): number {
     const {hero} = arena;
@@ -792,6 +842,8 @@ function rebirth(arena: Arena) {
     if (holder.reborn) return;
     holder.reborn = true;
     hero.hp = Math.max(1, Math.floor(REBIRTH_LIFE * stats.maxHealth));
+    // A last chance: Winded doesn't hold it back, but it winds the hero all the same.
+    wind(arena, hero.hp);
     arena.events.push({kind: 'ailment', x: hero.x, y: hero.y - 30, text: 'Rebirth', color: '#ff922b'});
     arena.flashes.push({kind: 'buff', x: hero.x, y: hero.y, radius: 200, color: '#ff922b', t: 0.6, max: 0.6});
     for (const m of arena.monsters) if (m.hp > 0) strikeMonster(arena, m, {fire: REBIRTH_BURST * stats.maxHealth});
@@ -840,9 +892,11 @@ function gainWard(arena: Arena, amount: number) {
     const {hero, stats} = arena;
     if (arena.rules.has('noRecovery') || amount <= 0 || hero.hp <= 0) return;
     amount *= 1 + (stats.gear.increasedRecovery ?? 0);
+    amount = windedAllows(arena, amount);
     const before = hero.ward;
     hero.ward = Math.max(before, Math.min(stats.maxWard, before + amount));
     if (arena.rec) arena.rec.wardGained += hero.ward - before;
+    wind(arena, hero.ward - before);
 }
 // Healing up to max HP. With Spellward what's past full becomes ward (up to twice max ward); with
 // Heart of the Mire leech past full fills ward up to max ward. Returns the HP healed.
@@ -858,6 +912,7 @@ function healHero(arena: Arena, amount: number, leech = false): number {
         const recent = fx.recovered.reduce((sum, r) => sum + r.amount, 0);
         amount = softCapRecovery(amount, recent, RECOVERY_BAND * (stats.maxHealth + stats.maxWard));
     }
+    amount = windedAllows(arena, amount);
     const before = hero.hp;
     hero.hp = Math.min(stats.maxHealth, hero.hp + amount);
     const healed = hero.hp - before;
@@ -872,6 +927,8 @@ function healHero(arena: Arena, amount: number, leech = false): number {
     if ((stats.passiveScale.spellward ?? 0) > 0) fill(2 * stats.maxWard);
     if (leech && (stats.signatures.neverHungry ?? 0) > 0) fill(stats.maxWard);
     if (fx) fx.recovered.push({at: arena.clock, amount: amount - spare});
+    // Only what landed winds the hero: healing at full costs nothing.
+    wind(arena, amount - spare);
     return healed;
 }
 
@@ -1240,8 +1297,11 @@ function damageHero(arena: Arena, byType: DamageMap, by?: string, reflected = fa
 // A monster's bullet, lunge or zone touches the hero. `scale` cuts the damage (puddle ticks).
 // `sure`: a telegraphed strike (a warned zone going off, or a lingering puddle) can't be evaded, as the hero's own aimed
 // first hit can't miss: you avoid it by stepping out of the warning.
-function heroStruck(arena: Arena, attack: Attack, damage: number, fromX: number, fromY: number, from: number, scale = 1, sure = false) {
+function heroStruck(arena: Arena, attack: Attack, damage: number, fromX: number, fromY: number, from: number, scale = 1, sure = false, touch = true) {
     const {hero, stats, rng} = arena;
+    // Rattled: touches in quick succession wear down evasion, dodge and block.
+    if (touch) touched(arena);
+    const rattled = rattledFactor(arena);
     const ms = arena.monsterStats[attack.key];
     const rec = arena.rec;
     if (rec) rec.incomingAttacks++;
@@ -1257,7 +1317,7 @@ function heroStruck(arena: Arena, attack: Attack, damage: number, fromX: number,
     if (src) src.foreseen = true;
     // Evasion: the first hit's chance from monster accuracy against hero evasion, lowered by Exposed
     // and gale. Spells can't be evaded; you dodge them by moving.
-    if (!attack.spell && !sure && rng() >= hitChance(ms.accuracy * attack.accuracy, exposedEvasion(stats.evasion * galeFactor(hero.ailments), hero.exposed))) {
+    if (!attack.spell && !sure && rng() >= hitChance(ms.accuracy * attack.accuracy, exposedEvasion(stats.evasion * galeFactor(hero.ailments) * rattled, hero.exposed))) {
         hero.exposed++;
         dodge();
         return;
@@ -1265,14 +1325,14 @@ function heroStruck(arena: Arena, attack: Attack, damage: number, fromX: number,
     if (!attack.spell && !sure) hero.exposed = 0;
     // Dodge chance (Ninja's Shuriken, Never Quite There): a separate roll after evasion. A warned
     // strike can't be dodged this way either.
-    const dodgeChance = tg(stats, 'dodgeChance') + (has(stats, 'neverThere') ? NEVER_THERE_DODGE : 0);
+    const dodgeChance = (tg(stats, 'dodgeChance') + (has(stats, 'neverThere') ? NEVER_THERE_DODGE : 0)) * rattled;
     if (!sure && dodgeChance > 0 && rng() < dodgeChance) { dodge(); return; }
     // Hex and Drinks Strength: the monster hits softer.
     if (src) damage *= Math.max(0.2, 1 - hexFactor(arena, src)) * (1 - (src.drained ?? 0));
     // Block: only what comes from the front, within BLOCK_ARC of the aim. Blocking stops the damage,
     // not the ailment.
     const front = Math.abs(Math.atan2(Math.sin(angleTo(hero.x, hero.y, fromX, fromY) - hero.aim), Math.cos(angleTo(hero.x, hero.y, fromX, fromY) - hero.aim))) <= BLOCK_ARC;
-    const blocked = damage > 0 && front && rng() < stats.blockChance;
+    const blocked = damage > 0 && front && rng() < stats.blockChance * rattled;
     if (rec && damage > 0) rec.incomingHits++;
     const raw = damage * scale;
     if (blocked) {
@@ -1855,9 +1915,12 @@ function tickHazards(arena: Arena, dt: number) {
         // A lingering zone strikes whoever stands in it, a third of a bullet each time.
         h.linger -= dt;
         h.tick -= dt;
+        // Stepping in counts as a touch (Rattled, Winded's pause); standing in it doesn't again.
+        if (inside && !h.stoodIn) touched(arena);
+        h.stoodIn = inside;
         if (inside && h.tick <= 0) {
             h.tick = 0.5;
-            heroStruck(arena, h.attack, h.damage, h.x, h.y, h.from, 0.3, true);
+            heroStruck(arena, h.attack, h.damage, h.x, h.y, h.from, 0.3, true, false);
         }
     }
     arena.hazards = arena.hazards.filter(h => h.warn > 0 || h.linger > 0);
@@ -1919,6 +1982,7 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
     }
     // Regen, area rules and ailments.
     const rec = arena.rec;
+    tickStrain(arena, dt);
     let regen = healHero(arena, stats.lifeRegen * dt);
     // Spellward: a share of current ward comes back as HP each second.
     const spell = stats.passiveScale.spellward ?? 0;

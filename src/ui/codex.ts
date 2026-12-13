@@ -138,7 +138,7 @@ function materialQuests(key: string): string[] {
 function entries(ctx: Ctx, section: CodexSection): Entry[] {
     const {state} = ctx;
     switch (section) {
-        case 'mechanics': return articles.map(a => ({id: `mechanics:${a.key}`, name: a.title, status: 'known', words: a.body.join(' ')}));
+        case 'mechanics': return articles.filter(a => !a.rift || state.riftWalk).map(a => ({id: `mechanics:${a.key}`, name: a.title, status: 'known', words: a.body.join(' ')}));
         case 'stats': return Object.values(statDefs).map(d => ({id: `stats:${d.key}`, name: cap(d.label), status: 'known', words: d.description}));
         case 'classes': return Object.values(classes).sort((a, b) => a.tier - b.tier || a.name.localeCompare(b.name)).map(c => ({
             id: `classes:${c.key}`, name: c.name, status: classStatus(state, c.key), hint: 'Appears among applicants', icon: () => classPair(c.key),

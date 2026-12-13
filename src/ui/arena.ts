@@ -951,6 +951,17 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             ctx.strokeStyle = 'rgba(165,216,255,0.8)';
             ctx.lineWidth = 2;
             ctx.beginPath(); ctx.arc(hb.x, hb.y, 26, hb.aim - 0.25, hb.aim + 0.25); ctx.stroke();
+            // Winded: an amber arc filling clockwise from the top as recovery is held back. Rattled: a
+            // red pip under the feet for each stack.
+            const fx = arena.fx;
+            if (fx && fx.winded > 0.01) {
+                ctx.strokeStyle = 'rgba(255,169,77,0.85)'; ctx.lineWidth = 3;
+                ctx.beginPath(); ctx.arc(hb.x, hb.y - 6, 31, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * fx.winded); ctx.stroke();
+            }
+            if (fx?.rattled) {
+                ctx.fillStyle = '#ff6b6b';
+                for (let i = 0; i < fx.rattled; i++) { ctx.beginPath(); ctx.arc(hb.x + (i - (fx.rattled - 1) / 2) * 7, hb.y + HERO_RADIUS + 9, 2.5, 0, Math.PI * 2); ctx.fill(); }
+            }
             // Hitbox, so dodging is fair to read.
             ctx.fillStyle = 'rgba(255,255,255,0.85)';
             ctx.beginPath(); ctx.arc(hb.x, hb.y, 3, 0, Math.PI * 2); ctx.fill();

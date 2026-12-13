@@ -7,13 +7,21 @@ import {DECORATION_TIER_LEAD} from '../engine/crafting';
 import {HOLD_BASE, RARE_FOUND, VISIT_GAP, VISIT_SECONDS} from '../engine/peddler';
 import {REFLECT_SHARE} from '../engine/rules';
 import {BLOCK_CAP, EXPOSED_STEP, RESIST_CAP} from '../engine/stats';
+import {RATTLED_MAX, RATTLED_STEP, RATTLED_WINDOW, WINDED_DECAY, WINDED_PAUSE} from '../action/sim';
 import {ENDLESS_GROWTH, ENDLESS_PATTERN, ENDLESS_STEP} from '../data/quests';
 import {TRIAL_MONSTER, TRIAL_PREMIUM, TRIAL_STEP} from '../data/modifiers';
 
-export interface Article {key: string, title: string, body: string[]}
+// `rift`: shown only in Rift Walk worlds (a prestige mechanic stays a surprise until then).
+export interface Article {key: string, title: string, body: string[], rift?: boolean}
 const pct = (x: number) => `${Math.round(x * 1000) / 10}%`;
 
 export const articles: Article[] = [
+    {key: 'strain', title: 'Winded and Rattled', rift: true, body: [
+        `In Rift Walk rooms, toughness alone can't outlast a fight: a hero who keeps getting touched by bullets, zones and lunges wears down, however much armor, regeneration or avoidance they have. Dodging is what keeps them fresh.`,
+        `Winded: every bit of life or ward recovered winds the hero by its share of max HP plus max ward. Winded cuts all recovery by that much (regeneration, leech, life on hit, ward on dodge and block, HP lost as ward and the rest) and caps it at what's left of the pool each second, so at 90% Winded at most 10% of the pool comes back a second. It falls ${pct(WINDED_DECAY)} a second once ${WINDED_PAUSE * 1000} ms pass without a touch, so a hero who weaves through bullets regenerates ${pct(WINDED_DECAY)} of the pool a second freely. Healing past full doesn't count. The amber ring around the hero shows it.`,
+        `Rattled: a touch within ${RATTLED_WINDOW} seconds of the last adds a stack (up to ${RATTLED_MAX}), even if it was evaded, dodged or blocked. Each stack multiplies [[stat:evasion]], dodge chance and [[stat:blockChance|block chance]] by ×${RATTLED_STEP}. ${RATTLED_WINDOW} seconds without a touch clears them all. The red pips under the hero show them.`,
+        `Armor and resistances are never cut. Standing in a lingering zone counts as one touch, when you step in; burns and other damage over time don't count.`,
+    ]},
     {key: 'fame', title: 'Fame', body: [
         `Fame is the guild's reputation. It is never spent: reaching a fame total is what opens new quests, guild expansions and stronger applicants with bigger ambitions.`,
         `Common sources of fame:`,
