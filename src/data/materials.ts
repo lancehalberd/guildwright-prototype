@@ -195,10 +195,10 @@ const GEMS: {key: string, name: string, attrs: CoreStat[], resists: StatKey[], t
 ];
 // [key prefix, name prefix, name suffix, power, attribute, resistance] per grade.
 const SINGLE_GRADES: [string, string, string, number, number, number][] = [
-    ['', '', ' Shard', 2, 2, 0.05], ['', '', '', 5, 4, 0.1], ['flawless', 'Flawless ', '', 8, 8, 0.2], ['radiant', 'Radiant ', '', 12, 12, 0.3],
+    ['', '', ' Shard', 2, 2, 0.05], ['', '', '', 5, 5, 0.12], ['flawless', 'Flawless ', '', 8, 8, 0.2], ['radiant', 'Radiant ', '', 12, 12, 0.3],
 ];
 const COMBO_GRADES: [string, string, string, number, number, number][] = [
-    ['rough', 'Rough ', '', 3, 1.5, 0.03], ['', '', '', 6, 3, 0.06], ['polished', 'Polished ', '', 10, 6, 0.12], ['brilliant', 'Brilliant ', '', 13, 8, 0.16],
+    ['rough', 'Rough ', '', 3, 1.5, 0.03], ['', '', '', 6, 3, 0.07], ['polished', 'Polished ', '', 10, 6, 0.12], ['brilliant', 'Brilliant ', '', 13, 8, 0.16],
 ];
 export function gemKey(gem: string, grade: string, suffix = ''): string {
     const base = grade ? grade + gem[0].toUpperCase() + gem.slice(1) : gem;
@@ -558,7 +558,7 @@ const list: MaterialDef[] = [
             shield: craft(5, 'balanced', {blockChance: 1, ward: 1}, {}, {attr: 'int'}),
             staff: craft(5, 'secondary', {physicalDamage: 1}, {int: 1}),
         },
-        decoration: {weapon: {wardAsLightning: defenseAsDamage('wardAsLightning', 5)}, armor: {ward: 2, int: 2, increasedWard: 0.06}, shield: {wardOnBlock: 5}, accessory: {ward: 2, int: 4}},
+        decoration: {weapon: {wardAsLightning: defenseAsDamage('wardAsLightning', 5)}, armor: {ward: 2, int: 2, increasedWard: 0.06}, shield: {wardOnBlock: 5}, accessory: {ward: 3, int: 4}},
     },
     {
         key: 'wyvernLeather', name: 'Wyvern Leather', prefix: 'Wyvernhide', power: 5,
@@ -1058,7 +1058,7 @@ const list: MaterialDef[] = [
             amulet: accessory('paired', {ward: amuletWard(12), maxHealth: 70}, 5),
             helmet: craft(12, 'capMixed', {ward: 1}, {maxHealth: 1}, {attr: 'int'}),
         },
-        decoration: {weapon: {lifeOnHit: 12}, armor: {ward: 4}, accessory: {ward: 3, int: 3}},
+        decoration: {weapon: {lifeOnHit: 12}, armor: {ward: 4}, accessory: {ward: 10, int: 8}},
     },
     {
         key: 'cryptPlate', name: 'Crypt Plate', prefix: 'Crypt', power: 12,
