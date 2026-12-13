@@ -302,8 +302,7 @@ export interface Flash {
 
 // The boulder's spiral: a four-way nova every SPIRAL_EVERY seconds, turning SPIRAL_TURN radians each time,
 // each bullet dealing SPIRAL_DAMAGE of the boulder's own hit.
-// (Turning 0.43 radians a second: a quarter of its first pace, kept when it began firing twice as often.)
-const SPIRAL_EVERY = 0.08, SPIRAL_TURN = 0.55 * 0.25 / 2, SPIRAL_DAMAGE = 0.3;
+const SPIRAL_EVERY = 0.08, SPIRAL_TURN = 0.55 * 0.25, SPIRAL_DAMAGE = 0.3;
 // The boulder flies at a quarter of the usual bullet pace, so its spiral lasts.
 const BOULDER_SPEED = 47.5;
 // The farthest it is thrown (seconds of flight times its speed).
