@@ -959,8 +959,13 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
                 ctx.beginPath(); ctx.arc(hb.x, hb.y - 6, 31, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * fx.winded); ctx.stroke();
             }
             if (fx?.rattled) {
+                // Up to 10 pips, in two rows of five past five.
                 ctx.fillStyle = '#ff6b6b';
-                for (let i = 0; i < fx.rattled; i++) { ctx.beginPath(); ctx.arc(hb.x + (i - (fx.rattled - 1) / 2) * 7, hb.y + HERO_RADIUS + 9, 2.5, 0, Math.PI * 2); ctx.fill(); }
+                const pips = Math.min(10, fx.rattled);
+                for (let i = 0; i < pips; i++) {
+                    const row = Math.floor(i / 5), n = Math.min(5, pips - row * 5), col = i % 5;
+                    ctx.beginPath(); ctx.arc(hb.x + (col - (n - 1) / 2) * 7, hb.y + HERO_RADIUS + 9 + row * 6, 2.5, 0, Math.PI * 2); ctx.fill();
+                }
             }
             // Hitbox, so dodging is fair to read.
             ctx.fillStyle = 'rgba(255,255,255,0.85)';

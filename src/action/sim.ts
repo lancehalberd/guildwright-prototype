@@ -214,7 +214,7 @@ export interface HeroFx {
     winded: number
     // Recovery in the last second, for Winded's cap.
     winds: {at: number, amount: number}[]
-    // Rattled: hits within RATTLED_WINDOW of the one before; each cuts evasion, dodge and block.
+    // Rattled: hits within RATTLED_WINDOW of the one before; each cuts the chance to evade, dodge and block.
     rattled: number
     // When the last bullet, zone or lunge touched the hero (avoided or not).
     touchedAt: number
@@ -792,9 +792,10 @@ const hexFactor = (arena: Arena, m: MonsterBody) => HEX_PER_SECOND * sc(arena.st
 // ---- Winded and Rattled: dodging matters however tough the hero is ----
 // Winded falls this much a second, once this long has passed since the last touch.
 export const WINDED_DECAY = 0.05, WINDED_PAUSE = 0.4;
-// Rattled: a touch within this many seconds of the last adds a stack (up to RATTLED_MAX); each stack
-// multiplies evasion, dodge chance and block chance by RATTLED_STEP. A clear window drops them all.
-export const RATTLED_WINDOW = 4, RATTLED_STEP = 0.85, RATTLED_MAX = 6;
+// Rattled: a touch within this many seconds of the last adds a stack (up to RATTLED_MAX, where
+// avoidance is all but gone); each stack multiplies the chances to evade, dodge and block by
+// RATTLED_STEP. A clear window drops them all.
+export const RATTLED_WINDOW = 4, RATTLED_STEP = 0.85, RATTLED_MAX = 20;
 const recoveryPool = (stats: AdventurerStats) => Math.max(1, stats.maxHealth + stats.maxWard);
 // What's left of a recovery after Winded: cut by it, and held to (1 - winded) of the pool over the last second.
 function windedAllows(arena: Arena, amount: number): number {
@@ -1317,7 +1318,8 @@ function heroStruck(arena: Arena, attack: Attack, damage: number, fromX: number,
     if (src) src.foreseen = true;
     // Evasion: the first hit's chance from monster accuracy against hero evasion, lowered by Exposed
     // and gale. Spells can't be evaded; you dodge them by moving.
-    if (!attack.spell && !sure && rng() >= hitChance(ms.accuracy * attack.accuracy, exposedEvasion(stats.evasion * galeFactor(hero.ailments) * rattled, hero.exposed))) {
+    // Rattled cuts the chance to evade itself (not evasion, which the hit chance only feels as a square root).
+    if (!attack.spell && !sure && rng() < (1 - hitChance(ms.accuracy * attack.accuracy, exposedEvasion(stats.evasion * galeFactor(hero.ailments), hero.exposed))) * rattled) {
         hero.exposed++;
         dodge();
         return;
