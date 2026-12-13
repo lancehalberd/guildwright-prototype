@@ -103,7 +103,7 @@ export const articles: Article[] = [
     ]},
     {key: 'merchants', title: 'Merchant and peddler', body: [
         `The merchant gives each member their own stock, scaled to their level and leaning on their class's stats. A bought item is replaced a moment later.`,
-        `The travelling peddler stays ${VISIT_SECONDS / 60} minutes or until sold out, and returns ${VISIT_GAP[0] / 60} to ${VISIT_GAP[1] / 60} minutes of play later. It sells one of each material from unlocked quests, found or not. Materials found fewer than ${RARE_FOUND} times cost 50% more. Holding an offer for the next visit costs ${HOLD_BASE} gold, doubling for each one after; releasing is free.`,
+        `The travelling peddler stays ${VISIT_SECONDS / 60} minutes or until sold out, and returns ${VISIT_GAP[0] / 60} to ${VISIT_GAP[1] / 60} minutes of play later. It sells one of each material from unlocked quests, found or not. Materials found fewer than ${RARE_FOUND} times cost 50% more. Holding an offer keeps it for the next visit, alongside its full new stock; it costs ${HOLD_BASE} gold, doubling for each one after; releasing is free.`,
     ]},
     {key: 'raids', title: 'Raids', body: [
         `A raid boss is fought by a party, with the rest of the roster waiting in a queue. The boss attacks the hero at the front; a defeated hero recovers at the usual speed with no auto recover or Recover now, then goes to the back of the queue.`,

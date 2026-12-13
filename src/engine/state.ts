@@ -273,21 +273,26 @@ export function nextSlot(state: GameState, track: SlotTrack): {unlock: SlotUnloc
     if (unlock.expansion && (state.expansion ?? 0) < unlock.expansion) {
         return {unlock, blocked: `Requires Guild Expansion ${unlock.expansion}`, needsGoldOnly: false, expansion: unlock.expansion};
     }
-    if (unlock.fame && state.fame < unlock.fame) {
+    if (unlock.fame && state.fame < unlock.fame && !debugMode) {
         return {unlock, blocked: `Requires ${unlock.fame} fame`, needsGoldOnly: false};
     }
-    if (state.gold < unlock.gold) {
+    if (state.gold < unlock.gold && !debugMode) {
         return {unlock, blocked: `Needs ${unlock.gold} gold`, needsGoldOnly: true};
     }
     return {unlock, blocked: null, needsGoldOnly: true};
 }
+
+// Dev debug mode (the dev menu sets it; never saved): guild upgrades ignore fame and cost nothing.
+let debugMode = false;
+export function setDebugMode(on: boolean) { debugMode = on; }
+export function isDebugMode(): boolean { return debugMode; }
 
 export function buySlot(state: GameState, track: SlotTrack): boolean {
     const next = nextSlot(state, track);
     if (!next || next.blocked) {
         return false;
     }
-    state.gold -= next.unlock.gold;
+    if (!debugMode) state.gold -= next.unlock.gold;
     state.unlocks = [...(state.unlocks ?? []), next.unlock.key];
     state.fame += unlockFame(next.unlock);
     applyGuildUnlocks(state);
@@ -300,11 +305,11 @@ export function nextExpansion(state: GameState): Expansion | undefined {
 
 export function expandGuild(state: GameState): boolean {
     const e = nextExpansion(state);
-    if (!e || state.fame < e.fame || state.gold < e.gold) {
+    if (!e || !debugMode && (state.fame < e.fame || state.gold < e.gold)) {
         return false;
     }
     const applicantsBefore = applicantSlots(state);
-    state.gold -= e.gold;
+    if (!debugMode) state.gold -= e.gold;
     state.expansion = e.level;
     state.fame += applicantSlotFame(applicantsBefore, applicantSlots(state));
     ensureApplicants(state);

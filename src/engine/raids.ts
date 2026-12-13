@@ -21,6 +21,20 @@ import type {Adventurer, CraftedItem, GameState, MonsterState, RaidAttempt, Raid
 // out of it. When the attempt ends (a kill, or the time limit), everyone goes back to the quest they
 // were on before.
 
+// Rift Walk worlds: the hero the player is steering in a raid's room (action/run.ts createRaidRun),
+// or null. Set by the view each frame it's up and running; while it's set, that hero stands at the
+// front of the line and the auto-battle leaves them to the player.
+let handHero: string | null = null;
+export function setRaidHand(id: string | null) { handHero = id; }
+export function raidHand(): string | null { return handHero; }
+// Rift Walk: a raid only runs while its room is shown and not paused. Any other time its clock,
+// its line, its queue and its recovering heroes all hold still, like a quest run left paused.
+let liveRaid: string | null = null;
+export function setRaidLive(key: string | null) { liveRaid = key; }
+export function raidHeld(state: GameState, key: string): boolean {
+    return !!state.riftWalk && liveRaid !== key;
+}
+
 // The raid clock: raids ignore the game speed (see tick in runner.ts).
 export function raidNow(state: GameState): number {
     return state.raidTime ??= state.time;
@@ -95,6 +109,16 @@ export function raidBlocked(state: GameState, key: string): string | null {
     if (rs?.attempt) return 'An attempt is under way';
     if (!raidReady(state, key)) return 'The boss is away';
     if (!rs?.party.length) return 'Add a hero to the party';
+    // A run played by hand can't be dropped from here: it ends in its own room.
+    const busy = state.adventurers.find(a => [...rs.party, ...rs.queue].includes(a.id) && a.activity.kind === 'rift');
+    if (busy) return `${busy.name} is on a Rift Walk run`;
+    // Rift Walk: one room at a time, and a raid runs only while its room is up.
+    if (state.riftWalk) {
+        const rift = state.adventurers.find(a => a.activity.kind === 'rift');
+        if (rift) return `Finish ${rift.name}'s Rift Walk run first`;
+        const other = raidList.find(d => d.key !== key && state.raids?.[d.key]?.attempt);
+        if (other) return `${other.name} is under way`;
+    }
     return null;
 }
 
@@ -122,6 +146,8 @@ export function startRaid(state: GameState, key: string, rng: Rng = Math.random)
 // place in the line.
 function enterAttempt(state: GameState, def: RaidDef, attempt: RaidAttempt, hero: Adventurer) {
     attempt.prior[hero.id] = hero.assignment?.questKey ?? null;
+    // An Expedition under way waits for them, as an assigned quest does.
+    if (hero.activity.kind === 'expedition') hero.pausedExpedition = {activity: {...hero.activity, modifiers: [...hero.activity.modifiers]}, run: hero.run};
     hero.assignment = {questKey: raidQuestKey(def.key)};
     if (hero.run?.stats) {
         hero.previousRunStats = hero.run.stats;
@@ -153,7 +179,20 @@ function leaveAttempt(state: GameState, def: RaidDef, attempt: RaidAttempt, id: 
     const a = hero.activity;
     if (a.kind === 'fighting' && a.questKey === raidQuest) startRest(state, hero, raidQuest, false);
     else if (a.kind === 'idle') hero.activity = {kind: 'idle'};
+    // Back to a paused Expedition: at once if they were waiting, else once their rest is over.
+    if (hero.activity.kind === 'idle') resumeExpedition(hero);
     delete attempt.prior[id];
+}
+
+// Picks a paused Expedition back up where it was (assigned elsewhere since: dropped).
+export function resumeExpedition(hero: Adventurer): boolean {
+    const p = hero.pausedExpedition;
+    if (!p) return false;
+    delete hero.pausedExpedition;
+    if (hero.assignment) return false;
+    hero.activity = p.activity;
+    if (p.run) hero.run = p.run;
+    return true;
 }
 
 // A fighting hero enters the line at the back.
@@ -205,6 +244,11 @@ export function tickRaidsBefore(state: GameState, dt: number, rng: Rng) {
             const hero = state.adventurers.find(a => a.id === id);
             if (!hero || hero.assignment?.questKey !== raidQuest) leaveAttempt(state, def, attempt, id);
         }
+        // Held (Rift Walk, room hidden or paused): the deadline moves with the clock.
+        if (raidHeld(state, def.key)) {
+            attempt.endsAt += dt;
+            continue;
+        }
         // Out of time: everyone back to their quests, and the boss heals to full.
         if (raidNow(state) >= attempt.endsAt) {
             endAttempt(state, def, rs, false);
@@ -226,10 +270,14 @@ export function tickRaidsBefore(state: GameState, dt: number, rng: Rng) {
                 cast(state, attempt, 'Deep Frenzy', 'rally', true);
             }
         }
-        // Adds attack a hero of their own, picked at random from the line.
+        // The hero played by hand leads the line (the boss's own attacks are theirs, in the room).
+        if (handHero && attempt.line.includes(handHero) && attempt.line[0] !== handHero) attempt.line = [handHero, ...attempt.line.filter(id => id !== handHero)];
+        // Adds attack a hero of their own, picked at random from the line (not the one played by
+        // hand, whose room has only the boss, while anyone else stands in it).
+        const targets = attempt.line.length > 1 ? attempt.line.filter(id => id !== handHero) : attempt.line;
         for (const m of attempt.monsters) {
             if (m.key === def.boss) continue;
-            if (!m.target || !attempt.line.includes(m.target)) m.target = attempt.line[Math.floor(rng() * attempt.line.length)];
+            if (!m.target || !targets.includes(m.target)) m.target = targets[Math.floor(rng() * targets.length)];
         }
         def.abilities.forEach((ability, i) => {
             if (attempt.clock < attempt.next[i]) return;
@@ -365,9 +413,9 @@ function endAttempt(state: GameState, def: RaidDef, rs: RaidState, killed: boole
     for (const id of [...attempt.line, ...attempt.queue, ...attempt.down]) {
         leaveAttempt(state, def, attempt, id);
         // After a kill everyone holds still while the victory plays out (main.ts ends it as the view
-        // hands back), so their quest starts fresh afterwards.
+        // hands back), so their quest starts fresh afterwards. Rift Walk shows no victory scene.
         const hero = state.adventurers.find(a => a.id === id);
-        if (killed && hero) hero.raidHold = raidNow(state) + VICTORY_HOLD;
+        if (killed && hero && !state.riftWalk) hero.raidHold = raidNow(state) + VICTORY_HOLD;
     }
     delete rs.attempt;
     // The attempt is over, so its heroes come off the roster too (Chris): the next one starts empty.

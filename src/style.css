@@ -409,6 +409,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .pool { border: 1px solid var(--line); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
 .pool .hidden { color: var(--ink-soft); letter-spacing: 0.1em; }
+.pool .owned.none { color: var(--bad); font-weight: 600; }
 .log { font-size: 13px; display: flex; flex-direction: column; gap: 2px; }
 .log .win { color: var(--ink); }
 .log .loot { color: var(--tier-u); }
@@ -488,13 +489,16 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     display: flex;
     flex-direction: column;
     gap: 6px;
-    z-index: 6;
+    /* Above the Rift Walk room, which fills the map area. */
+    z-index: 30;
     width: 242px;
     overflow-y: auto;
     overscroll-behavior: contain;
     box-sizing: border-box;
 }
 .devmenu > * { flex-shrink: 0; }
+/* The menu lives in the HUD, whose own layer sits under the Rift Walk room: lift it while open. */
+.hud:has(.devmenu) { z-index: 50; }
 .toast {
     position: absolute;
     left: 50%;
@@ -1858,6 +1862,13 @@ body.reduce-motion .dialogveil, body.reduce-motion .dialog { animation-duration:
 .site.xbadge .glyph.guildart::after { top: auto; bottom: calc(var(--gh) - 16px); right: calc(50% - var(--gw) / 2 - 4px); }
 .hudact.xbadge::after { width: 15px; height: 15px; top: -4px; right: -5px; font-size: 13px; line-height: 14px; border-width: 1.5px; }
 .site.xbadge.short .glyph::after, .hudact.xbadge.short::after { background: #8b8b8b; }
+/* New peddler stock not looked at yet: the count of new offers, in the same badge. */
+.site.nbadge .glyph::after, .hudact.nbadge::after {
+    content: attr(data-fresh); position: absolute; top: -5px; right: -5px; width: 20px; height: 20px; border-radius: 50%;
+    background: #d9822b; color: #fff; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+    font: 800 13px/16px system-ui, sans-serif; text-align: center; pointer-events: none; z-index: 2;
+}
+.hudact.nbadge::after { width: 15px; height: 15px; top: -4px; right: -5px; font-size: 10px; line-height: 12px; border-width: 1.5px; }
 
 /* v345: the next guild expansion as one clickable card: the hall as it stands with chevrons rising
    beside it, the fame bar, what it opens and the price. */
@@ -2054,3 +2065,12 @@ body.reduce-motion .expandcard.can .xarrows svg path { animation: none; }
     .cx-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
     .cx-tab { flex: none; }
 }
+/* Dev menu sound preferences: an on/off button with its volume slider. */
+.soundrow { display: flex; align-items: center; gap: 8px; }
+.soundrow .btn { flex: 0 0 auto; min-width: 92px; }
+.soundrow input[type=range] { flex: 1 1 auto; min-width: 80px; accent-color: currentColor; }
+.soundrow input[type=range]:disabled { opacity: 0.4; }
+/* Dev audio lab: a panel over everything. */
+.audiolab { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.audiolab-box { background: var(--surface); color: var(--text, inherit); border-radius: 10px; padding: 16px; width: min(960px, 100%); max-height: 100%; overflow: auto; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 10px 40px rgba(0,0,0,0.4); }
+.audiolab .row { display: flex; align-items: center; gap: 8px; }

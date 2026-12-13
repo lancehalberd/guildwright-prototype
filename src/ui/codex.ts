@@ -142,7 +142,7 @@ function entries(ctx: Ctx, section: CodexSection): Entry[] {
         case 'stats': return Object.values(statDefs).map(d => ({id: `stats:${d.key}`, name: cap(d.label), status: 'known', words: d.description}));
         case 'classes': return Object.values(classes).sort((a, b) => a.tier - b.tier || a.name.localeCompare(b.name)).map(c => ({
             id: `classes:${c.key}`, name: c.name, status: classStatus(state, c.key), hint: 'Appears among applicants', icon: () => classPair(c.key),
-            words: c.passiveKey ? `${passives[c.passiveKey as PassiveKey].name} ${passives[c.passiveKey as PassiveKey].text(1)}` : c.passive?.name}));
+            words: c.passiveKey ? `${passives[c.passiveKey as PassiveKey].name} ${passives[c.passiveKey as PassiveKey].text(1, !!state.riftWalk)}` : c.passive?.name}));
         case 'bonuses': return (Object.entries(bonusDefs) as [BonusKey, {label: string}][]).map(([k, d]) => ({id: `bonuses:${k}`, name: cap(d.label), status: 'known'}));
         case 'materials': return plainMaterials().map(k => {
             const m = materials[k];
@@ -240,7 +240,7 @@ function renderEntry(ctx: Ctx, id: string, status: Discovery, hint?: string): No
                     ['In the guild', count ? `${count} hero${count > 1 ? 'es' : ''}` : status === 'known' ? 'None now' : 'Never hired'],
                 ]),
                 h('h4', null, `Core passive: ${pk ? passives[pk].name : c.passive.name}`),
-                pk ? para(passives[pk].text(1)) : para(c.passive.description),
+                pk ? para(passives[pk].text(1, !!ctx.state.riftWalk)) : para(c.passive.description),
                 pk ? para(h('span', {class: 'muted small'}, 'Shown at level 1. Higher passive levels and increased core passive effect scale the numbers.')) : null,
             ].filter(Boolean) as Node[];
         }
