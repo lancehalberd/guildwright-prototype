@@ -757,7 +757,9 @@ export interface GameState {
         // encounter strip used at least once, and the strip tutorial finished.
         seen?: Record<string, boolean>, skipped?: Record<string, boolean>, skipAll?: boolean, stripUsed?: boolean, recallTaught?: boolean
         // The strip lesson is due (the hero reached its encounter); the crafting lesson's item type step is done.
-        stripDue?: boolean, craftTypePicked?: boolean, trophyTaught?: boolean, storySeeded?: boolean}
+        stripDue?: boolean, craftTypePicked?: boolean, trophyTaught?: boolean, storySeeded?: boolean
+        // A crafting bench has been bought in some world: the "save for a bench" step is the first world's alone.
+        benchTaught?: boolean}
     questProgress: Record<string, QuestProgress>
     // Prestige: this world's count of Heart of the Void crossings behind it (0 = the first world).
     // Raises premium materials' bonus (data/materials.ts premiumBonus).

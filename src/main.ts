@@ -2176,7 +2176,9 @@ function guideStep(ignoreDialogs = false): GuideStep | null {
     }
     const recall = recallStep();
     if (recall) return recall;
-    if (g.equipped && !hasBench(state)) {
+    // Once any world has bought a bench, later and restarted worlds aren't told to save for one again.
+    if (!g.benchTaught && (hasBench(state) || Object.values(state.worlds?.others ?? {}).some(w => hasBench(w)))) g.benchTaught = true;
+    if (g.equipped && !hasBench(state) && !g.benchTaught) {
         return {text: `Save ${BENCH_PRICE} gold for a crafting bench at the merchant, and make your own gear (${Math.min(state.gold, BENCH_PRICE)}/${BENCH_PRICE}).`, target: {kind: 'merchant'}};
     }
     if (state.benchOwned === true && !g.crafted && !g.skipped?.craft) {
