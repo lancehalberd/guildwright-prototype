@@ -1769,8 +1769,17 @@ function tickMonster(arena: Arena, m: MonsterBody, dt: number) {
             m.regular += plan.regularEvery;
             // An angered boss works its signature into every third beat.
             const rage = m.rage ?? 0, beat = m.regularIndex++;
-            const attack = rage && beat % 3 === 2 ? bossKit(plan, m.key).sig[rage === 1 ? 0 : Math.floor(beat / 3) % 2] : plan.regular[beat % plan.regular.length];
-            startAttack(arena, m, attack);
+            let attack = rage && beat % 3 === 2 ? bossKit(plan, m.key).sig[rage === 1 ? 0 : Math.floor(beat / 3) % 2] : plan.regular[beat % plan.regular.length];
+            // One boulder at a time: while its last is still flying (or its spiral still turning), the
+            // beat goes to the next regular attack that isn't a boulder.
+            // (A monster with only boulders waits out the beat.)
+            let fire = true;
+            if (attack.pattern === 'boulder' && arena.bullets.some(b => b.spiral && b.from === m.id && b.life > 0)) {
+                const n = plan.regular.length;
+                const other = [...Array(n).keys()].map(k => plan.regular[(beat + 1 + k) % n]).find(a => a.pattern !== 'boulder');
+                if (other) attack = other; else fire = false;
+            }
+            if (fire) startAttack(arena, m, attack);
         }
         if (m.regular < -1) m.regular = 0;
     } else if (m.phase === 'cast') {
