@@ -1,7 +1,7 @@
 import {materialFound, materialHeld} from '../engine/codex';
 import {QUEST_PRESTIGE_STEP, questPrestigeScale, RAID_PRESTIGE_STEP, raidPrestigeScale} from '../engine/prestige';
 import {expeditionBlock, expeditionSeconds, recallExpedition, startExpedition} from '../engine/expeditions';
-import {canOpenNewWorld, childSlots, isRiftWalk, newWorldIndex, newWorldPrestige, worldList, type NewWorldOptions} from '../engine/worlds';
+import {canOpenNewWorld, childCount, childSlots, isRiftWalk, newWorldIndex, newWorldPrestige, worldList, type NewWorldOptions} from '../engine/worlds';
 import {statExplorerPanel, type StatExplorerState} from './statExplorer';
 import {raidPanel} from './raidPanel';
 import {heroRaid, raidBoss, raidNow, raidSecondsLeft, raidState} from '../engine/raids';
@@ -2634,7 +2634,8 @@ function worldsPanel(ctx: Ctx): HTMLElement {
     const newRow = canOpenNewWorld(state) ? h('div', {class: 'row worldrow new'},
         h('span', {class: 'grow'},
             h('div', null, h('strong', null, `World ${nextIndex + 1}`), h('span', {class: 'muted'}, nextPrestige <= reached ? ` · prestige ${nextPrestige} · not yet entered` : ' · not yet entered'),
-                h('span', {class: 'muted'}, ` · founded from world ${(state.worlds?.index ?? 0) + 1}`)),
+                h('span', {class: 'muted'}, ` · founded from world ${(state.worlds?.index ?? 0) + 1}`),
+                h('span', {class: 'muted'}, ` · child world ${childCount(state) + 1} of ${childSlots(state)}`)),
             h('div', {class: 'small'}, 'A young, unclaimed world. Your guild starts again from nothing: no gold, heroes, gear, trophies or unlocks.'),
             nextPrestige <= reached ? h('div', {class: 'mods small'}, 'Prestige: ' + prestigeLines(nextPrestige).join('; ')) : h('div', {class: 'mods small muted'}, 'What else is different there, your guild will find out when it arrives.'),
             h('div', {class: 'mods small'}, inherited
@@ -2648,7 +2649,7 @@ function worldsPanel(ctx: Ctx): HTMLElement {
         h('p', {class: 'muted small'}, 'Each world keeps its own guild, heroes, gear, trophies and unlocks exactly as you left them. What your guild has learned is shared by all of them: the Codex, revealed reward pools and encounters, and every material and unique found.'),
         h('div', {class: 'list'}, ...rows, newRow),
         canOpenNewWorld(state) ? null : h('p', {class: 'muted small'}, slots
-            ? 'This world has already founded its child world. Travel to another world with a free slot, or beat a world quest line here to open another.'
+            ? `This world has already founded its ${slots} child worlds. Travel to another world with a free slot, or beat a world quest line here to open more.`
             : 'Beat the Heart of the Void in this world to open the way to a new one.'));
 }
 

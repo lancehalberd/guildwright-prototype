@@ -30,10 +30,11 @@ export function worldList(state: GameState): WorldSummary[] {
         heroes: w.adventurers.length, bestLevel: Math.max(0, ...w.adventurers.map(a => a.level)), heartBeaten: heartBeaten(w),
         parent: parentOf(index, w), riftWalk: !!w.riftWalk}));
 }
-// Child slots: a world can found one child world for each world quest line completed in it. The
-// Heart of the Void is the only world quest line so far.
+// Child slots: a world can found CHILDREN_PER_LINE child worlds for each world quest line completed
+// in it. The Heart of the Void is the only world quest line so far.
+export const CHILDREN_PER_LINE = 2;
 export function childSlots(state: GameState): number {
-    return heartBeaten(state) ? 1 : 0;
+    return heartBeaten(state) ? CHILDREN_PER_LINE : 0;
 }
 export function childCount(state: GameState): number {
     return worldList(state).filter(w => w.parent === worldIndex(state)).length;
