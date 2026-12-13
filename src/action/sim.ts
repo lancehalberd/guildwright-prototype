@@ -302,7 +302,7 @@ export interface Flash {
 
 // The boulder's spiral: a four-way nova every SPIRAL_EVERY seconds, turning SPIRAL_TURN radians each time,
 // each bullet dealing SPIRAL_DAMAGE of the boulder's own hit.
-const SPIRAL_EVERY = 0.16, SPIRAL_TURN = 0.55, SPIRAL_DAMAGE = 0.3;
+const SPIRAL_EVERY = 0.16, SPIRAL_TURN = 0.55 * 0.25, SPIRAL_DAMAGE = 0.3;
 // The boulder flies at half the usual bullet pace, so its spiral lasts.
 const BOULDER_SPEED = 95;
 // Bosses whose remote, telegraphed novas (a ground strike's ring) slow to a stop and rest on the
