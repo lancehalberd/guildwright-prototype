@@ -884,7 +884,7 @@ const list: MaterialDef[] = [
             armor: craft(7, 'capMixed', {ward: 1}, {fireResist: 0.34, coldResist: 0.33, lightningResist: 0.33}),
             helmet: craft(7, 'balanced', {ward: 1}, {}, {attr: 'int'}),
         },
-        decoration: {weapon: {wardAsLightning: defenseAsDamage('wardAsLightning', 7)}, armor: {ward: 2, increasedWard: 0.075}, shield: {blockChance: 0.04, wardOnBlockPercent: 0.06}, accessory: {ward: 4.5}},
+        decoration: {weapon: {wardAsLightning: defenseAsDamage('wardAsLightning', 7)}, armor: {ward: 2, increasedWard: 0.075}, shield: {blockChance: 0.04, wardOnBlockPercent: 0.06}, accessory: {ward: 4, increasedWard: 0.06}},
     },
     {
         key: 'riftEssence', name: 'Rift Essence', prefix: 'Riftborn', power: 8,
