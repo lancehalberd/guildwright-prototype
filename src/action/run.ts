@@ -574,9 +574,26 @@ function noteLowest(run: RiftRun) {
     if (arena.rec && arena.result !== 'won') arena.rec.lowestHp = Math.min(arena.rec.lowestHp, Math.max(0, arena.hero.hp) / Math.max(1, arena.stats.maxHealth));
 }
 
+// Gear changed mid-room (a weapon swapped, a ring taken off): the hero in the room picks up the new
+// stats and attack pattern at once. Life and ward only shrink to fit: swapping gear never heals.
+function syncGear(run: RiftRun) {
+    if (!run.real) return;
+    const {arena, state} = run;
+    const hero = state.adventurers.find(a => a.id === arena.heroId) ?? run.hero;
+    const fresh = getCachedStats(state, hero);
+    if (fresh === arena.baseStats) return;
+    arena.baseStats = fresh;
+    arena.stats = corrode(fresh, run.stacks.corrosion);
+    arena.strikes = heroStrikes(state, hero, fresh);
+    arena.ailmentBonus = heroAilmentBonus(fresh);
+    arena.hero.hp = Math.min(arena.stats.maxHealth, arena.hero.hp);
+    arena.hero.ward = Math.min(wardCap(arena.stats), arena.hero.ward);
+}
+
 export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
     if (run.result !== 'running') return;
     bindRecap(run);
+    syncGear(run);
     if (run.raid) { stepRaid(run, input, dt); return; }
     const {arena} = run;
     const wasFighting = arena.result === 'fighting';
