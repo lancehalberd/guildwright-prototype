@@ -18,7 +18,7 @@ import {encounterLineup, getMonsterStats, kitDamageFactor, RECOVERY_BAND, RECOVE
 import {corrode, corrosionStackChance, KARMA_DPS, REFLECT_SHARE} from '../engine/rules';
 import {armorReduce, exposedEvasion, getCachedStats, hitChance, hitRating, mitigateByType, mitigateDamage, penetrate, resolveItemRef, rollCritLevels, type AdventurerStats} from '../engine/stats';
 import type {AbilityAilment, Adventurer, Ailments, DamageMap, DamageType, Element, GameState, ItemTypeKey, QuestRule, RunStats} from '../engine/types';
-import {BOSS_SIGNATURE, DEFAULT_SIGNATURE, HOLD_DISTANCE, monsterPlan, PATTERN_EXPECT, ZONE_PATTERNS, type Attack, type MonsterPlan, type PatternKind} from './patterns';
+import {BOSS_SIGNATURE, DEFAULT_SIGNATURE, HOLD_DISTANCE, monsterPlan, PATTERN_EXPECT, TYPE_COLOR, ZONE_PATTERNS, type Attack, type MonsterPlan, type PatternKind} from './patterns';
 
 export const TICK = 1 / 60;
 // The largest room (the boss arena). Each room's size comes from its encounter tier: commons fight
@@ -190,6 +190,8 @@ export interface MonsterBody {
     hidden?: boolean
     // Gloamjaw's fight (see tickWorm).
     worm?: WormState
+    // A boss's phase: seconds left of the set piece it's unleashing (shielded and still meanwhile).
+    channel?: number
 }
 
 // What the auto-battle keeps on a hero's fight, kept here for the room: passives' and signatures'
@@ -405,6 +407,11 @@ export interface Arena {
     monsterStats: Record<string, MonsterInfo>
     // Clock time until which each monster kind's ability (key:index) is locked for its pack.
     locks: Record<string, number>
+    // A raid's storm of the moment (the Maelstrom's cycle), set by its room; and seconds to its next
+    // storm strike, and the storm those strikes last saw (to call out a change).
+    storm?: Element
+    stormBeat?: number
+    stormSeen?: Element
     // Area rules in force (engine/rules.ts), and the run's stacks, shared with the run so they
     // carry from room to room. A rite boss's room swaps its rules by the boss's life.
     rules: Set<QuestRule>
@@ -1078,7 +1085,7 @@ export function shielded(arena: Arena, m: MonsterBody): boolean {
 // Damage to a monster from any source: its guard, shock and shatter shield, then its ward. Summons
 // and shatter go off at their life thresholds; a hit can't carry a shattering boss past one.
 function hurtMonster(arena: Arena, m: MonsterBody, amount: number, ignoreGuard = false): number {
-    if (m.hidden) return 0;
+    if (m.hidden || m.channel !== undefined) return 0;
     const def = monsterDefs[m.key];
     const shatter = def?.shatter;
     let dmg = amount * shockFactor(m.ailments) * (1 + hexFactor(arena, m)) * (ignoreGuard ? 1 : 1 - (m.guard?.amount ?? 0)) * (shielded(arena, m) ? shatter!.damageTaken : 1);
@@ -1093,6 +1100,9 @@ function hurtMonster(arena: Arena, m: MonsterBody, amount: number, ignoreGuard =
     // Gloamjaw stops at each dive's mark until it has dived.
     const dive = m.worm ? WORM_DIVES[m.worm.dives] : undefined;
     if (dive !== undefined) dmg = Math.min(dmg, Math.max(0, m.hp - dive * m.maxHp));
+    // A boss stops at each phase's mark until it has played it.
+    const mark = m.boss && m.parent === undefined && bossPhases(m.key) ? PHASE_MARKS[m.rage ?? 0] : undefined;
+    if (mark !== undefined) dmg = Math.min(dmg, Math.max(0, m.hp - mark * m.maxHp));
     const dealt = Math.min(dmg, Math.max(0, m.hp));
     const alive = m.hp > 0;
     m.hp -= dmg;
@@ -1769,6 +1779,45 @@ function bossKit(plan: MonsterPlan, key: string) {
     }
     return kit;
 }
+// Every boss but Gloamjaw (its dives) and the bridge troll (its roar) unleashes a set piece as it
+// passes two thirds and one third of its life: it stands still, shielded, while the room plays
+// out, then fights on quicker (Chris). The first phase is one piece, the second a pair.
+type BossPhases = [SetPiece[], SetPiece[]];
+const BANDS: SetPiece[] = ['bands'], CHECKER: SetPiece[] = ['checker'], DRILL: SetPiece[] = ['drill'];
+const BANDS_CHECKER: SetPiece[] = ['bands', 'checker'], CHECKER_WALLS_SET: SetPiece[] = ['checker', 'walls'], DRILL_BANDS: SetPiece[] = ['drill', 'bands'];
+const BOSS_PHASES: Record<string, BossPhases> = {
+    briarKing: [BANDS, BANDS_CHECKER], broodmother: [CHECKER, CHECKER_WALLS_SET],
+    stormveinColossus: [CHECKER, CHECKER_WALLS_SET], ashenWyrm: [DRILL, DRILL_BANDS], wyrmqueen: [BANDS, DRILL_BANDS],
+    bogHag: [CHECKER, BANDS_CHECKER], mireMother: [CHECKER, BANDS_CHECKER],
+    thunderbird: [BANDS, CHECKER_WALLS_SET], tempestRoc: [DRILL, CHECKER_WALLS_SET],
+    riftWarden: [DRILL, DRILL_BANDS], hiveQueen: [CHECKER, CHECKER_WALLS_SET], paleLich: [DRILL, DRILL_BANDS],
+    forgeTitan: [BANDS, CHECKER_WALLS_SET], skySovereign: [DRILL, CHECKER_WALLS_SET], shatteredKing: [CHECKER, DRILL_BANDS],
+    riftTyrant: [DRILL, DRILL_BANDS],
+    maelstrom: [BANDS, CHECKER_WALLS_SET], riftmaw: [DRILL, DRILL_BANDS], lockwarden: [CHECKER, CHECKER_WALLS_SET], heartOfVoid: [DRILL, BANDS_CHECKER],
+};
+const PHASE_OPTIONS: BossPhases[] = [[BANDS, BANDS_CHECKER], [CHECKER, CHECKER_WALLS_SET], [DRILL, DRILL_BANDS]];
+function bossPhases(key: string): BossPhases | null {
+    if (key === 'gloamjaw' || key === 'troll') return null;
+    let hash = 0;
+    for (const c of key) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
+    return BOSS_PHASES[key] ?? PHASE_OPTIONS[hash % PHASE_OPTIONS.length];
+}
+// Life marks of the phases (share of max life). Damage stops at the next until it has played.
+const PHASE_MARKS = [2 / 3, 1 / 3];
+// The phases' attack: from the boss's first regular attack, in its main damage type's colour.
+const phaseKits = new WeakMap<object, Attack>();
+function phaseKit(plan: MonsterPlan, key: string): Attack {
+    let kit = phaseKits.get(plan);
+    if (!kit) {
+        const base = plan.regular[0] ?? plan.abilities[0]?.attack;
+        const main = (Object.entries(base.types) as [DamageType, number][]).sort((a, b) => b[1] - a[1])[0]?.[0];
+        kit = {...base, name: monsterDefs[key]?.name ?? 'Fury', pattern: 'ring', spell: false, heavy: false, volleys: 1, bulletDamage: base.turnDamage / 1.6,
+            color: main ? TYPE_COLOR[main] : '#c8a27a'};
+        phaseKits.set(plan, kit);
+    }
+    return kit;
+}
+
 const BOSS_HASTE = 0.12;
 
 function tickMonster(arena: Arena, m: MonsterBody, dt: number) {
@@ -1788,7 +1837,18 @@ function tickMonster(arena: Arena, m: MonsterBody, dt: number) {
     const willPace = will ? 1 + will.growth * Math.floor(m.age / will.every) : 1;
     // A boss roars as it passes two thirds and one third of its life: a telegraphed cast, then a
     // gapped nova; from then on it is quicker.
-    if (m.boss && m.parent === undefined && m.phase === 'move' && plan.regular.length && m.key !== 'gloamjaw') {
+    const phases = m.boss && m.parent === undefined && plan.regular.length ? bossPhases(m.key) : null;
+    if (phases && m.channel === undefined) {
+        const want = PHASE_MARKS.filter(f => m.hp <= f * m.maxHp + 1e-6).length;
+        if (want > (m.rage ?? 0)) {
+            // Its phase: whatever it was doing stops, and the room's set piece starts.
+            m.rage = (m.rage ?? 0) + 1;
+            m.phase = 'move'; m.timer = 0; m.attack = undefined;
+            m.channel = runSet(arena, m, phaseKit(plan, m.key), phases[m.rage - 1]);
+            arena.events.push({kind: 'ailment', x: m.x, y: m.y - m.radius - 30, text: 'Unleashes its power!', color: '#ff6b6b'});
+        }
+    }
+    if (m.boss && m.parent === undefined && m.phase === 'move' && plan.regular.length && m.key !== 'gloamjaw' && !phases) {
         const want = m.hp <= m.maxHp / 3 ? 2 : m.hp <= m.maxHp * 2 / 3 ? 1 : 0;
         if (want > (m.rage ?? 0)) {
             m.rage = want;
@@ -1808,6 +1868,16 @@ function tickMonster(arena: Arena, m: MonsterBody, dt: number) {
         if (m.hp <= 0) { arena.events.push({kind: 'kill', x: m.x, y: m.y}); return; }
     }
     if (m.key === 'gloamjaw') { tickWorm(arena, m, dt, pace); return; }
+    // Shielded and still while its set piece plays; then quicker, as an angered boss is.
+    if (m.channel !== undefined) {
+        m.channel -= dt;
+        if (m.channel <= 0) {
+            delete m.channel;
+            arena.events.push({kind: 'ailment', x: m.x, y: m.y - m.radius - 30, text: m.rage === 2 ? 'Furious!' : 'Enraged!', color: '#ff6b6b'});
+        }
+        return;
+    }
+    if (m.boss && m.parent === undefined && arena.storm) tickStorm(arena, m, plan, dt * pace);
     const toX = hero.x - m.x, toY = hero.y - m.y;
     const d = Math.hypot(toX, toY) || 1;
     m.timer -= dt * pace;
@@ -1862,6 +1932,8 @@ function tickMonster(arena: Arena, m: MonsterBody, dt: number) {
                 const other = [...Array(n).keys()].map(k => plan.regular[(beat + 1 + k) % n]).find(a => a.pattern !== 'boulder');
                 if (other) attack = other; else fire = false;
             }
+            // A storm's boss: its blows are the storm's of the moment.
+            if (arena.storm && m.boss) attack = {...attack, types: {[arena.storm]: 1}, color: TYPE_COLOR[arena.storm]};
             if (fire) startAttack(arena, m, attack);
         }
         if (m.regular < -1) m.regular = 0;
@@ -2103,65 +2175,88 @@ function tremorLines(arena: Arena, m: MonsterBody, w: WormState, kit: Record<str
 }
 
 // The collapse for this dive, laid out over its seconds below.
-function startCollapse(arena: Arena, m: MonsterBody, w: WormState, kit: Record<string, Attack>) {
-    const L = WALL + 8, R = arena.w - WALL - 8, T = WALL + 8, B = arena.h - WALL - 8;
-    // Cave-in bands: rows of falling rock sweep down the room and back up, each with a gap that
-    // drifts a little from the last, so the hero walks a lane through them. Each row warns for a
-    // second, the next following close behind. `delay`: seconds before the first row.
-    const bands = (delay: number) => {
-        const rows = 7, gap = 130, band = (B - T) / rows / 2 - 4, every = 0.45, skip = Math.round(delay / every);
-        let center = (L + R) / 2;
-        emit(arena, m, kit.rubble, rows * 2 + skip, every, (ar, mm, k) => {
-            if (k < skip) return;
-            const i = k - skip, r = i % rows, up = i >= rows;
-            const y = up ? B - (r + 0.5) * (B - T) / rows : T + (r + 0.5) * (B - T) / rows;
-            center = Math.max(L + gap, Math.min(R - gap, center + (ar.rng() - 0.5) * 260));
-            hazard(ar, mm, kit.rubble, {kind: 'line', x: L, y, x2: center - gap / 2, y2: y, radius: band, warn: 1});
-            hazard(ar, mm, kit.rubble, {kind: 'line', x: center + gap / 2, y, x2: R, y2: y, radius: band, warn: 1});
-        });
-    };
-    // Checkerboard: the floor drops in alternating squares, one colour then the other.
+// Set pieces: the room-wide patterns a boss unleashes at a life mark (Gloamjaw's dives first, then
+// every boss's phases). Each is warned well ahead, and the pairs that run together (bands with the
+// checkerboard, the checkerboard with the walls, the drill with the bands) always leave a way through.
+export type SetPiece = 'bands' | 'checker' | 'walls' | 'drill';
+const floorBox = (arena: Arena) => ({L: WALL + 8, R: arena.w - WALL - 8, T: WALL + 8, B: arena.h - WALL - 8});
+// Rows of falling rock sweep down the room and back up, each with a gap that drifts a little from
+// the last, so the hero walks a lane through them. Each row warns for a second, the next following
+// close behind. `delay`: seconds before the first row.
+function setBands(arena: Arena, m: MonsterBody, attack: Attack, delay = 0) {
+    const {L, R, T, B} = floorBox(arena);
+    const rows = 7, gap = 130, band = (B - T) / rows / 2 - 4, every = 0.45, skip = Math.round(delay / every);
+    let center = (L + R) / 2;
+    emit(arena, m, attack, rows * 2 + skip, every, (ar, mm, k) => {
+        if (k < skip) return;
+        const i = k - skip, r = i % rows, up = i >= rows;
+        const y = up ? B - (r + 0.5) * (B - T) / rows : T + (r + 0.5) * (B - T) / rows;
+        center = Math.max(L + gap, Math.min(R - gap, center + (ar.rng() - 0.5) * 260));
+        hazard(ar, mm, attack, {kind: 'line', x: L, y, x2: center - gap / 2, y2: y, radius: band, warn: 1});
+        hazard(ar, mm, attack, {kind: 'line', x: center + gap / 2, y, x2: R, y2: y, radius: band, warn: 1});
+    });
+}
+// The floor drops in alternating squares, one colour then the other.
+function setChecker(arena: Arena, m: MonsterBody, attack: Attack, waves: number, every: number) {
+    const {L, R, T, B} = floorBox(arena);
     const size = 120, cols = Math.ceil((R - L) / size), rowsN = Math.ceil((B - T) / size);
-    const checker = (waves: number, every: number) => emit(arena, m, kit.rubble, waves, every, (ar, mm, wave) => {
+    emit(arena, m, attack, waves, every, (ar, mm, wave) => {
         for (let i = 0; i < cols; i++) for (let j = 0; j < rowsN; j++) {
             if ((i + j + wave) % 2) continue;
-            hazard(ar, mm, kit.rubble, {kind: 'circle', x: L + (i + 0.5) * size, y: T + (j + 0.5) * size, radius: size * 0.47, warn: 1.1});
+            hazard(ar, mm, attack, {kind: 'circle', x: L + (i + 0.5) * size, y: T + (j + 0.5) * size, radius: size * 0.47, warn: 1.1});
         }
     });
-    // The first dive: the bands and the checkerboard together (Chris).
-    if (w.collapse === 'bands') { bands(0); checker(5, 1.25); }
-    else if (w.collapse === 'checker') {
-        // The checkerboard, while walls of rubble slide in from both sides, each with a gap at its
-        // own height (the walls as first made, 20% slower). The last squares drop as the last walls
-        // cross the middle.
-        const speed = CHECKER_WALL_SPEED, life = (R - L) / speed, spacing = 28, gapH = 110;
-        const lastWall = (CHECKER_WALLS - 1) * CHECKER_WALL_EVERY, waves = CHECKER_WAVES;
-        const every = (lastWall + (R - L) / 2 / speed - 1.1) / (waves - 1);
-        emit(arena, m, kit.rubble, CHECKER_WALLS, CHECKER_WALL_EVERY, (ar, mm) => {
-            for (const side of [0, 1]) {
-                const g = T + gapH / 2 + ar.rng() * (B - T - gapH);
-                for (let y = T + spacing / 2; y < B; y += spacing) {
-                    if (Math.abs(y - g) < gapH / 2) continue;
-                    shoot(ar, {x: side ? R : L, y, id: mm.id}, kit.rubble, side ? Math.PI : 0, speed / BULLET_SPEED, 7, life * BULLET_SPEED, {}, true);
-                }
+}
+// Walls of bullets slide in from both sides, each with a gap at its own height; with the
+// checkerboard timed so its last squares drop as the last walls cross the middle.
+function setWallsAndChecker(arena: Arena, m: MonsterBody, attack: Attack) {
+    const {L, R, T, B} = floorBox(arena);
+    const speed = CHECKER_WALL_SPEED, life = (R - L) / speed, spacing = 28, gapH = 110;
+    const lastWall = (CHECKER_WALLS - 1) * CHECKER_WALL_EVERY, waves = CHECKER_WAVES;
+    const every = (lastWall + (R - L) / 2 / speed - 1.1) / (waves - 1);
+    emit(arena, m, attack, CHECKER_WALLS, CHECKER_WALL_EVERY, (ar, mm) => {
+        for (const side of [0, 1]) {
+            const g = T + gapH / 2 + ar.rng() * (B - T - gapH);
+            for (let y = T + spacing / 2; y < B; y += spacing) {
+                if (Math.abs(y - g) < gapH / 2) continue;
+                shoot(ar, {x: side ? R : L, y, id: mm.id}, attack, side ? Math.PI : 0, speed / BULLET_SPEED, 7, life * BULLET_SPEED, {}, true);
             }
-        });
-        checker(waves, every);
-    } else {
-        // The drill: the middle of the room churns for a full warning (standing in it hurts), then
-        // a drill turns out of it, reversing halfway, while the cave-in bands sweep the room again.
-        const cx = arena.w / 2, cy = arena.h / 2, step = 0.1, warn = TUNNEL_DRILL_WARN;
-        const steps = Math.round((WORM_DIVES_FOR.tunnel - warn - 0.6) / step), from = Math.round(warn / step);
-        hazard(arena, m, kit.rubble, {kind: 'circle', x: cx, y: cy, radius: 80, warn, ring: 6});
-        arena.events.push({kind: 'ailment', x: cx, y: cy - 100, text: 'The ground churns!', color: '#c8a27a'});
-        emit(arena, m, kit.rubble, from + steps, step, (ar, mm, i) => {
-            const d = i - from;
-            if (d < 0) return;
-            const turn = TUNNEL_SPIN * step * (d < steps / 2 ? d : steps - d);
-            for (const arm of [0, Math.PI]) shoot(ar, {x: cx, y: cy, id: mm.id}, kit.rubble, turn + arm, 190, 6, 1.6, {}, true);
-        });
-        bands(warn);
+        }
+    });
+    setChecker(arena, m, attack, waves, every);
+}
+// The middle of the room churns for a full warning (standing in it hurts), then a drill turns out
+// of it, reversing halfway. `seconds`: the whole piece, warning included.
+function setDrill(arena: Arena, m: MonsterBody, attack: Attack, seconds: number, text = 'The ground churns!') {
+    const cx = arena.w / 2, cy = arena.h / 2, step = 0.1, warn = TUNNEL_DRILL_WARN;
+    const steps = Math.round((seconds - warn - 0.6) / step), from = Math.round(warn / step);
+    hazard(arena, m, attack, {kind: 'circle', x: cx, y: cy, radius: 80, warn, ring: 6});
+    arena.events.push({kind: 'ailment', x: cx, y: cy - 100, text, color: attack.color ?? '#c8a27a'});
+    emit(arena, m, attack, from + steps, step, (ar, mm, i) => {
+        const d = i - from;
+        if (d < 0) return;
+        const turn = TUNNEL_SPIN * step * (d < steps / 2 ? d : steps - d);
+        for (const arm of [0, Math.PI]) shoot(ar, {x: cx, y: cy, id: mm.id}, attack, turn + arm, 190, 6, 1.6, {}, true);
+    });
+}
+// Runs a phase's pieces together; returns its length in seconds.
+export const SET_SECONDS: Record<string, number> = {bands: WORM_DIVE, checker: WORM_DIVE, drill: 8, 'bands+checker': WORM_DIVE, 'checker+walls': 15.5, 'drill+bands': 8};
+function runSet(arena: Arena, m: MonsterBody, attack: Attack, pieces: SetPiece[]): number {
+    const key = pieces.join('+');
+    if (key === 'checker+walls' || key === 'walls') setWallsAndChecker(arena, m, attack);
+    else if (key === 'drill+bands') { setDrill(arena, m, attack, SET_SECONDS[key]); setBands(arena, m, attack, TUNNEL_DRILL_WARN); }
+    else {
+        if (pieces.includes('drill')) setDrill(arena, m, attack, SET_SECONDS.drill);
+        if (pieces.includes('bands')) setBands(arena, m, attack);
+        if (pieces.includes('checker')) setChecker(arena, m, attack, 5, 1.25);
     }
+    return SET_SECONDS[key] ?? WORM_DIVE;
+}
+
+function startCollapse(arena: Arena, m: MonsterBody, w: WormState, kit: Record<string, Attack>) {
+    // The first dive: the bands and the checkerboard together (Chris); the second, the walls with
+    // the checkerboard; the last, the drill with the bands.
+    runSet(arena, m, kit.rubble, w.collapse === 'bands' ? ['bands', 'checker'] : w.collapse === 'checker' ? ['checker', 'walls'] : ['drill', 'bands']);
 }
 
 // Monsters push apart so packs don't stack into one sprite.
@@ -2422,3 +2517,106 @@ export function drainArenaEvents(arena: Arena): ArenaEvent[] {
     return out;
 }
 
+
+// A raid's ability, landing in its Rift Walk room (see raidStrike in run.ts): each in its own warned
+// shape by its look (`effect`), aimed at the hero. `attack` carries its damage, type and ailment;
+// `damage` is the whole hit, which the shapes share so standing where they overlap costs no more.
+export function raidAbility(arena: Arena, m: MonsterBody, attack: Attack, damage: number, effect?: string) {
+    const {hero} = arena;
+    const {L, R, T, B} = floorBox(arena);
+    const at = (x: number, y: number) => ({x: Math.max(L + 20, Math.min(R - 20, x)), y: Math.max(T + 20, Math.min(B - 20, y))});
+    const zone = (h: Partial<Hazard> & {kind: Hazard['kind'], x: number, y: number, radius: number, warn: number}, share = 1) =>
+        hazard(arena, m, {...attack, bulletDamage: damage * share}, {damage: damage * share, ...h});
+    const aim = angleTo(m.x, m.y, hero.x, hero.y);
+    if (effect === 'lightning') {
+        // Chain Lightning: a bolt to the hero, then on through two more points, each link warned.
+        let from = {x: m.x, y: m.y}, to = {x: hero.x, y: hero.y};
+        for (let i = 0; i < 3; i++) {
+            zone({kind: 'line', x: from.x, y: from.y, x2: to.x, y2: to.y, radius: 13, warn: 0.9 + i * 0.25}, 1 / 2);
+            const a = arena.rng() * Math.PI * 2;
+            from = to; to = at(to.x + Math.cos(a) * 260, to.y + Math.sin(a) * 260);
+        }
+    } else if (effect === 'chill' || effect === 'slash') {
+        // Frost Breath (long and wide) and Rift Cleave (short): a cone from the boss at the hero.
+        const wide = effect === 'chill', rays = wide ? 7 : 5, spread = wide ? 0.55 : 0.4;
+        // Long enough to reach the hero wherever they stand.
+        const len = Math.max(wide ? 640 : 300, dist(m.x, m.y, hero.x, hero.y) + 80);
+        for (let i = 0; i < rays; i++) {
+            const a = aim + (i / (rays - 1) - 0.5) * 2 * spread;
+            zone({kind: 'line', x: m.x, y: m.y, x2: m.x + Math.cos(a) * len, y2: m.y + Math.sin(a) * len, radius: 22, warn: 1.1}, 1 / 3);
+        }
+    } else if (effect === 'smash') {
+        // Sweep: a half-circle of blows around the boss on the hero's side, at the hero's distance
+        // (step in under it or back out of it).
+        const r = Math.max(120, dist(m.x, m.y, hero.x, hero.y));
+        for (let i = 0; i < 11; i++) {
+            const a = aim + (i / 10 - 0.5) * Math.PI, p = at(m.x + Math.cos(a) * r, m.y + Math.sin(a) * r);
+            zone({kind: 'circle', x: p.x, y: p.y, radius: 52, warn: 1.1}, 1 / 2);
+        }
+    } else if (effect === 'chains') {
+        // Lockdown, Pull of Nothing: chains close round the hero with one way out.
+        const gap = arena.rng() * Math.PI * 2;
+        zone({kind: 'circle', x: hero.x, y: hero.y, radius: 55, warn: 1.3});
+        for (let i = 0; i < 12; i++) {
+            const a = gap + (i + 1.5) / 14 * Math.PI * 2, p = at(hero.x + Math.cos(a) * 115, hero.y + Math.sin(a) * 115);
+            zone({kind: 'circle', x: p.x, y: p.y, radius: 34, warn: 1.3});
+        }
+    } else if (effect === 'shimmer') {
+        // Hollow Pulse: a ring of bullets from the boss, with a gap to slip through.
+        const n = 28, gapAt = arena.rng() * n;
+        for (let i = 0; i < n; i++) if (Math.abs(i - gapAt) > 2) shoot(arena, m, {...attack, bulletDamage: damage}, i / n * Math.PI * 2, 150, 8, 3);
+    } else if (effect === 'starfall') {
+        // Unmaking: stars fall on and around the hero, one after another.
+        emit(arena, m, attack, 6, 0.25, (ar, mm, i) => {
+            const a = ar.rng() * Math.PI * 2, r = i ? 60 + ar.rng() * 110 : 0, p = at(ar.hero.x + Math.cos(a) * r, ar.hero.y + Math.sin(a) * r);
+            hazard(ar, mm, {...attack, bulletDamage: damage / 2}, {kind: 'circle', x: p.x, y: p.y, radius: 48, warn: 1.1, damage: damage / 2});
+        });
+    } else if (effect === 'mirror') {
+        // Displace: the hero's spot and its mirror glow; then the rift throws them across.
+        const to = at(arena.w - hero.x, arena.h - hero.y);
+        for (const p of [hero, to]) arena.flashes.push({kind: 'burst', x: p.x, y: p.y, radius: 46, color: '#b197fc', t: 1.2, max: 1.2});
+        emit(arena, m, attack, 2, 1.2, (ar, _mm, i) => {
+            if (i !== 1 || ar.solid.some(r => to.x > r.x - HERO_RADIUS && to.x < r.x + r.w + HERO_RADIUS && to.y > r.y - HERO_RADIUS && to.y < r.y + r.h + HERO_RADIUS)) return;
+            ar.hero.x = to.x; ar.hero.y = to.y;
+            ar.events.push({kind: 'ailment', x: to.x, y: to.y - 40, text: 'Displaced!', color: '#b197fc'});
+        });
+    } else zone({kind: 'circle', x: hero.x, y: hero.y, radius: 80, warn: 1});
+}
+
+// The Maelstrom's storms in its room: each change is called out, and every few seconds the storm
+// of the moment strikes on its own, in its own shape: fire leaves burning ground under and around
+// the hero, cold breathes a wide chilling cone from the boss, lightning cuts lines across the room
+// through the hero.
+const STORM_EVERY = 3.5;
+const STORM_TEXT: Record<Element, string> = {fire: 'The storm burns!', cold: 'The storm freezes!', lightning: 'The storm crackles!'};
+function tickStorm(arena: Arena, m: MonsterBody, plan: MonsterPlan, dt: number) {
+    const storm = arena.storm!;
+    if (arena.stormSeen !== storm) {
+        arena.stormSeen = storm;
+        arena.stormBeat = 2;
+        arena.events.push({kind: 'ailment', x: m.x, y: m.y - m.radius - 30, text: STORM_TEXT[storm], color: TYPE_COLOR[storm]});
+        arena.flashes.push({kind: 'burst', x: m.x, y: m.y, radius: 120, color: TYPE_COLOR[storm], t: 0.6, max: 0.6});
+    }
+    arena.stormBeat = (arena.stormBeat ?? STORM_EVERY) - dt;
+    if (arena.stormBeat > 0) return;
+    arena.stormBeat += STORM_EVERY;
+    const base = plan.regular[0];
+    if (!base) return;
+    const ailment = ({fire: 'burn', cold: 'chill', lightning: 'shock'} as const)[storm];
+    const attack: Attack = {...base, name: {fire: 'Firestorm', cold: 'Frost Gale', lightning: 'Thunder'}[storm], spell: true, types: {[storm]: 1}, color: TYPE_COLOR[storm],
+        applies: {ailment, amount: 0.15} as Attack['applies']};
+    const damage = base.turnDamage;
+    const {hero} = arena;
+    const {L, R, T, B} = floorBox(arena);
+    if (storm === 'fire') {
+        for (let i = 0; i < 3; i++) {
+            const a = arena.rng() * Math.PI * 2, r = i ? 90 + arena.rng() * 80 : 0;
+            const x = Math.max(L + 30, Math.min(R - 30, hero.x + Math.cos(a) * r)), y = Math.max(T + 30, Math.min(B - 30, hero.y + Math.sin(a) * r));
+            hazard(arena, m, attack, {kind: 'circle', x, y, radius: 50, warn: 1.1, linger: 3, damage});
+        }
+    } else if (storm === 'cold') raidAbility(arena, m, attack, damage, 'chill');
+    else {
+        hazard(arena, m, attack, {kind: 'line', x: L, y: hero.y, x2: R, y2: hero.y, radius: 14, warn: 0.9, damage});
+        hazard(arena, m, attack, {kind: 'line', x: hero.x, y: T, x2: hero.x, y2: B, radius: 14, warn: 1.2, damage});
+    }
+}

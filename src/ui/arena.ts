@@ -958,6 +958,11 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
                 ctx.beginPath(); ctx.ellipse(hx, hy + 4, 16 + Math.sin(arena.clock * 18) * 2, 8, 0, 0, Math.PI * 2); ctx.fill();
             }
         }
+        // A raid's storm tints the floor its colour.
+        if (arena.storm) {
+            ctx.fillStyle = ({fire: 'rgba(255,120,40,0.10)', cold: 'rgba(116,192,252,0.12)', lightning: 'rgba(255,224,102,0.10)'} as const)[arena.storm];
+            ctx.fillRect(0, 0, arena.w, arena.h);
+        }
         // Shadows.
         ctx.fillStyle = 'rgba(0,0,0,0.3)';
         for (const m of arena.monsters) { if (m.hidden) continue; ctx.beginPath(); ctx.ellipse(m.x, m.y + m.radius - 2, m.radius, m.radius * 0.4, 0, 0, Math.PI * 2); ctx.fill(); }
@@ -981,6 +986,12 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             }
             if (m.ward > 0) { ctx.strokeStyle = 'rgba(165,216,255,0.8)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(m.x, m.y - 6, m.radius + 8, 0, Math.PI * 2); ctx.stroke(); }
             if (m.guard) { ctx.strokeStyle = 'rgba(206,212,218,0.8)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(m.x, m.y - 6, m.radius + 4, Math.PI, Math.PI * 2); ctx.stroke(); }
+            // A boss unleashing a phase: a pulsing shield (it takes no damage until it's done).
+            if (m.channel !== undefined) {
+                ctx.strokeStyle = `rgba(255,236,153,${0.55 + 0.35 * Math.sin(arena.clock * 8)})`; ctx.lineWidth = 4;
+                ctx.beginPath(); ctx.arc(m.x, m.y - 6, m.radius + 16, 0, Math.PI * 2); ctx.stroke();
+                ctx.fillStyle = 'rgba(255,236,153,0.12)'; ctx.beginPath(); ctx.arc(m.x, m.y - 6, m.radius + 16, 0, Math.PI * 2); ctx.fill();
+            }
             if (m.haste) { ctx.fillStyle = 'rgba(255,212,59,0.25)'; ctx.beginPath(); ctx.arc(m.x, m.y - 6, m.radius + 6, 0, Math.PI * 2); ctx.fill(); }
             const lift = m.phase === 'dive' ? Math.sin(Math.PI * Math.max(0, m.timer / 0.7)) * 40 : 0;
             drawSprite(monsterImg(m.key), m.x, m.y - lift, big ? 96 : 46, hb.x < m.x, true, '#c92a2a', m.radius);

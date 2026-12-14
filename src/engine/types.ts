@@ -421,6 +421,8 @@ export interface RaidHit {
     damage: number
     type?: DamageType
     applies?: {ailment: AbilityAilment, amount: number}
+    // The ability's look (raids' `effect`): in a Rift Walk room, the shape it lands in.
+    effect?: string
 }
 
 export type Activity =

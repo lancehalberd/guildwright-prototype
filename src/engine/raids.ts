@@ -317,6 +317,11 @@ function useAbility(state: GameState, def: RaidDef, attempt: RaidAttempt, abilit
         // Sinks into the ground: takes far less damage for its next few turns.
         boss.guard = {amount: 0.9, turns: 3};
         cast(state, attempt, ability.name, ability.effect, true);
+        // Rift Walk: in the room, it throws the hero across to the other side.
+        if (state.riftWalk) for (const id of attempt.line) {
+            const a = state.adventurers.find(x => x.id === id)?.activity;
+            if (a?.kind === 'fighting') (a.incoming ??= []).push({name: ability.name, damage: 0, spell: true, effect: 'mirror'});
+        }
         return;
     }
     if (ability.special === 'displace') {
@@ -329,7 +334,7 @@ function useAbility(state: GameState, def: RaidDef, attempt: RaidAttempt, abilit
     }
     const targets = ability.targets === 'front' ? attempt.line.slice(0, 1) : ability.targets === 'front2' ? attempt.line.slice(0, 2) : attempt.line;
     cast(state, attempt, ability.name, ability.effect, false, !!ability.spell);
-    const hit: RaidHit = {name: ability.name, damage: ability.damage ?? 0, type: ability.type, applies: ability.applies, spell: !!ability.spell};
+    const hit: RaidHit = {name: ability.name, damage: ability.damage ?? 0, type: ability.type, applies: ability.applies, spell: !!ability.spell, effect: ability.effect};
     for (const id of targets) {
         const a = state.adventurers.find(x => x.id === id)?.activity;
         if (a?.kind === 'fighting') (a.incoming ??= []).push(hit);

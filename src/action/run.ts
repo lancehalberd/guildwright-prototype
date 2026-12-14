@@ -21,10 +21,11 @@ import {challengeKeys, completeClear, emptyRunStats, encounterLineup, gainXp, ge
 import {monsters} from '../data/quests';
 import {addLog, addMaterial, getActiveModifiers, getQuestProgress} from '../engine/state';
 import {heroRaid, raidBoss} from '../engine/raids';
-import {raidQuestKey} from '../data/raids';
+import {raidQuestKey, raidStorm} from '../data/raids';
 import {getCachedStats} from '../engine/stats';
 import type {Adventurer, GameState, PoolEntry, RaidHit, RewardBonuses, Tier} from '../engine/types';
-import {createArena, heroAilmentBonus, takeOverHero, wardCap, gapCenter, gapRect, type Gap, type Rect, heroStrikes, openGap, HERO_RADIUS, stepArena, WALL, TICK, type Arena, type ArenaInput, type ArenaOptions, type RuleStacks, type TestWeapon} from './sim';
+import {createArena, heroAilmentBonus, raidAbility, takeOverHero, wardCap, gapCenter, gapRect, type Gap, type Rect, heroStrikes, openGap, HERO_RADIUS, stepArena, WALL, TICK, type Arena, type ArenaInput, type ArenaOptions, type RuleStacks, type TestWeapon} from './sim';
+import {TYPE_COLOR} from './patterns';
 
 export interface Loot {
     material: string
@@ -533,9 +534,8 @@ function raidStrike(run: RiftRun, hit: RaidHit) {
     const base = body && arena.monsterStats[body.key]?.plan.regular[0];
     // Gloamjaw's burrowing is the room's own fight (sim.ts tickWorm), not strikes on the hero.
     if (!body || !base || body.key === 'gloamjaw') return;
-    const attack = {...base, name: hit.name, spell: !!hit.spell, types: hit.type ? {[hit.type]: 1} : base.types, applies: hit.applies, turnDamage: base.turnDamage * hit.damage};
-    arena.hazards.push({kind: 'circle', x: arena.hero.x, y: arena.hero.y, x2: arena.hero.x, y2: arena.hero.y, radius: 80, warn: 1, maxWarn: 1, linger: 0, tick: 0,
-        damage: base.turnDamage * hit.damage, attack, from: body.id});
+    const attack = {...base, name: hit.name, spell: !!hit.spell, types: hit.type ? {[hit.type]: 1} : base.types, color: hit.type ? TYPE_COLOR[hit.type] : base.color, applies: hit.applies, turnDamage: base.turnDamage * hit.damage};
+    raidAbility(arena, body, attack, base.turnDamage * hit.damage, hit.effect);
     run.notes.push(hit.name);
 }
 
@@ -573,6 +573,8 @@ function stepRaid(run: RiftRun, input: ArenaInput, dt: number) {
         arena.hero.ward = Math.min(arena.hero.ward, wardCap(arena.stats));
     }
     syncRaidBoss(run);
+    // The storm of the moment (the Maelstrom's cycle), as the raid has it.
+    arena.storm = raidStorm[run.raid!];
     stepArena(arena, input, dt);
     noteLowest(run);
     run.clock += dt;
