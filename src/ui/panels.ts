@@ -3552,3 +3552,23 @@ function madeFromList(ctx: Ctx, base: string[], decorations: string[]): (Node | 
     const list = (keys: string[]) => keys.flatMap((k, i) => [i ? ', ' : '', materialLink(ctx, k)]);
     return decorations.length ? [...list(base), h('span', {class: 'matsep', title: 'Decorations follow'}, ' · '), ...list(decorations)] : list(base);
 }
+
+// A crafted item's card on its own, over everything (the Rift Walk room included): art, name,
+// stats and its unique rolls or recipe. Closes on the ×, a click outside or Escape.
+export function showItemCard(ctx: Ctx, item: CraftedItem) {
+    const close = () => { back.remove(); window.removeEventListener('keydown', onKey, true); };
+    const onKey = (ev: KeyboardEvent) => { if (ev.key === 'Escape') { ev.stopImmediatePropagation(); close(); } };
+    const lv = levelForPower(craftedPower(item));
+    const back: HTMLElement = h('div', {class: 'shoppop-back itemcard-back', onclick: (ev: MouseEvent) => { if (ev.target === ev.currentTarget) close(); }},
+        h('div', {class: 'shoppop', role: 'dialog', 'aria-label': item.name},
+            h('div', {class: 'row'},
+                h('span', {class: 'rowart'}, craftedArt(item)),
+                h('div', {class: 'grow'}, h('strong', null, itemNameEl(item)), h('span', {class: 'muted small'}, ` · ${itemTypes[item.itemType].name}`), levelTag(lv)),
+                h('button', {class: 'dropclose soldclose', 'aria-label': 'Close', title: 'Close', onclick: close}, '×'),
+            ),
+            h('div', {class: 'mods'}, itemStatsText(getCraftedItemStats(item))),
+            ...uniqueLines(ctx, item, () => h('div', {class: 'mods'}, 'Made from ', ...madeFromList(ctx, item.base, item.decorations))),
+        ));
+    window.addEventListener('keydown', onKey, true);
+    document.body.append(back);
+}

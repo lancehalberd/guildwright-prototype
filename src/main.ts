@@ -2,7 +2,7 @@ import './style.css';
 import {getMusicVolume, getSfxVolume, isMusicOn, isMuted, isSfxOn, setMusicOn, setMusicScene, setMusicVolume, setMuted, setSfxOn, setSfxVolume, startMusic} from './ui/music';
 import {isPremium, materialOrder, premiumBonus, requireMaterial} from './data/materials';
 import {applyWorld, restartWorld, switchWorld, worldGateShown, worldIndex, type NewWorldOptions} from './engine/worlds';
-import {setRunLauncher, setWorldRestarter, setWorldSwitcher} from './ui/panels';
+import {setRunLauncher, showItemCard, setWorldRestarter, setWorldSwitcher} from './ui/panels';
 import {createRaidRun, resumeRun, startQuestRun} from './action/run';
 import {classes, endlessKey, questHiddenOnMap, questOrder, questShape, quests, unlockKeys, unlockMet, unlockQuestNames} from './data/quests';
 import {devDrop, devPremiumDrop, getAutoRecoverBudget, getRecoverCost, recoverInstantly, drainCombatEvents, drainPortalEvents, pendingExtraFight, drainContractEvents, drainDropEvents, hasPendingCombatEvents, setLeaveGate, tick, TICK_SECONDS} from './engine/runner';
@@ -1684,7 +1684,8 @@ function roomVictory(e: RaidEvent): boolean {
     return arenaRaidVictory({raid: e.raid, name: def.name,
         lines: [`+${shortNumber(e.gold ?? 0)} gold`, e.fame ? `+${shortNumber(e.fame)} fame` : '', e.item ? e.item.name : ''].filter(Boolean),
         others: state.adventurers.filter(h => ids.includes(h.id) && h.id !== hand).map(h => h.name),
-        seeRaid: () => openPanel({kind: 'raid', key: e.raid})});
+        seeRaid: () => openPanel({kind: 'raid', key: e.raid}),
+        item: e.item ? {name: e.item.name, show: () => showItemCard(ctx, e.item!)} : undefined});
 }
 // The first kill's story waits for its moment in the victory (in Rift Walk, until its room closes).
 function victoryStoryReady(key: string): boolean {

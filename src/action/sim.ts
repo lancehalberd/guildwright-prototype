@@ -1922,10 +1922,11 @@ export interface WormState {
 // Life marks (share of max life) where Gloamjaw dives; damage stops at each until it has.
 export const WORM_DIVES = [0.75, 0.5, 0.25];
 const WORM_UP = 9, WORM_TRAVEL = 2.2, WORM_SLAM_WARN = 1, WORM_DIVE = 7.5, WORM_RING = 16;
-// Seconds underground for each collapse (the tunnel runs its walls, then its drill, in turn).
-const WORM_DIVES_FOR: Record<NonNullable<WormState['collapse']>, number> = {bands: WORM_DIVE, checker: WORM_DIVE, tunnel: 10.5};
-// The tunnel's drill: when its warning starts (the walls are clear by then), and how fast it turns.
-const TUNNEL_DRILL_AT = 5.2, TUNNEL_SPIN = 1.0;
+// Seconds underground for each collapse.
+const WORM_DIVES_FOR: Record<NonNullable<WormState['collapse']>, number> = {bands: WORM_DIVE, checker: 9.5, tunnel: 8};
+// The drill: seconds of warning before it turns, and how fast it turns. The checkerboard's walls of
+// rubble cross the room at this speed.
+const TUNNEL_DRILL_WARN = 1.2, TUNNEL_SPIN = 1.0, CHECKER_WALL_SPEED = 140;
 // The crack reaches the spot this many seconds before it comes up (as the slam warns).
 export const WORM_TRAIL_LEAD = 1;
 // Seconds standing still (moving slower than WORM_STILL_SPEED) before it comes up underfoot.
@@ -2102,63 +2103,54 @@ function tremorLines(arena: Arena, m: MonsterBody, w: WormState, kit: Record<str
 // The collapse for this dive, laid out over its seconds below.
 function startCollapse(arena: Arena, m: MonsterBody, w: WormState, kit: Record<string, Attack>) {
     const L = WALL + 8, R = arena.w - WALL - 8, T = WALL + 8, B = arena.h - WALL - 8;
-    if (w.collapse === 'bands') {
-        // Cave-in bands: rows of falling rock sweep down the room and back up, each with a gap
-        // that drifts a little from the last, so the hero walks a lane through them. Each row
-        // warns for a second, the next following close behind.
-        const rows = 7, gap = 130, band = (B - T) / rows / 2 - 4;
+    // Cave-in bands: rows of falling rock sweep down the room and back up, each with a gap that
+    // drifts a little from the last, so the hero walks a lane through them. Each row warns for a
+    // second, the next following close behind. `delay`: seconds before the first row.
+    const bands = (delay: number) => {
+        const rows = 7, gap = 130, band = (B - T) / rows / 2 - 4, every = 0.45, skip = Math.round(delay / every);
         let center = (L + R) / 2;
-        emit(arena, m, kit.rubble, rows * 2, 0.45, (ar, mm, i) => {
-            const r = i % rows, up = i >= rows;
+        emit(arena, m, kit.rubble, rows * 2 + skip, every, (ar, mm, k) => {
+            if (k < skip) return;
+            const i = k - skip, r = i % rows, up = i >= rows;
             const y = up ? B - (r + 0.5) * (B - T) / rows : T + (r + 0.5) * (B - T) / rows;
             center = Math.max(L + gap, Math.min(R - gap, center + (ar.rng() - 0.5) * 260));
             hazard(ar, mm, kit.rubble, {kind: 'line', x: L, y, x2: center - gap / 2, y2: y, radius: band, warn: 1});
             hazard(ar, mm, kit.rubble, {kind: 'line', x: center + gap / 2, y, x2: R, y2: y, radius: band, warn: 1});
         });
-    } else if (w.collapse === 'checker') {
+    };
+    if (w.collapse === 'bands') bands(0);
+    else if (w.collapse === 'checker') {
         // Checkerboard: the floor drops in alternating squares, one colour then the other, while
-        // tremor lines cut across it.
+        // walls of rubble slide across from one side, then the other. Each wall's gap is one row
+        // of squares, so a hero in the gap can always step sideways onto a square that's quiet.
         const size = 120, cols = Math.ceil((R - L) / size), rowsN = Math.ceil((B - T) / size);
-        emit(arena, m, kit.rubble, 5, 1.25, (ar, mm, wave) => {
+        emit(arena, m, kit.rubble, 7, 1.25, (ar, mm, wave) => {
             for (let i = 0; i < cols; i++) for (let j = 0; j < rowsN; j++) {
                 if ((i + j + wave) % 2) continue;
                 hazard(ar, mm, kit.rubble, {kind: 'circle', x: L + (i + 0.5) * size, y: T + (j + 0.5) * size, radius: size * 0.47, warn: 1.1});
             }
-            if (wave === 2) tremorLines(ar, mm, w, kit, 2);
+            if (wave !== 0 && wave !== 2) return;
+            const side = wave ? 1 : 0, speed = CHECKER_WALL_SPEED, spacing = 28;
+            const row = Math.floor(ar.rng() * rowsN), g0 = T + row * size, g1 = Math.min(B, g0 + size);
+            for (let y = T + spacing / 2; y < B; y += spacing) {
+                if (y > g0 - 6 && y < g1 + 6) continue;
+                shoot(ar, {x: side ? R : L, y, id: mm.id}, kit.rubble, side ? Math.PI : 0, speed / BULLET_SPEED, 7, (R - L) / speed * BULLET_SPEED, {}, true);
+            }
         });
     } else {
-        // Closing tunnel, in two parts that never overlap (Chris), each with drops of rock aimed
-        // where the hero stands (a warned circle: keep moving and none land). First, walls of
-        // rubble slide in from both sides, each with a gap at its own height. Then the middle of
-        // the room churns for a full warning before a drill turns out of it, reversing halfway.
-        const speed = 230, life = (R - L) / speed, spacing = 28, gapH = 120;
-        const cx = arena.w / 2, cy = arena.h / 2;
-        const step = 0.1, drillWarn = 1.2, drillFrom = TUNNEL_DRILL_AT + drillWarn;
-        const steps = Math.round((WORM_DIVES_FOR.tunnel - drillFrom - 0.4) / step);
-        const drop = (ar: Arena, mm: MonsterBody) => hazard(ar, mm, kit.tremor, {kind: 'circle', x: ar.hero.x, y: ar.hero.y, radius: 54, warn: 1.1});
-        emit(arena, m, kit.rubble, Math.round(WORM_DIVES_FOR.tunnel / step), step, (ar, mm, i) => {
-            // The walls: two waves, across the room well before the drill.
-            if (i === 0 || i === 13) for (const side of [0, 1]) {
-                const g = T + gapH / 2 + ar.rng() * (B - T - gapH);
-                for (let y = T + spacing / 2; y < B; y += spacing) {
-                    if (Math.abs(y - g) < gapH / 2) continue;
-                    shoot(ar, {x: side ? R : L, y, id: mm.id}, kit.rubble, side ? Math.PI : 0, speed / BULLET_SPEED, 7, life * BULLET_SPEED, {}, true);
-                }
-            }
-            // The drill's tell: the middle churns, and standing in it hurts.
-            if (i === Math.round(TUNNEL_DRILL_AT / step)) {
-                hazard(ar, mm, kit.rubble, {kind: 'circle', x: cx, y: cy, radius: 80, warn: drillWarn, ring: 6});
-                ar.events.push({kind: 'ailment', x: cx, y: cy - 100, text: 'The ground churns!', color: '#c8a27a'});
-            }
-            const d = i - Math.round(drillFrom / step);
-            if (d >= 0 && d < steps) {
-                const turn = TUNNEL_SPIN * step * (d < steps / 2 ? d : steps - d);
-                for (const arm of [0, Math.PI]) shoot(ar, {x: cx, y: cy, id: mm.id}, kit.rubble, turn + arm, 190, 6, 1.6, {}, true);
-            }
-            // Rock drops at the hero: as the walls set off and once they've passed, then a few during
-            // the drill, none in its warning.
-            if (i === 0 || i === 40 || d > 0 && d < steps && d % 16 === 0) drop(ar, mm);
+        // The drill: the middle of the room churns for a full warning (standing in it hurts), then
+        // a drill turns out of it, reversing halfway, while the cave-in bands sweep the room again.
+        const cx = arena.w / 2, cy = arena.h / 2, step = 0.1, warn = TUNNEL_DRILL_WARN;
+        const steps = Math.round((WORM_DIVES_FOR.tunnel - warn - 0.6) / step), from = Math.round(warn / step);
+        hazard(arena, m, kit.rubble, {kind: 'circle', x: cx, y: cy, radius: 80, warn, ring: 6});
+        arena.events.push({kind: 'ailment', x: cx, y: cy - 100, text: 'The ground churns!', color: '#c8a27a'});
+        emit(arena, m, kit.rubble, from + steps, step, (ar, mm, i) => {
+            const d = i - from;
+            if (d < 0) return;
+            const turn = TUNNEL_SPIN * step * (d < steps / 2 ? d : steps - d);
+            for (const arm of [0, Math.PI]) shoot(ar, {x: cx, y: cy, id: mm.id}, kit.rubble, turn + arm, 190, 6, 1.6, {}, true);
         });
+        bands(warn);
     }
 }
 

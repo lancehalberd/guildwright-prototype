@@ -26,9 +26,10 @@ import {monsterArtUrl} from './monsterArt';
 import {heroSpriteUrl} from './portraits';
 
 const STYLE = `
-.rwarena{position:absolute;inset:0;z-index:6;overflow:hidden;background:#0d0f0c;display:flex;flex-direction:column;color:#eee;font:14px system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+.rwarena{position:absolute;inset:0;z-index:2;overflow:hidden;background:#0d0f0c;display:flex;flex-direction:column;color:#eee;font:14px system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
 .rwarena .astage{position:relative;flex:1 1 auto;min-height:0}
 .rwarena canvas{position:absolute;inset:0;display:block;background:#2f3a26;cursor:crosshair;touch-action:none}
+.rwarena .itemlink{color:#ffd43b;text-decoration:underline;cursor:pointer}
 .rwarena .abar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center;padding:6px 8px;max-width:100%}
 .rwarena .abar select,.rwarena .abar button{font:inherit;padding:4px 10px;border-radius:6px;border:1px solid #6b5a3a;background:#2a2418;color:#eee}
 .rwarena>.runstrip{color:var(--ink);flex:0 0 auto;touch-action:auto;user-select:text;-webkit-user-select:text}
@@ -292,7 +293,8 @@ export const arenaTakeOver = (id: string) => raidTakeOver?.(id) ?? false;
 export const arenaWatch = (id: string | null) => raidWatch?.(id);
 // The raid's boss fell with its room up: the room plays the victory (death, bag, end screen) and
 // says true, so the guild skips its toast. `seeRaid` opens the raid's panel.
-export interface RaidVictory {raid: string, name: string, lines: string[], others: string[], seeRaid: () => void}
+// `item`: the unique it dropped (in `lines` too), with its card.
+export interface RaidVictory {raid: string, name: string, lines: string[], others: string[], seeRaid: () => void, item?: {name: string, show: () => void}}
 let raidVictory: ((v: RaidVictory) => boolean) | null = null;
 export const arenaRaidVictory = (v: RaidVictory) => raidVictory?.(v) ?? false;
 // A room is being fought right now: shown, running, not paused or held. Toasts stay out of its way.
@@ -1204,7 +1206,8 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         endBox.replaceChildren(h('div', null,
             h('h2', null, `${v.name} defeated`),
             h('p', null, `${mins}:${String(secs).padStart(2, '0')} of fighting by hand`),
-            h('p', null, `Rewards: ${v.lines.join(' · ')}`),
+            h('p', null, 'Rewards: ', ...v.lines.flatMap((l, i) => [i ? ' · ' : '',
+                v.item && l === v.item.name ? h('a', {href: '#', class: 'itemlink', title: 'Show its details', onclick: (ev: MouseEvent) => { ev.preventDefault(); v.item!.show(); }}, l) : l])),
             v.others.length ? h('p', null, `Also in the fight: ${v.others.join(', ')}`) : null,
             h('p', null, `${hero.name}'s recap: ${t.hits} hits of ${t.shots} shots (${pct(t.hits, t.shots)}) · ${t.crits} crits · hit by ${t.bulletsTaken} of ${t.bulletsFired} bullets (${pct(t.bulletsTaken, t.bulletsFired)}) · dodged ${t.dodged} · blocked ${t.blocked}`),
             h('div', {class: 'abar'},
@@ -1344,9 +1347,9 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         return '';
     }
 
-    // A story or tutorial dialog is up.
+    // A story or tutorial dialog is up, or an item's card (the merchant's, or a raid drop's) lies over the room.
     function dialogUp(): boolean {
-        return !!document.querySelector('.dialogveil');
+        return !!document.querySelector('.dialogveil, .shoppop-back');
     }
     // A panel lies over nearly all of the room (on a phone, an open panel fills the screen).
     function covered(): boolean {
