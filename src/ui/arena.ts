@@ -994,7 +994,8 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             }
             if (m.haste) { ctx.fillStyle = 'rgba(255,212,59,0.25)'; ctx.beginPath(); ctx.arc(m.x, m.y - 6, m.radius + 6, 0, Math.PI * 2); ctx.fill(); }
             const lift = m.phase === 'dive' ? Math.sin(Math.PI * Math.max(0, m.timer / 0.7)) * 40 : 0;
-            drawSprite(monsterImg(m.key), m.x, m.y - lift, big ? 96 : 46, hb.x < m.x, true, '#c92a2a', m.radius);
+            // Raid bosses stand twice a boss's size (Chris).
+            drawSprite(monsterImg(m.key), m.x, m.y - lift, big ? (run.raid && m.boss ? 192 : 96) : 46, hb.x < m.x, true, '#c92a2a', m.radius);
             if (m.hurt < 0.08) { ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.beginPath(); ctx.arc(m.x, m.y - 8, m.radius + 4, 0, Math.PI * 2); ctx.fill(); }
             // Life bar, then ailment dots.
             const w = big ? 60 : 30;
