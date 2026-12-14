@@ -479,8 +479,9 @@ export function getAutoRecoverBudget(adventurer: Adventurer): number {
 
 export function recoverInstantly(state: GameState, adventurer: Adventurer): boolean {
     const cost = getRecoverCost(state, adventurer);
-    // Raids have no early recovery.
-    if (adventurer.activity.kind !== 'resting' || state.gold < cost || quests[adventurer.activity.questKey]?.raid) {
+    // No early recovery inside a raid's attempt. Once it's over, a rest begun there (a defeat, a
+    // retreat, the time running out) can be paid off like any other.
+    if (adventurer.activity.kind !== 'resting' || state.gold < cost || heroRaid(state, adventurer.id)) {
         return false;
     }
     state.gold -= cost;
