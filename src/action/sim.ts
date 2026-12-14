@@ -1923,10 +1923,12 @@ export interface WormState {
 export const WORM_DIVES = [0.75, 0.5, 0.25];
 const WORM_UP = 9, WORM_TRAVEL = 2.2, WORM_SLAM_WARN = 1, WORM_DIVE = 7.5, WORM_RING = 16;
 // Seconds underground for each collapse.
-const WORM_DIVES_FOR: Record<NonNullable<WormState['collapse']>, number> = {bands: WORM_DIVE, checker: 9.5, tunnel: 8};
-// The drill: seconds of warning before it turns, and how fast it turns. The checkerboard's walls of
-// rubble cross the room at this speed.
-const TUNNEL_DRILL_WARN = 1.2, TUNNEL_SPIN = 1.0, CHECKER_WALL_SPEED = 140;
+const WORM_DIVES_FOR: Record<NonNullable<WormState['collapse']>, number> = {bands: WORM_DIVE, checker: 15.5, tunnel: 8};
+// The drill: seconds of warning before it turns, and how fast it turns.
+const TUNNEL_DRILL_WARN = 1.2, TUNNEL_SPIN = 1.0;
+// The checkerboard's walls of rubble: how many waves (each from both sides), seconds apart, at this
+// speed (the first walls' 115, 20% slower); and how many times the squares drop over them.
+const CHECKER_WALLS = 4, CHECKER_WALL_EVERY = 1.6, CHECKER_WALL_SPEED = 92, CHECKER_WAVES = 8;
 // The crack reaches the spot this many seconds before it comes up (as the slam warns).
 export const WORM_TRAIL_LEAD = 1;
 // Seconds standing still (moving slower than WORM_STILL_SPEED) before it comes up underfoot.
@@ -2121,20 +2123,25 @@ function startCollapse(arena: Arena, m: MonsterBody, w: WormState, kit: Record<s
     if (w.collapse === 'bands') bands(0);
     else if (w.collapse === 'checker') {
         // Checkerboard: the floor drops in alternating squares, one colour then the other, while
-        // walls of rubble slide across from one side, then the other. Each wall's gap is one row
-        // of squares, so a hero in the gap can always step sideways onto a square that's quiet.
+        // walls of rubble slide in from both sides, each with a gap at its own height (the walls
+        // as first made, 20% slower). The last squares drop as the last walls cross the middle.
         const size = 120, cols = Math.ceil((R - L) / size), rowsN = Math.ceil((B - T) / size);
-        emit(arena, m, kit.rubble, 7, 1.25, (ar, mm, wave) => {
+        const speed = CHECKER_WALL_SPEED, life = (R - L) / speed, spacing = 28, gapH = 110;
+        const lastWall = (CHECKER_WALLS - 1) * CHECKER_WALL_EVERY, waves = CHECKER_WAVES;
+        const every = (lastWall + (R - L) / 2 / speed - 1.1) / (waves - 1);
+        emit(arena, m, kit.rubble, CHECKER_WALLS, CHECKER_WALL_EVERY, (ar, mm) => {
+            for (const side of [0, 1]) {
+                const g = T + gapH / 2 + ar.rng() * (B - T - gapH);
+                for (let y = T + spacing / 2; y < B; y += spacing) {
+                    if (Math.abs(y - g) < gapH / 2) continue;
+                    shoot(ar, {x: side ? R : L, y, id: mm.id}, kit.rubble, side ? Math.PI : 0, speed / BULLET_SPEED, 7, life * BULLET_SPEED, {}, true);
+                }
+            }
+        });
+        emit(arena, m, kit.rubble, waves, every, (ar, mm, wave) => {
             for (let i = 0; i < cols; i++) for (let j = 0; j < rowsN; j++) {
                 if ((i + j + wave) % 2) continue;
                 hazard(ar, mm, kit.rubble, {kind: 'circle', x: L + (i + 0.5) * size, y: T + (j + 0.5) * size, radius: size * 0.47, warn: 1.1});
-            }
-            if (wave !== 0 && wave !== 2) return;
-            const side = wave ? 1 : 0, speed = CHECKER_WALL_SPEED, spacing = 28;
-            const row = Math.floor(ar.rng() * rowsN), g0 = T + row * size, g1 = Math.min(B, g0 + size);
-            for (let y = T + spacing / 2; y < B; y += spacing) {
-                if (y > g0 - 6 && y < g1 + 6) continue;
-                shoot(ar, {x: side ? R : L, y, id: mm.id}, kit.rubble, side ? Math.PI : 0, speed / BULLET_SPEED, 7, (R - L) / speed * BULLET_SPEED, {}, true);
             }
         });
     } else {
