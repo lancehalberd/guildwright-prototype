@@ -1922,6 +1922,10 @@ export interface WormState {
 // Life marks (share of max life) where Gloamjaw dives; damage stops at each until it has.
 export const WORM_DIVES = [0.75, 0.5, 0.25];
 const WORM_UP = 9, WORM_TRAVEL = 2.2, WORM_SLAM_WARN = 1, WORM_DIVE = 7.5, WORM_RING = 16;
+// Seconds underground for each collapse (the tunnel runs its walls, then its drill, in turn).
+const WORM_DIVES_FOR: Record<NonNullable<WormState['collapse']>, number> = {bands: WORM_DIVE, checker: WORM_DIVE, tunnel: 10.5};
+// The tunnel's drill: when its warning starts (the walls are clear by then), and how fast it turns.
+const TUNNEL_DRILL_AT = 5.2, TUNNEL_SPIN = 1.0;
 // The crack reaches the spot this many seconds before it comes up (as the slam warns).
 export const WORM_TRAIL_LEAD = 1;
 // Seconds standing still (moving slower than WORM_STILL_SPEED) before it comes up underfoot.
@@ -1980,12 +1984,12 @@ function wormBurrow(arena: Arena, m: MonsterBody, w: WormState, kit: Record<stri
     w.warned = false;
     if (dive) {
         w.state = 'dive';
-        w.t = WORM_DIVE;
         w.collapse = COLLAPSES[Math.min(COLLAPSES.length - 1, w.dives - 1)];
+        w.t = WORM_DIVES_FOR[w.collapse];
         // It comes back up through a sealed mouth, breaking it open, while any are left.
         const sealed = w.holes.filter(h => h.rock);
         w.to = sealed.length ? sealed[Math.floor(arena.rng() * sealed.length)] : wormPick(arena, w, m);
-        w.travel = WORM_DIVE;
+        w.travel = w.t;
         startCollapse(arena, m, w, kit);
         arena.events.push({kind: 'ailment', x: m.x, y: m.y - m.radius - 30, text: 'Dives deep!', color: '#c8a27a'});
     } else {
@@ -2123,22 +2127,37 @@ function startCollapse(arena: Arena, m: MonsterBody, w: WormState, kit: Record<s
             if (wave === 2) tremorLines(ar, mm, w, kit, 2);
         });
     } else {
-        // Closing tunnel: walls of rubble slide in from both sides, each with a gap at its own
-        // height; and a drill turns from the middle of the room, reversing halfway.
-        const speed = 115, life = (R - L) / speed, spacing = 28, gapH = 110;
-        emit(arena, m, kit.rubble, 4, 1.6, (ar, mm) => {
-            for (const side of [0, 1]) {
+        // Closing tunnel, in two parts that never overlap (Chris), each with drops of rock aimed
+        // where the hero stands (a warned circle: keep moving and none land). First, walls of
+        // rubble slide in from both sides, each with a gap at its own height. Then the middle of
+        // the room churns for a full warning before a drill turns out of it, reversing halfway.
+        const speed = 230, life = (R - L) / speed, spacing = 28, gapH = 120;
+        const cx = arena.w / 2, cy = arena.h / 2;
+        const step = 0.1, drillWarn = 1.2, drillFrom = TUNNEL_DRILL_AT + drillWarn;
+        const steps = Math.round((WORM_DIVES_FOR.tunnel - drillFrom - 0.4) / step);
+        const drop = (ar: Arena, mm: MonsterBody) => hazard(ar, mm, kit.tremor, {kind: 'circle', x: ar.hero.x, y: ar.hero.y, radius: 54, warn: 1.1});
+        emit(arena, m, kit.rubble, Math.round(WORM_DIVES_FOR.tunnel / step), step, (ar, mm, i) => {
+            // The walls: two waves, across the room well before the drill.
+            if (i === 0 || i === 13) for (const side of [0, 1]) {
                 const g = T + gapH / 2 + ar.rng() * (B - T - gapH);
                 for (let y = T + spacing / 2; y < B; y += spacing) {
                     if (Math.abs(y - g) < gapH / 2) continue;
                     shoot(ar, {x: side ? R : L, y, id: mm.id}, kit.rubble, side ? Math.PI : 0, speed / BULLET_SPEED, 7, life * BULLET_SPEED, {}, true);
                 }
             }
-        });
-        const cx = arena.w / 2, cy = arena.h / 2, spin = 1.0, steps = 90;
-        emit(arena, m, kit.rubble, steps, 0.075, (ar, mm, i) => {
-            const t = i * 0.075, turn = i < steps / 2 ? spin * t : spin * (2 * (steps / 2) * 0.075 - t);
-            for (const arm of [0, Math.PI]) shoot(ar, {x: cx, y: cy, id: mm.id}, kit.rubble, turn + arm, 190, 6, 1.6, {}, true);
+            // The drill's tell: the middle churns, and standing in it hurts.
+            if (i === Math.round(TUNNEL_DRILL_AT / step)) {
+                hazard(ar, mm, kit.rubble, {kind: 'circle', x: cx, y: cy, radius: 80, warn: drillWarn, ring: 6});
+                ar.events.push({kind: 'ailment', x: cx, y: cy - 100, text: 'The ground churns!', color: '#c8a27a'});
+            }
+            const d = i - Math.round(drillFrom / step);
+            if (d >= 0 && d < steps) {
+                const turn = TUNNEL_SPIN * step * (d < steps / 2 ? d : steps - d);
+                for (const arm of [0, Math.PI]) shoot(ar, {x: cx, y: cy, id: mm.id}, kit.rubble, turn + arm, 190, 6, 1.6, {}, true);
+            }
+            // Rock drops at the hero: as the walls set off and once they've passed, then a few during
+            // the drill, none in its warning.
+            if (i === 0 || i === 40 || d > 0 && d < steps && d % 16 === 0) drop(ar, mm);
         });
     }
 }
