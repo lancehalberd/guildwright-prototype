@@ -1011,17 +1011,17 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             ctx.strokeStyle = 'rgba(165,216,255,0.8)';
             ctx.lineWidth = 2;
             ctx.beginPath(); ctx.arc(hb.x, hb.y, 26, hb.aim - 0.25, hb.aim + 0.25); ctx.stroke();
-            // Winded: an amber arc filling clockwise from the top as recovery is held back. Rattled: a
+            // Winded: an amber arc filling clockwise from the top as recovery is held back. Exposed: a
             // red pip under the feet for each stack.
             const fx = arena.fx;
             if (fx && fx.winded > 0.01) {
                 ctx.strokeStyle = 'rgba(255,169,77,0.85)'; ctx.lineWidth = 3;
                 ctx.beginPath(); ctx.arc(hb.x, hb.y - 6, 31, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * fx.winded); ctx.stroke();
             }
-            if (fx?.rattled) {
-                // Up to 10 pips, in two rows of five past five.
+            if (fx?.exposure) {
+                // Up to 20 pips, in rows of five.
                 ctx.fillStyle = '#ff6b6b';
-                const pips = Math.min(10, fx.rattled);
+                const pips = Math.min(20, fx.exposure);
                 for (let i = 0; i < pips; i++) {
                     const row = Math.floor(i / 5), n = Math.min(5, pips - row * 5), col = i % 5;
                     ctx.beginPath(); ctx.arc(hb.x + (col - (n - 1) / 2) * 7, hb.y + HERO_RADIUS + 9 + row * 6, 2.5, 0, Math.PI * 2); ctx.fill();

@@ -16,7 +16,7 @@ import {encounterPower, monsterBaseline, monsters as monsterDefs, quests} from '
 import {AILMENT_CHANCE, ailmentSeconds, BLEED_SECONDS, BLIND_CAP, blindFactor, BURN_SECONDS, BURN_SHARE, CHILL_CAP, GALE_CAP, galeFactor, inflict, MIN_DOT_DPS, shockFactor, SHOCK_CAP, slowFactor, SNARE_CAP, SUNDER_CAP, sunderFactor, tickAilments, tickBleed, WEAKEN_CAP, weakenFactor, type AilmentBonus} from '../engine/ailments';
 import {encounterLineup, getMonsterStats, kitDamageFactor, RECOVERY_BAND, RECOVERY_WINDOW, REFLECT_SOURCE, RIPOSTE_WINDOW, softCapRecovery, type MonsterStats} from '../engine/runner';
 import {corrode, corrosionStackChance, KARMA_DPS, REFLECT_SHARE} from '../engine/rules';
-import {armorReduce, exposedEvasion, getCachedStats, hitChance, hitRating, mitigateByType, mitigateDamage, penetrate, resolveItemRef, rollCritLevels, type AdventurerStats} from '../engine/stats';
+import {armorReduce, getCachedStats, hitChance, hitRating, mitigateByType, mitigateDamage, penetrate, resolveItemRef, rollCritLevels, type AdventurerStats} from '../engine/stats';
 import type {AbilityAilment, Adventurer, Ailments, DamageMap, DamageType, Element, GameState, ItemTypeKey, QuestRule, RunStats} from '../engine/types';
 import {BOSS_SIGNATURE, DEFAULT_SIGNATURE, HOLD_DISTANCE, monsterPlan, PATTERN_EXPECT, TYPE_COLOR, ZONE_PATTERNS, type Attack, type MonsterPlan, type PatternKind} from './patterns';
 
@@ -120,8 +120,6 @@ export interface HeroBody {
     cooldown: number
     // Radians, 0 = right.
     aim: number
-    // Attacks dodged in a row (Exposed lowers evasion for each).
-    exposed: number
     ailments: Ailments
     // Which strike fires next (dual wielding alternates).
     strike: number
@@ -226,14 +224,17 @@ export interface HeroFx {
     winded: number
     // Recovery in the last second, for Winded's cap.
     winds: {at: number, amount: number}[]
-    // Rattled: hits within RATTLED_WINDOW of the one before; each cuts the chance to evade, dodge and block.
-    rattled: number
+    // Exposed (a room's): stacks from touches, each cutting the chance to evade, dodge and block;
+    // and the clearing under way since the last touch (seconds to the next, stacks it takes).
+    exposure: number
+    exposeIn: number
+    exposeTake: number
     // When the last bullet, zone or lunge touched the hero (avoided or not).
     touchedAt: number
 }
 export function heroFx(arena: Arena): HeroFx {
     return arena.fx ??= {rage: 0, dodges: [], tailwind: [], counters: 0, hive: 0, bolts: 0, charge: 0, chargeHits: 0, stored: 0, leech: [], recovered: [],
-        winded: 0, winds: [], rattled: 0, touchedAt: -Infinity};
+        winded: 0, winds: [], exposure: 0, exposeIn: 0, exposeTake: 1, touchedAt: -Infinity};
 }
 
 export interface Shot {
@@ -717,7 +718,7 @@ export function createArena(state: GameState, hero: Adventurer, questKey = 'bram
     });
     return {
         rng, seed, w, h, pack, danger, modifiers, clock: 0, questKey, encounterIndex, heroId: hero.id, stats, strikes,
-        hero: {x: WALL + 60, y: h / 2, hp: Math.min(stats.maxHealth, options.hp ?? stats.maxHealth), ward: Math.min(stats.maxWard, options.ward ?? stats.maxWard), cooldown: 0, aim: 0, exposed: 0, ailments: {}, strike: 0, hurt: 9, vx: 0, vy: 0},
+        hero: {x: WALL + 60, y: h / 2, hp: Math.min(stats.maxHealth, options.hp ?? stats.maxHealth), ward: Math.min(stats.maxWard, options.ward ?? stats.maxWard), cooldown: 0, aim: 0, ailments: {}, strike: 0, hurt: 9, vx: 0, vy: 0},
         monsters, shots: [], forks: [], bullets: [], hazards: [], flashes: [], emitters: [], events: [], result: 'fighting', monsterStats, locks: {}, kills: [],
         rules: new Set(options.rules ?? []), stacks, ritePhases: options.ritePhases, baseStats: unCorroded, layout, solid,
         ailmentThreshold: monsterBaseline.hp * encounterPower(quest, encounterIndex),
@@ -742,7 +743,7 @@ export function takeOverHero(arena: Arena, state: GameState, hero: Adventurer, f
     const b = arena.hero;
     b.hp = Math.max(1, Math.min(stats.maxHealth, hero.hp));
     b.ward = Math.min(wardCap(stats), hero.ward ?? 0);
-    b.cooldown = 0; b.strike = 0; b.exposed = 0; b.ailments = {}; b.hurt = 9; b.vx = 0; b.vy = 0;
+    b.cooldown = 0; b.strike = 0; b.ailments = {}; b.hurt = 9; b.vx = 0; b.vy = 0;
     if (fresh) {
         b.x = WALL + 60; b.y = arena.h / 2;
         arena.bullets = [];
@@ -816,13 +817,14 @@ function loneGuard(arena: Arena): number {
 }
 // Hex: monsters deal less and take more for each second of ailments on them.
 const hexFactor = (arena: Arena, m: MonsterBody) => HEX_PER_SECOND * sc(arena.stats, 'hex') * ailmentSeconds(m.ailments);
-// ---- Winded and Rattled: dodging matters however tough the hero is ----
+// ---- Winded and Exposed: dodging matters however tough the hero is ----
 // Winded falls this much a second, once this long has passed since the last touch.
 export const WINDED_DECAY = 0.05, WINDED_PAUSE = 0.4;
-// Rattled: a touch within this many seconds of the last adds a stack (up to RATTLED_MAX, where
-// avoidance is all but gone); each stack multiplies the chances to evade, dodge and block by
-// RATTLED_STEP. A clear window drops them all.
-export const RATTLED_WINDOW = 4, RATTLED_STEP = 0.85, RATTLED_MAX = 20;
+// Exposed, as a room has it (the auto-battle's counts dodges in a row instead): every touch adds a
+// stack (up to ROOM_EXPOSED_MAX, where avoidance is all but gone); each stack multiplies the
+// chances to evade, dodge and block by ROOM_EXPOSED_STEP. Clear of touches, 1 stack goes after a
+// second, 2 more the next second, then 3, and so on; a touch starts the count over (Chris).
+export const ROOM_EXPOSED_STEP = 0.85, ROOM_EXPOSED_MAX = 20, ROOM_EXPOSED_EVERY = 1;
 const recoveryPool = (stats: AdventurerStats) => Math.max(1, stats.maxHealth + stats.maxWard);
 // What's left of a recovery after Winded: cut by it, and held to (1 - winded) of the pool over the last second.
 function windedAllows(arena: Arena, amount: number): number {
@@ -842,16 +844,22 @@ function wind(arena: Arena, gained: number) {
 // A bullet, zone or lunge touched the hero (avoided or not).
 function touched(arena: Arena) {
     const fx = heroFx(arena);
-    fx.rattled = arena.clock - fx.touchedAt <= RATTLED_WINDOW ? Math.min(RATTLED_MAX, fx.rattled + 1) : 0;
+    fx.exposure = Math.min(ROOM_EXPOSED_MAX, fx.exposure + 1);
+    fx.exposeIn = ROOM_EXPOSED_EVERY;
+    fx.exposeTake = 1;
     fx.touchedAt = arena.clock;
 }
-export const rattledFactor = (arena: Arena) => Math.pow(RATTLED_STEP, arena.fx?.rattled ?? 0);
-// Each step: Winded wears off after the pause, and Rattled clears after a clear window.
+export const exposureFactor = (arena: Arena) => Math.pow(ROOM_EXPOSED_STEP, arena.fx?.exposure ?? 0);
+// Each step: Winded wears off after the pause, and Exposed clears 1, 2, 3... stacks a second.
 function tickStrain(arena: Arena, dt: number) {
     const fx = heroFx(arena);
     const since = arena.clock - fx.touchedAt;
     if (fx.winded && since >= WINDED_PAUSE) fx.winded = Math.max(0, fx.winded - WINDED_DECAY * dt);
-    if (fx.rattled && since > RATTLED_WINDOW) fx.rattled = 0;
+    if (fx.exposure && (fx.exposeIn -= dt) <= 0) {
+        fx.exposure = Math.max(0, fx.exposure - fx.exposeTake);
+        fx.exposeTake++;
+        fx.exposeIn += ROOM_EXPOSED_EVERY;
+    }
 }
 
 // Ward soaks damage first; Death Held In lets part of it through. Returns what reached HP.
@@ -1334,9 +1342,9 @@ function damageHero(arena: Arena, byType: DamageMap, by?: string, reflected = fa
 // first hit can't miss: you avoid it by stepping out of the warning.
 function heroStruck(arena: Arena, attack: Attack, damage: number, fromX: number, fromY: number, from: number, scale = 1, sure = false, touch = true) {
     const {hero, stats, rng} = arena;
-    // Rattled: touches in quick succession wear down evasion, dodge and block.
+    // Exposed: touches wear down the chances to evade, dodge and block.
     if (touch) touched(arena);
-    const rattled = rattledFactor(arena);
+    const exposure = exposureFactor(arena);
     const ms = arena.monsterStats[attack.key];
     const rec = arena.rec;
     if (rec) rec.incomingAttacks++;
@@ -1350,25 +1358,23 @@ function heroStruck(arena: Arena, attack: Attack, damage: number, fromX: number,
     // Foresight: each monster's first attack misses.
     if (src && has(stats, 'foresight') && !src.foreseen) { src.foreseen = true; dodge(); return; }
     if (src) src.foreseen = true;
-    // Evasion: the first hit's chance from monster accuracy against hero evasion, lowered by Exposed
+    // Evasion: the first hit's chance from monster accuracy against hero evasion
     // and gale. Spells can't be evaded; you dodge them by moving.
-    // Rattled cuts the chance to evade itself (not evasion, which the hit chance only feels as a square root).
-    if (!attack.spell && !sure && rng() < (1 - hitChance(ms.accuracy * attack.accuracy, exposedEvasion(stats.evasion * galeFactor(hero.ailments), hero.exposed))) * rattled) {
-        hero.exposed++;
+    // Exposed cuts the chance to evade itself (not evasion, which the hit chance only feels as a square root).
+    if (!attack.spell && !sure && rng() < (1 - hitChance(ms.accuracy * attack.accuracy, stats.evasion * galeFactor(hero.ailments))) * exposure) {
         dodge();
         return;
     }
-    if (!attack.spell && !sure) hero.exposed = 0;
     // Dodge chance (Ninja's Shuriken, Never Quite There): a separate roll after evasion. A warned
     // strike can't be dodged this way either.
-    const dodgeChance = (tg(stats, 'dodgeChance') + (has(stats, 'neverThere') ? NEVER_THERE_DODGE : 0)) * rattled;
+    const dodgeChance = (tg(stats, 'dodgeChance') + (has(stats, 'neverThere') ? NEVER_THERE_DODGE : 0)) * exposure;
     if (!sure && dodgeChance > 0 && rng() < dodgeChance) { dodge(); return; }
     // Hex and Drinks Strength: the monster hits softer.
     if (src) damage *= Math.max(0.2, 1 - hexFactor(arena, src)) * (1 - (src.drained ?? 0));
     // Block: only what comes from the front, within BLOCK_ARC of the aim. Blocking stops the damage,
     // not the ailment.
     const front = Math.abs(Math.atan2(Math.sin(angleTo(hero.x, hero.y, fromX, fromY) - hero.aim), Math.cos(angleTo(hero.x, hero.y, fromX, fromY) - hero.aim))) <= BLOCK_ARC;
-    const blocked = damage > 0 && front && rng() < stats.blockChance * rattled;
+    const blocked = damage > 0 && front && rng() < stats.blockChance * exposure;
     if (rec && damage > 0) rec.incomingHits++;
     const raw = damage * scale;
     if (blocked) {
@@ -2312,7 +2318,7 @@ function tickHazards(arena: Arena, dt: number) {
         // A lingering zone strikes whoever stands in it, a third of a bullet each time.
         h.linger -= dt;
         h.tick -= dt;
-        // Stepping in counts as a touch (Rattled, Winded's pause); standing in it doesn't again.
+        // Stepping in counts as a touch (Exposed, Winded's pause); standing in it doesn't again.
         if (inside && !h.stoodIn) touched(arena);
         h.stoodIn = inside;
         if (inside && h.tick <= 0) {
