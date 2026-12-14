@@ -32,6 +32,10 @@ export const ROOM_SIZE: Record<'C' | 'U' | 'R', {w: number, h: number}> = {C: {w
 // Tuning dials.
 // Every monster bullet's damage is multiplied by this. 1 = an average dodger takes the curve's DPS.
 export const DANGER = 0.7;
+// Boss rooms (the final encounter, raids, extra fights) hit this much harder again: their patterns
+// can be read and dodged entirely, and a hero in trouble can walk out, so they should outpace the
+// auto-battle's damage on average (Chris). Gloamjaw scales its own attacks instead (WORM_DAMAGE).
+export const BOSS_DANGER = 2;
 // Each listed monster spawns as a pack this big; life and damage are divided so the room's totals
 // still match the encounter's curve.
 export const PACK = {C: 2, U: 2, R: 1};
@@ -466,11 +470,11 @@ function attackTimers(plan: MonsterPlan, rng: Rng): Pick<MonsterBody, 'regular' 
 export const PACK_LOCK = [0.5, 1];
 
 // A monster's arena stats for this room: life and damage split over the pack.
-function monsterInfo(questKey: string, encounterIndex: number, key: string, pack: number, danger: number, modifiers: string[] = []): MonsterInfo {
+function monsterInfo(questKey: string, encounterIndex: number, key: string, pack: number, danger: number, modifiers: string[] = [], boss = false): MonsterInfo {
     const base = getMonsterStats(quests[questKey], encounterIndex, key, modifiers);
     const hp = base.hp / pack * (pack === 1 ? SOLO_LIFE_SCALE : LIFE_SCALE);
     // The monster's share of the curve's DPS, as the auto-battle deals it, split over the pack.
-    const dps = base.damage * base.attacksPerSecond * kitDamageFactor(key) / pack * DANGER * danger;
+    const dps = base.damage * base.attacksPerSecond * kitDamageFactor(key) / pack * DANGER * danger * (boss && key !== 'gloamjaw' ? BOSS_DANGER : 1);
     const plan = monsterPlan(key, dps, base.attacksPerSecond, pack);
     // Added elemental damage (Burning ground and the like) rides on every hit, as in the auto-battle:
     // the kit's own types take the base share and the added elements the rest.
@@ -678,7 +682,7 @@ export function createArena(state: GameState, hero: Adventurer, questKey = 'bram
     const layout = options.layout ?? (lineup.includes('gloamjaw') ? wormLayout(w, h, rng) : defaultLayout(w, h, tier as 'C' | 'U' | 'R', rng));
     const solid = [...layout.walls, ...[layout.entry, ...layout.exits].map(g => gapRect(g, w, h))];
     const monsterStats: Arena['monsterStats'] = {};
-    for (const key of new Set(lineup)) monsterStats[key] = monsterInfo(questKey, encounterIndex, key, pack, danger, modifiers);
+    for (const key of new Set(lineup)) monsterStats[key] = monsterInfo(questKey, encounterIndex, key, pack, danger, modifiers, tier === 'R');
     const monsters: MonsterBody[] = [];
     let id = 1;
     const big = tier === 'R';
@@ -1928,14 +1932,16 @@ const COLLAPSES: NonNullable<WormState['collapse']>[] = ['bands', 'checker', 'tu
 // Mouths open at the start (the rest are sealed, one breaking open at the end of each dive).
 const WORM_OPEN = [1, 3, 5];
 
-// Its attacks, from its first regular attack (as a boss's signature is), cached per plan.
+// Its attacks, from its first regular attack (as a boss's signature is), cached per plan, times this:
+// the kit is built from the basics' share alone, and every attack can be dodged (Chris: 5x).
+const WORM_DAMAGE = 5;
 const wormKits = new WeakMap<object, Record<string, Attack>>();
 function wormKit(plan: MonsterPlan): Record<string, Attack> {
     let kit = wormKits.get(plan);
     if (!kit) {
         const base = plan.regular[0] ?? plan.abilities[0]?.attack;
         const as = (p: PatternKind, name: string, expect: number, extra: Partial<Attack> = {}): Attack =>
-            ({...base, name, pattern: p, spell: false, heavy: false, volleys: 1, bulletDamage: base.turnDamage / expect, ...extra});
+            ({...base, name, pattern: p, spell: false, heavy: false, volleys: 1, bulletDamage: WORM_DAMAGE * base.turnDamage / expect, ...extra});
         kit = {
             bite: as('cone', 'Bite', PATTERN_EXPECT.cone),
             glowbite: as('sweep', 'Glowbite', PATTERN_EXPECT.sweep, {types: {cold: 1}, color: '#74c0fc'}),
