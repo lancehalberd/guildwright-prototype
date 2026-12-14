@@ -463,7 +463,7 @@ export function createRaidRun(state: GameState, hero: Adventurer, raidKey: strin
     const run: RiftRun = {
         state, hero, questKey, room, danger: 1, real: true, seed, modifiers: [], fightKeys: [], stacks: {corrosion: 0, karma: 0}, extras: [], extra: null,
         bonuses: getRewardBonuses(quest, []),
-        arena: createArena(state, hero, questKey, room, {seed, hp: Math.max(1, hero.hp), ward: hero.ward, lineup: [member.def.boss], solo: true}),
+        arena: createArena(state, hero, questKey, room, {seed, hp: Math.max(1, hero.hp), ward: hero.ward, lineup: [member.def.boss], solo: true, raid: true}),
         earned: emptyHaul(), bags: [], roomDrops: 0, door: null, result: 'running', clock: 0, notes: [], looted: [], dropped: [], picked: [],
         raid: raidKey,
     };

@@ -45,6 +45,8 @@ export const LIFE_SCALE = 4;
 // A lone monster (a boss room) takes every hit itself, with no pack to share them: half the scale.
 export const SOLO_LIFE_SCALE = 2;
 export const HERO_RADIUS = 9;
+// A raid boss's body: twice a boss's, as it's drawn twice the size (Chris).
+export const RAID_BOSS_RADIUS = 52;
 export const HERO_SPEED = 252;
 // +1% movement speed per this much Dex.
 export const DEX_PER_SPEED = 10;
@@ -611,6 +613,8 @@ export function openGap(arena: Arena, g: Gap) {
 
 export interface ArenaOptions {
     seed?: number
+    // A raid's room: its boss stands (and is hit) at twice a boss's size.
+    raid?: boolean
     // Multiplies every monster bullet's damage on top of DANGER (the test room's dial).
     danger?: number
     // Life and ward carried in from the last room (a run); missing = full.
@@ -704,7 +708,7 @@ export function createArena(state: GameState, hero: Adventurer, questKey = 'bram
                 x: w - WALL - 70 - rng() * 100,
                 y: Math.max(WALL + 20, Math.min(h - WALL - 20, h * (k + 0.5) / n + (rng() - 0.5) * 30)),
                 hp: monsterStats[key].hp, maxHp: monsterStats[key].hp,
-                radius: big ? 26 : 15, phase: 'move', timer: 0, dx: 0, dy: 0, tx: 0, ty: 0,
+                radius: big ? (options.raid ? RAID_BOSS_RADIUS : 26) : 15, phase: 'move', timer: 0, dx: 0, dy: 0, tx: 0, ty: 0,
                 struck: false, hurt: 9, strafe: rng() < 0.5 ? 1 : -1, ailments: {}, ward: 0, age: 0, thresholds: 0,
                 ...attackTimers(monsterStats[key].plan, rng), regular: beat,
                 ...(big ? {boss: true, rage: 0} : {}),
