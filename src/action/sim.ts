@@ -2120,12 +2120,20 @@ function startCollapse(arena: Arena, m: MonsterBody, w: WormState, kit: Record<s
             hazard(ar, mm, kit.rubble, {kind: 'line', x: center + gap / 2, y, x2: R, y2: y, radius: band, warn: 1});
         });
     };
-    if (w.collapse === 'bands') bands(0);
+    // Checkerboard: the floor drops in alternating squares, one colour then the other.
+    const size = 120, cols = Math.ceil((R - L) / size), rowsN = Math.ceil((B - T) / size);
+    const checker = (waves: number, every: number) => emit(arena, m, kit.rubble, waves, every, (ar, mm, wave) => {
+        for (let i = 0; i < cols; i++) for (let j = 0; j < rowsN; j++) {
+            if ((i + j + wave) % 2) continue;
+            hazard(ar, mm, kit.rubble, {kind: 'circle', x: L + (i + 0.5) * size, y: T + (j + 0.5) * size, radius: size * 0.47, warn: 1.1});
+        }
+    });
+    // The first dive: the bands and the checkerboard together (Chris).
+    if (w.collapse === 'bands') { bands(0); checker(5, 1.25); }
     else if (w.collapse === 'checker') {
-        // Checkerboard: the floor drops in alternating squares, one colour then the other, while
-        // walls of rubble slide in from both sides, each with a gap at its own height (the walls
-        // as first made, 20% slower). The last squares drop as the last walls cross the middle.
-        const size = 120, cols = Math.ceil((R - L) / size), rowsN = Math.ceil((B - T) / size);
+        // The checkerboard, while walls of rubble slide in from both sides, each with a gap at its
+        // own height (the walls as first made, 20% slower). The last squares drop as the last walls
+        // cross the middle.
         const speed = CHECKER_WALL_SPEED, life = (R - L) / speed, spacing = 28, gapH = 110;
         const lastWall = (CHECKER_WALLS - 1) * CHECKER_WALL_EVERY, waves = CHECKER_WAVES;
         const every = (lastWall + (R - L) / 2 / speed - 1.1) / (waves - 1);
@@ -2138,12 +2146,7 @@ function startCollapse(arena: Arena, m: MonsterBody, w: WormState, kit: Record<s
                 }
             }
         });
-        emit(arena, m, kit.rubble, waves, every, (ar, mm, wave) => {
-            for (let i = 0; i < cols; i++) for (let j = 0; j < rowsN; j++) {
-                if ((i + j + wave) % 2) continue;
-                hazard(ar, mm, kit.rubble, {kind: 'circle', x: L + (i + 0.5) * size, y: T + (j + 0.5) * size, radius: size * 0.47, warn: 1.1});
-            }
-        });
+        checker(waves, every);
     } else {
         // The drill: the middle of the room churns for a full warning (standing in it hurts), then
         // a drill turns out of it, reversing halfway, while the cave-in bands sweep the room again.
