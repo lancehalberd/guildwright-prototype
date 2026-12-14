@@ -2,7 +2,7 @@ import {FAME_STEP, FAME_STEPS, RAID_GOLD_RUNS, raidList, raidQuestKey, raids, ra
 import {encounterPower, quests} from '../data/quests';
 import {trophyGoldXp} from '../data/trophies';
 import {uniques} from '../data/uniques';
-import {addLog, isQuestCleared} from './state';
+import {addLog, isDebugMode, isQuestCleared} from './state';
 import {getCachedStats, invalidateStats} from './stats';
 import {emptyRunStats, ENTRANCE_SECONDS, getMonsterStats, pushCombat, runOutcome, startRest, type Rng} from './runner';
 import {rollUnique} from './uniques';
@@ -107,7 +107,8 @@ export function raidBlocked(state: GameState, key: string): string | null {
     const rs = state.raids?.[key];
     if (!raidUnlocked(state, key)) return 'Not unlocked yet';
     if (rs?.attempt) return 'An attempt is under way';
-    if (!raidReady(state, key)) return 'The boss is away';
+    // Debug mode skips the cooldown after a kill so a boss can be fought again at once.
+    if (!raidReady(state, key) && !isDebugMode()) return 'The boss is away';
     if (!rs?.party.length) return 'Add a hero to the party';
     // A run played by hand can't be dropped from here: it ends in its own room.
     const busy = state.adventurers.find(a => [...rs.party, ...rs.queue].includes(a.id) && a.activity.kind === 'rift');
@@ -122,6 +123,13 @@ export function raidBlocked(state: GameState, key: string): string | null {
     return null;
 }
 
+// Rift Walk worlds give every raid this many seconds more: its bosses dive, burrow and change
+// phase, and every blow has to be dodged by hand.
+export const RIFT_RAID_EXTRA_TIME = 2 * 60;
+export function raidTimeLimit(state: GameState, def: {timeLimit: number}): number {
+    return def.timeLimit + (state.riftWalk ? RIFT_RAID_EXTRA_TIME : 0);
+}
+
 // Starts an attempt with the roster: the boss at full life and the clock running.
 export function startRaid(state: GameState, key: string, rng: Rng = Math.random): string | null {
     const blocked = raidBlocked(state, key);
@@ -130,9 +138,10 @@ export function startRaid(state: GameState, key: string, rng: Rng = Math.random)
     const rs = raidState(state, key);
     const stats = raidBossStats(def);
     const boss: MonsterState = {key: def.boss, slot: 0, hp: stats.hp, maxHp: stats.hp, cooldown: (1 + rng()) / stats.attacksPerSecond};
-    const attempt: RaidAttempt = {startedAt: raidNow(state), endsAt: raidNow(state) + def.timeLimit, monsters: [boss], lineup: [def.boss], line: [], queue: [], down: [], joined: [], prior: {},
+    const attempt: RaidAttempt = {startedAt: raidNow(state), endsAt: raidNow(state) + raidTimeLimit(state, def), monsters: [boss], lineup: [def.boss], line: [], queue: [], down: [], joined: [], prior: {},
         next: def.abilities.map(a => a.first ?? a.every), clock: 0};
     rs.attempt = attempt;
+    delete rs.cooldownUntil;
     for (const id of [...rs.party, ...rs.queue]) {
         const hero = state.adventurers.find(a => a.id === id);
         if (hero) enterAttempt(state, def, attempt, hero);

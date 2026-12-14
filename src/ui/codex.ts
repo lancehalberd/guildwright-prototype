@@ -12,7 +12,7 @@ import {formatStats, statDefs} from '../data/stats';
 import {tierNames as trophyTiers, trophyBonusText, trophyList} from '../data/trophies';
 import {uniqueList, uniques} from '../data/uniques';
 import {classStatus, materialStatus, monsterHomes, monsterStatus, questStatus, raidStatus, uniqueStatus, type Discovery} from '../engine/codex';
-import {raidBossStats} from '../engine/raids';
+import {raidBossStats, raidTimeLimit} from '../engine/raids';
 import {getQuestProgress, isQuestUnlocked} from '../engine/state';
 import type {QuestDef, StatKey, Tier} from '../engine/types';
 import {h} from './dom';
@@ -138,7 +138,7 @@ function materialQuests(key: string): string[] {
 function entries(ctx: Ctx, section: CodexSection): Entry[] {
     const {state} = ctx;
     switch (section) {
-        case 'mechanics': return articles.map(a => ({id: `mechanics:${a.key}`, name: a.title, status: 'known', words: a.body.join(' ')}));
+        case 'mechanics': return articles.filter(a => !a.rift || state.riftWalk).map(a => ({id: `mechanics:${a.key}`, name: a.title, status: 'known', words: a.body.join(' ')}));
         case 'stats': return Object.values(statDefs).map(d => ({id: `stats:${d.key}`, name: cap(d.label), status: 'known', words: d.description}));
         case 'classes': return Object.values(classes).sort((a, b) => a.tier - b.tier || a.name.localeCompare(b.name)).map(c => ({
             id: `classes:${c.key}`, name: c.name, status: classStatus(state, c.key), hint: 'Appears among applicants', icon: () => classPair(c.key),
@@ -300,7 +300,7 @@ function renderEntry(ctx: Ctx, id: string, status: Discovery, hint?: string): No
             const poolEl = h('span', null); pool.forEach((p, i) => { if (i) poolEl.append(', '); poolEl.append(p); });
             return [
                 para(`${r.name}, ${r.title}.`),
-                facts([['Boss', codexLink(ctx, `monsters:${r.boss}`, monsters[r.boss].name)], ['Party', `${r.party} at a time`], ['Time limit', `${r.timeLimit / 60} minutes`],
+                facts([['Boss', codexLink(ctx, `monsters:${r.boss}`, monsters[r.boss].name)], ['Party', `${r.party} at a time`], ['Time limit', `${raidTimeLimit(ctx.state, r) / 60} minutes`],
                     ['Away after a kill', `${r.cooldown / 60} minutes`], ['Abilities', r.abilities.map(a => a.name).join(', ')], ['Uniques', r.pool.length ? poolEl : 'None'],
                     ['Record', rs ? `${Math.round((rs.best ?? 0) * 100)}% of its life · ${rs.kills ?? 0} kill${rs.kills === 1 ? '' : 's'}` : 'Not challenged']]),
                 h('div', {class: 'row'}, goButton('Open raid', () => { ctx.ui.panel = {kind: 'raid', key}; ctx.refresh(); })),

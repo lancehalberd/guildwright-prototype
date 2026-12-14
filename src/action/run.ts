@@ -24,7 +24,7 @@ import {heroRaid, raidBoss} from '../engine/raids';
 import {raidQuestKey} from '../data/raids';
 import {getCachedStats} from '../engine/stats';
 import type {Adventurer, GameState, PoolEntry, RaidHit, RewardBonuses, Tier} from '../engine/types';
-import {createArena, heroAilmentBonus, takeOverHero, wardCap, gapCenter, gapRect, type Gap, type Rect, heroStrikes, openGap, HERO_RADIUS, stepArena, TICK, type Arena, type ArenaInput, type ArenaOptions, type RuleStacks, type TestWeapon} from './sim';
+import {createArena, heroAilmentBonus, takeOverHero, wardCap, gapCenter, gapRect, type Gap, type Rect, heroStrikes, openGap, HERO_RADIUS, stepArena, WALL, TICK, type Arena, type ArenaInput, type ArenaOptions, type RuleStacks, type TestWeapon} from './sim';
 
 export interface Loot {
     material: string
@@ -44,6 +44,8 @@ export interface Bag {
     xp: number
     // A boss's or rite's legendary bag: picking it up wins that fight's reward.
     legendary?: Extra
+    // A raid kill's bag: what the kill paid (already in the save), shown as it's picked up.
+    lines?: string[]
 }
 
 export interface Haul {
@@ -75,6 +77,8 @@ export interface RiftRun {
     // saw it, so what the hero took off it goes to the attempt's shared boss.
     raid?: string
     raidHp?: number
+    // The raid's boss fell (see winRaid): seconds since, and whether its bag has been picked up.
+    raidWon?: {t: number, picked: boolean}
     // Erosion stacks the room's stats carry.
     erosion?: number
     // Practice loadout (never on a real run).
@@ -488,6 +492,26 @@ export function takeOverRaid(run: RiftRun, hero: Adventurer, fresh = false): boo
 
 // The room's boss carries the attempt's boss's life: what the hero took off since the last step goes
 // to the attempt, and what the rest of the line took comes back.
+// The raid's boss fell with its room up (whoever landed the blow): it dies where it stands, the
+// room's bullets go, and a boss bag drops there with what the kill paid (`lines`).
+export function winRaid(run: RiftRun, lines: string[]) {
+    if (run.raidWon) return;
+    const {arena} = run;
+    const body = arena.monsters.find(m => m.boss);
+    const at = body ? {x: body.x, y: body.y} : arena.lastKill ?? {x: arena.w / 2, y: arena.h / 2};
+    if (body) arena.events.push({kind: 'kill', x: body.x, y: body.y});
+    arena.monsters = [];
+    arena.bullets = []; arena.hazards = []; arena.emitters = [];
+    arena.flashes.push({kind: 'burst', x: at.x, y: at.y, radius: 150, color: '#ffe066', t: 0.9, max: 0.9});
+    arena.result = 'won';
+    run.raidHp = 0;
+    // The bag sits inside the walls, clear of the hero.
+    const x = Math.max(WALL + 30, Math.min(arena.w - WALL - 30, at.x)), y = Math.max(WALL + 30, Math.min(arena.h - WALL - 30, at.y));
+    run.bags.push({x, y, tier: 'M', loot: [], gold: 0, xp: 0, lines});
+    run.dropped.push({tier: 'M', premium: false});
+    run.raidWon = {t: 0, picked: false};
+}
+
 function syncRaidBoss(run: RiftRun) {
     const member = heroRaid(run.state, run.hero.id);
     const boss = member && raidBoss(member.attempt, member.def);
@@ -507,7 +531,8 @@ function raidStrike(run: RiftRun, hit: RaidHit) {
     const {arena} = run;
     const body = arena.monsters.find(m => m.boss);
     const base = body && arena.monsterStats[body.key]?.plan.regular[0];
-    if (!body || !base) return;
+    // Gloamjaw's burrowing is the room's own fight (sim.ts tickWorm), not strikes on the hero.
+    if (!body || !base || body.key === 'gloamjaw') return;
     const attack = {...base, name: hit.name, spell: !!hit.spell, types: hit.type ? {[hit.type]: 1} : base.types, applies: hit.applies, turnDamage: base.turnDamage * hit.damage};
     arena.hazards.push({kind: 'circle', x: arena.hero.x, y: arena.hero.y, x2: arena.hero.x, y2: arena.hero.y, radius: 80, warn: 1, maxWarn: 1, linger: 0, tick: 0,
         damage: base.turnDamage * hit.damage, attack, from: body.id});
@@ -516,6 +541,15 @@ function raidStrike(run: RiftRun, hit: RaidHit) {
 
 function stepRaid(run: RiftRun, input: ArenaInput, dt: number) {
     const {state, hero, arena} = run;
+    // Won: the room falls quiet and the hero can walk to the boss's bag.
+    if (run.raidWon) {
+        run.raidWon.t += dt;
+        stepArena(arena, input, dt);
+        arena.kills = [];
+        for (const b of run.bags) if (Math.hypot(b.x - arena.hero.x, b.y - arena.hero.y) < BAG_RADIUS + HERO_RADIUS + 6) pickUp(run, b);
+        run.bags = run.bags.filter(b => b.lines);
+        return;
+    }
     const member = heroRaid(state, hero.id);
     // The attempt ended (a kill, the time limit, a retreat) or the hero left its line.
     if (!member || member.def.key !== run.raid || !member.attempt.line.includes(hero.id) || hero.activity.kind !== 'fighting') {
@@ -573,9 +607,26 @@ function noteLowest(run: RiftRun) {
     if (arena.rec && arena.result !== 'won') arena.rec.lowestHp = Math.min(arena.rec.lowestHp, Math.max(0, arena.hero.hp) / Math.max(1, arena.stats.maxHealth));
 }
 
+// Gear changed mid-room (a weapon swapped, a ring taken off): the hero in the room picks up the new
+// stats and attack pattern at once. Life and ward only shrink to fit: swapping gear never heals.
+function syncGear(run: RiftRun) {
+    if (!run.real) return;
+    const {arena, state} = run;
+    const hero = state.adventurers.find(a => a.id === arena.heroId) ?? run.hero;
+    const fresh = getCachedStats(state, hero);
+    if (fresh === arena.baseStats) return;
+    arena.baseStats = fresh;
+    arena.stats = corrode(fresh, run.stacks.corrosion);
+    arena.strikes = heroStrikes(state, hero, fresh);
+    arena.ailmentBonus = heroAilmentBonus(fresh);
+    arena.hero.hp = Math.min(arena.stats.maxHealth, arena.hero.hp);
+    arena.hero.ward = Math.min(wardCap(arena.stats), arena.hero.ward);
+}
+
 export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
     if (run.result !== 'running') return;
     bindRecap(run);
+    syncGear(run);
     if (run.raid) { stepRaid(run, input, dt); return; }
     const {arena} = run;
     const wasFighting = arena.result === 'fighting';
@@ -604,7 +655,7 @@ export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
     // Bags can be picked up mid-fight.
     const {hero} = arena;
     for (const b of run.bags) if (Math.hypot(b.x - hero.x, b.y - hero.y) < BAG_RADIUS + HERO_RADIUS + 6) pickUp(run, b);
-    run.bags = run.bags.filter(b => b.loot.length || b.gold || b.xp || b.legendary);
+    run.bags = run.bags.filter(b => b.loot.length || b.gold || b.xp || b.legendary || b.lines);
     if (arena.result !== 'won') return;
     if (!run.door) {
         const at = arena.lastKill ?? {x: arena.w / 2, y: arena.h / 2};
@@ -640,6 +691,13 @@ function doorZone(g: Gap, w: number, h: number): Rect {
 }
 
 function pickUp(run: RiftRun, b: RiftRun['bags'][number]) {
+    if (b.lines) {
+        run.picked.push(b.tier);
+        run.notes.push(...b.lines);
+        b.lines = undefined;
+        if (run.raidWon) run.raidWon.picked = true;
+        return;
+    }
     if (b.legendary) { run.picked.push('M'); winExtra(run, b.legendary); b.legendary = undefined; return; }
     earn(run, b);
     run.picked.push(b.tier);
@@ -664,13 +722,15 @@ export function lootAll(run: RiftRun) {
     run.bags = [];
 }
 
-// Debug mode: straight into another of the quest's rooms (any bags left are looted), life as it is.
+// Debug mode: straight into another of the quest's rooms (any bags left are looted), with full life and ward.
 export function jumpToRoom(run: RiftRun, room: number) {
     if (run.result !== 'running') return;
     lootAll(run);
     run.room = Math.max(0, Math.min(quests[run.questKey].encounters.length - 1, room));
     run.extras = [];
-    enterRoom(run, null, run.arena.hero.hp);
+    enterRoom(run, null, Infinity);
+    run.arena.hero.hp = run.arena.stats.maxHealth;
+    run.arena.hero.ward = run.arena.stats.maxWard;
     run.notes.push(`Room ${run.room + 1}`);
 }
 

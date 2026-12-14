@@ -2,7 +2,7 @@ import './style.css';
 import {getMusicVolume, getSfxVolume, isMusicOn, isMuted, isSfxOn, setMusicOn, setMusicScene, setMusicVolume, setMuted, setSfxOn, setSfxVolume, startMusic} from './ui/music';
 import {isPremium, materialOrder, premiumBonus, requireMaterial} from './data/materials';
 import {applyWorld, restartWorld, switchWorld, worldGateShown, worldIndex, type NewWorldOptions} from './engine/worlds';
-import {setRunLauncher, setWorldRestarter, setWorldSwitcher} from './ui/panels';
+import {setRunLauncher, showItemCard, setWorldRestarter, setWorldSwitcher} from './ui/panels';
 import {createRaidRun, resumeRun, startQuestRun} from './action/run';
 import {classes, endlessKey, questHiddenOnMap, questOrder, questShape, quests, unlockKeys, unlockMet, unlockQuestNames} from './data/quests';
 import {devDrop, devPremiumDrop, getAutoRecoverBudget, getRecoverCost, recoverInstantly, drainCombatEvents, drainPortalEvents, pendingExtraFight, drainContractEvents, drainDropEvents, hasPendingCombatEvents, setLeaveGate, tick, TICK_SECONDS} from './engine/runner';
@@ -32,7 +32,7 @@ import {installTextures} from './ui/textures';
 import {guildHallSizes} from './ui/guildSizes';
 import {decoUrl, GROUND, mapGroundUrl, MOUNTAINS, BUSHES, ROCKS, SEA_X, siteArtUrl, SMALL, TREES} from './ui/mapArt';
 import {openCodex} from './ui/codex';
-import {arenaBossRoom, arenaOpen, arenaPlaying, pauseArena, arenaRaid, arenaRun, arenaRunOpen, arenaTakeOver, arenaWatch, dropArena, openArena, setArenaShown, setShowHitboxes, showHitboxes} from './ui/arena';
+import {arenaBossRoom, arenaOpen, arenaRaidVictory, arenaPlaying, pauseArena, arenaRaid, arenaRun, arenaRunOpen, arenaTakeOver, arenaWatch, dropArena, openArena, setArenaShown, setShowHitboxes, showHitboxes} from './ui/arena';
 import {revealCodex, syncCodex} from './engine/codex';
 import {activityText, clearFlag, currentRoom, heroCleared, clock, contractsOpen, selectHero, openGuildSection, renderBenchCompare, renderBenchPanel, renderGearPanel, renderPanel, renderPickerPanel, renderRecapPanel, renderRunPanel, renderRunStrip, renderStarterPick, type Ctx, type UiState} from './ui/panels';
 
@@ -464,7 +464,7 @@ function devMenu(): HTMLElement {
             showToast(hideDropToasts ? 'Item drop toasts are hidden' : 'Item drop toasts are back');
         }}, hideDropToasts ? 'Show item drop toasts' : 'Hide item drop toasts'),
         h('strong', null, 'Testing tools'),
-        h('button', {class: 'btn', 'aria-pressed': String(isDebugMode()), title: 'Debug mode: guild upgrades ignore fame and cost no gold, and in Rift Walk any encounter on the run strip can be clicked to jump straight to it', onclick: () => {
+        h('button', {class: 'btn', 'aria-pressed': String(isDebugMode()), title: 'Debug mode: guild upgrades ignore fame and cost no gold, in Rift Walk any encounter on the run strip can be clicked to jump straight to it, and clicking a hero recovering in a raid heals them in full, and raid bosses can be challenged again right after a kill', onclick: () => {
             setDebugMode(!isDebugMode());
             try { localStorage.setItem('gw-debug', isDebugMode() ? '1' : '0'); } catch { /* private mode */ }
             renderAll();
@@ -594,6 +594,14 @@ function heroBar(): HTMLElement {
         const el = h('button', {
             class: 'herocard',
             onclick: () => {
+                // Debug mode: a hero recovering in a raid is healed in full and back in the queue at once.
+                if (isDebugMode() && hero.activity.kind === 'resting' && heroRaid(state, hero.id)) {
+                    hero.hp = getCachedStats(state, hero).maxHealth;
+                    hero.activity.remaining = 0;
+                    showToast(`${hero.name} is fully healed (debug)`);
+                    renderAll();
+                    return;
+                }
                 // In the battle view a card switches the battle to that hero, or back to the map when
                 // they aren't on a quest.
                 if (ui.view === 'battle' && !onQuest(hero)) ui.view = 'map';
@@ -1387,7 +1395,8 @@ function updateMap() {
         el.hidden = !unlocked && !layoutEdit && !showFuture;
         const attempt = state.raids?.[r.key]?.attempt;
         const boss = attempt && raidBoss(attempt, r);
-        const ready = raidReady(state, r.key);
+        // Debug mode skips a defeated boss's cooldown, so its site stays open.
+        const ready = raidReady(state, r.key) || unlocked && isDebugMode();
         el.classList.toggle('locked', !unlocked || !ready && !attempt);
         el.classList.toggle('fighting', !!attempt);
         el.classList.toggle('open', ui.panel?.kind === 'raid' && ui.panel.key === r.key);
@@ -1665,8 +1674,22 @@ function stepFinale() {
     combatView.raidVictory(t, {name: def.name, slot: f.attempt.monsters[0]?.slot ?? 0, lines, leaving: t >= VICTORY_END_AT - 400});
     if (f.e.first && !f.storied && t >= VICTORY_STORY_AT) { f.storied = true; renderDialog(); }
 }
-// The first kill's story waits for its moment in the victory.
+// Rift Walk: the kill came with the raid's room up, so the room plays the victory.
+function roomVictory(e: RaidEvent): boolean {
+    if (arenaRaid() !== e.raid) return false;
+    const def = raids[e.raid];
+    const a = e.snapshot;
+    const ids = a ? [...a.line, ...a.queue, ...a.down] : [];
+    const hand = arenaRun()?.hero.id;
+    return arenaRaidVictory({raid: e.raid, name: def.name,
+        lines: [`+${shortNumber(e.gold ?? 0)} gold`, e.fame ? `+${shortNumber(e.fame)} fame` : '', e.item ? e.item.name : ''].filter(Boolean),
+        others: state.adventurers.filter(h => ids.includes(h.id) && h.id !== hand).map(h => h.name),
+        seeRaid: () => openPanel({kind: 'raid', key: e.raid}),
+        item: e.item ? {name: e.item.name, show: () => showItemCard(ctx, e.item!)} : undefined});
+}
+// The first kill's story waits for its moment in the victory (in Rift Walk, until its room closes).
 function victoryStoryReady(key: string): boolean {
+    if (arenaRaid() === key) return false;
     const f = raidFinale;
     return !f || f.e.raid !== key || performance.now() - f.start >= VICTORY_STORY_AT;
 }
@@ -2550,7 +2573,9 @@ const dialogs: DialogDef[] = [
     // Raid bosses: when each first appears on the map, and its first kill.
     ...raidList.flatMap((r): DialogDef[] => [
         {key: `raid:${r.key}`, story: true, title: r.story.appear.title, button: 'To the raid', text: () => r.story.appear.text,
-            when: () => storyReady() && raidUnlocked(state, r.key), ready: () => dueFor(`raid:${r.key}`, STORY_DELAY_MS),
+            when: () => storyReady() && raidUnlocked(state, r.key),
+            // Not over a raid's room (a kill that opens the next raid waits for its victory to close).
+            ready: () => !arenaRaid() && dueFor(`raid:${r.key}`, STORY_DELAY_MS),
             onClose: () => openPanel({kind: 'raid', key: r.key})},
         {key: `raidclear:${r.key}`, story: true, title: r.story.clear.title, button: 'Onward', text: () => r.story.clear.text,
             when: () => storyReady() && (state.raids?.[r.key]?.kills ?? 0) > 0, ready: () => victoryStoryReady(r.key)},
@@ -2887,7 +2912,7 @@ function frameStep(now: number) {
     }
     for (const e of drainRaidEvents()) {
         const r = raids[e.raid];
-        if (e.kind === 'kill' && !startFinale(e)) showToast(`${r.name} is defeated! +${shortNumber(e.gold ?? 0)} gold${e.fame ? `, +${e.fame} fame` : ''}${e.item ? `. It dropped ${e.item.name}` : ""}. Tap to see the raid.`, 9000, () => openPanel({kind: 'raid', key: e.raid}));
+        if (e.kind === 'kill' && !startFinale(e) && !roomVictory(e)) showToast(`${r.name} is defeated! +${shortNumber(e.gold ?? 0)} gold${e.fame ? `, +${e.fame} fame` : ''}${e.item ? `. It dropped ${e.item.name}` : ""}. Tap to see the raid.`, 9000, () => openPanel({kind: 'raid', key: e.raid}));
         if (e.kind === 'timeout') showToast(`Time ran out against ${r.name}. It recovers, and the heroes head back to their quests.`, 7000, () => openPanel({kind: 'raid', key: e.raid}));
         if (e.kind === 'fame') showToast(`New record against ${r.name}: +${e.fame} fame`, 4000);
     }
