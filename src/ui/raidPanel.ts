@@ -4,7 +4,7 @@ import {monsters} from '../data/quests';
 import {formatStat, formatStatValue, statDefs} from '../data/stats';
 import {itemTypes} from '../data/items';
 import {abandonRaid, heroRaid, heroRoster, raidBlocked, raidBoss, raidBossStats, raidGold, raidReady, raidSecondsAway, raidSecondsLeft, raidState, raidTimeLimit, uniqueFound, raidUnlocked, setRaidRoster, startRaid} from '../engine/raids';
-import {levelForPower} from '../engine/state';
+import {isDebugMode, levelForPower} from '../engine/state';
 import {ruleInfo} from '../engine/rules';
 import {getCachedStats} from '../engine/stats';
 import {classIcon, craftedArt} from './icons';
@@ -55,10 +55,11 @@ export function raidPanel(ctx: RaidCtx, key: string, shell: (title: string, subt
     const rs = raidState(state, key);
     const attempt = rs.attempt;
     const unlocked = raidUnlocked(state, key);
-    const ready = raidReady(state, key);
+    // Debug mode: a defeated boss can be challenged again without waiting out its cooldown.
+    const ready = raidReady(state, key) || unlocked && isDebugMode();
     const boss = attempt ? raidBoss(attempt, def) : undefined;
     const bossStats = raidBossStats(def);
-    const subtitle = !unlocked ? 'Not unlocked yet' : attempt ? `Under way · ${clock(raidSecondsLeft(state, key))} left` : ready ? `${def.title} · party of ${def.party}` : `Defeated · back in ${clock(raidSecondsAway(state, key))}`;
+    const subtitle = !unlocked ? 'Not unlocked yet' : attempt ? `Under way · ${clock(raidSecondsLeft(state, key))} left` : ready && raidReady(state, key) ? `${def.title} · party of ${def.party}` : ready ? `Debug: cooldown skipped · back in ${clock(raidSecondsAway(state, key))}` : `Defeated · back in ${clock(raidSecondsAway(state, key))}`;
     const roster = [...rs.party, ...rs.queue];
     const heroOf = (id: string) => state.adventurers.find(a => a.id === id);
     const move = (id: string, dir: -1 | 1) => {

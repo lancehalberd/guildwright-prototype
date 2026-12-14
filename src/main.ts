@@ -464,7 +464,7 @@ function devMenu(): HTMLElement {
             showToast(hideDropToasts ? 'Item drop toasts are hidden' : 'Item drop toasts are back');
         }}, hideDropToasts ? 'Show item drop toasts' : 'Hide item drop toasts'),
         h('strong', null, 'Testing tools'),
-        h('button', {class: 'btn', 'aria-pressed': String(isDebugMode()), title: 'Debug mode: guild upgrades ignore fame and cost no gold, in Rift Walk any encounter on the run strip can be clicked to jump straight to it, and clicking a hero recovering in a raid heals them in full', onclick: () => {
+        h('button', {class: 'btn', 'aria-pressed': String(isDebugMode()), title: 'Debug mode: guild upgrades ignore fame and cost no gold, in Rift Walk any encounter on the run strip can be clicked to jump straight to it, and clicking a hero recovering in a raid heals them in full, and raid bosses can be challenged again right after a kill', onclick: () => {
             setDebugMode(!isDebugMode());
             try { localStorage.setItem('gw-debug', isDebugMode() ? '1' : '0'); } catch { /* private mode */ }
             renderAll();
@@ -1395,7 +1395,8 @@ function updateMap() {
         el.hidden = !unlocked && !layoutEdit && !showFuture;
         const attempt = state.raids?.[r.key]?.attempt;
         const boss = attempt && raidBoss(attempt, r);
-        const ready = raidReady(state, r.key);
+        // Debug mode skips a defeated boss's cooldown, so its site stays open.
+        const ready = raidReady(state, r.key) || unlocked && isDebugMode();
         el.classList.toggle('locked', !unlocked || !ready && !attempt);
         el.classList.toggle('fighting', !!attempt);
         el.classList.toggle('open', ui.panel?.kind === 'raid' && ui.panel.key === r.key);
