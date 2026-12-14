@@ -12,7 +12,7 @@ import {isSfxOn, setSfxOn, sfxGain} from './music';
 import {monsters, quests} from '../data/quests';
 import {drainArenaEvents, WORM_TRAIL_LEAD, GAP, gapCenter, gapRect, ROOM_SIZE, WALL, HERO_RADIUS, nearestMonster, TEST_WEAPONS, TICK, type Arena, type ArenaInput, type Bullet, type Shot, type TestWeapon} from '../action/sim';
 import {raidSecondsLeft, setRaidHand, setRaidLive} from '../engine/raids';
-import {abandonRun, BAG_RADIUS, raidFighters, takeOverRaid, canRunForReal, createRun, drainRunLoot, drainRunNotes, EXTRA_NAME, jumpToRoom, stepRun, type Haul, type RiftRun} from '../action/run';
+import {abandonRun, BAG_RADIUS, lootAll, winRaid, raidFighters, takeOverRaid, canRunForReal, createRun, drainRunLoot, drainRunNotes, EXTRA_NAME, jumpToRoom, stepRun, type Haul, type RiftRun} from '../action/run';
 import {erosionFactor, ruleInfo} from '../engine/rules';
 import {challengeKeys, getAutoRecoverBudget, getRecoverCost, recoverInstantly} from '../engine/runner';
 import {getActiveModifiers, isDebugMode} from '../engine/state';
@@ -290,6 +290,11 @@ let raidTakeOver: ((id: string) => boolean) | null = null;
 let raidWatch: ((id: string | null) => void) | null = null;
 export const arenaTakeOver = (id: string) => raidTakeOver?.(id) ?? false;
 export const arenaWatch = (id: string | null) => raidWatch?.(id);
+// The raid's boss fell with its room up: the room plays the victory (death, bag, end screen) and
+// says true, so the guild skips its toast. `seeRaid` opens the raid's panel.
+export interface RaidVictory {raid: string, name: string, lines: string[], others: string[], seeRaid: () => void}
+let raidVictory: ((v: RaidVictory) => boolean) | null = null;
+export const arenaRaidVictory = (v: RaidVictory) => raidVictory?.(v) ?? false;
 // A room is being fought right now: shown, running, not paused or held. Toasts stay out of its way.
 let live = false;
 export const arenaPlaying = () => !!open && live;
@@ -536,13 +541,14 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         const life = boss ? Math.max(0, boss.hp) / boss.maxHp : 0;
         const a = state.raids?.[run.raid!]?.attempt;
         const watch = watchText();
-        const key = [Math.floor(life * 1000), left, run.erosion, a?.line.length, a?.queue.length, a?.down.length, watch, run.result].join('|');
+        const key = [Math.floor(life * 1000), left, run.erosion, a?.line.length, a?.queue.length, a?.down.length, watch, run.result, !!won].join('|');
         if (key === stripKey && !force) return;
         stripKey = key;
         track.hidden = true;
         rulesEl.hidden = true;
         detailsBtn.hidden = true;
         detailsEl.hidden = true;
+        if (won) { gainsEl.textContent = `${won.v.name} defeated · ${won.v.lines.join(' · ')}`; return; }
         gainsEl.textContent = `${(life * 100).toFixed(1)}% life left · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left`
             + (run.erosion ? ` · Erosion ${run.erosion} (-${Math.round(100 * (1 - erosionFactor(run.erosion)))}% defenses)` : '')
             + (a ? ` · ${Math.max(0, a.line.length - 1)} beside you, ${a.queue.length} waiting, ${a.down.length} recovering` : '')
@@ -613,7 +619,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         const k = event.key.toLowerCase();
         if (event.type === 'keydown') {
             // Escape leaves practice; on a real run it only pauses, so a run is never lost to one key.
-            if (k === 'escape') { if (fixed && (run.result === 'running' || run.raid)) { if (!paused) togglePause(); } else close(); return; }
+            if (k === 'escape') { if (fixed && (run.result === 'running' || run.raid) && !won) { if (!paused) togglePause(); } else close(); return; }
             if (k === ' ') { event.preventDefault(); if (!event.repeat) { autoFire = !autoFire; syncBar(); } return; }
             if (k === 'p') { if (!event.repeat) togglePause(); return; }
             if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) { event.preventDefault(); keys.add(k); }
@@ -1187,6 +1193,27 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         syncRecover();
         endBox.hidden = false;
     }
+    // A raid won by hand: the kill, what it paid, the fight's recap, and who else fought in it.
+    function showRaidEnd() {
+        if (!won) return;
+        won.shown = true;
+        const {v} = won;
+        const mins = Math.floor(run.clock / 60), secs = Math.round(run.clock % 60);
+        const t = runTally ? addTally(runTally, arena.tally) : arena.tally;
+        const pct = (n: number, d: number) => d ? `${Math.round(100 * n / d)}%` : '-';
+        endBox.replaceChildren(h('div', null,
+            h('h2', null, `${v.name} defeated`),
+            h('p', null, `${mins}:${String(secs).padStart(2, '0')} of fighting by hand`),
+            h('p', null, `Rewards: ${v.lines.join(' · ')}`),
+            v.others.length ? h('p', null, `Also in the fight: ${v.others.join(', ')}`) : null,
+            h('p', null, `${hero.name}'s recap: ${t.hits} hits of ${t.shots} shots (${pct(t.hits, t.shots)}) · ${t.crits} crits · hit by ${t.bulletsTaken} of ${t.bulletsFired} bullets (${pct(t.bulletsTaken, t.bulletsFired)}) · dodged ${t.dodged} · blocked ${t.blocked}`),
+            h('div', {class: 'abar'},
+                h('button', {onclick: () => { close(); v.seeRaid(); }}, 'See the raid'),
+                h('button', {onclick: () => close()}, 'Close'),
+            ),
+        ));
+        endBox.hidden = false;
+    }
     // A purchase is saved at once, as the guild's own buttons do.
     const saveNow = () => onClose?.();
 
@@ -1227,7 +1254,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             // Each bag's contents, a line per material with its icon, stacked up from the hero.
             for (const bag of drainRunLoot(run)) bag.forEach((l, i) => floaters.push({x: arena.hero.x, y: arena.hero.y - 40 - i * 18,
                 text: `+${l.amount} ${requireMaterial(l.material).name}`, color: '#d3f9d8', size: 13, life: 1.8, max: 1.8, icon: matImg(l.material)}));
-            for (const note of drainRunNotes(run)) if (!note.startsWith('Room')) floaters.push({x: arena.hero.x, y: arena.hero.y - 40, text: note, color: note.startsWith('Level') ? '#ffd43b' : '#d3f9d8', size: 13, life: 1.6, max: 1.6});
+            for (const [i, note] of drainRunNotes(run).filter(n => !n.startsWith('Room')).entries()) floaters.push({x: arena.hero.x, y: arena.hero.y - 40 - i * 18, text: note, color: note.startsWith('Level') ? '#ffd43b' : '#d3f9d8', size: 13, life: 1.6, max: 1.6});
             if (banner && (banner.life -= dt) <= 0) banner = null;
             addFloaters();
             for (const f of floaters) f.life -= dt;
@@ -1237,6 +1264,12 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             // A clear goes straight back to the guild; a defeat or a return shows the end box. A
             // raid's room stays up through a defeat: the next hero in the line takes it over.
             if (wasRunning && run.result === 'cleared') { close(); return; }
+            // A raid won: the end screen once the bag is picked up (and its contents read), or soon anyway.
+            if (won && !won.shown) {
+                won.t += dt;
+                if (won.picked === undefined && !run.bags.some(b => b.lines)) won.picked = won.t;
+                if (won.picked !== undefined && won.t - won.picked >= 1.4 || won.t >= 6) showRaidEnd();
+            }
             if (wasRunning && run.raid && run.result === 'lost') banner = {text: `${hero.name} is down`, life: 2};
             else if (wasRunning && run.result !== 'running' && !run.raid) showEnd();
         }
@@ -1253,6 +1286,8 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     // closes only when the attempt ends. False when it closed.
     function syncRaid(): boolean {
         const attempt = state.raids?.[run.raid!]?.attempt;
+        // Won: the room stays up for the victory until the player closes it.
+        if (won) { setRaidLive(null); setRaidHand(null); return true; }
         if (!attempt) { close(); return false; }
         if (run.result !== 'running') {
             const next = raidFighters(state, attempt)[0];
@@ -1276,6 +1311,8 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     }
     // A hero waiting or recovering in the raid, selected: named over the room, which plays on as it was.
     let watching: string | null = null;
+    // The raid's victory: seconds since the kill, and whether its end screen is up.
+    let won: {v: RaidVictory, t: number, shown: boolean, picked?: number} | null = null;
     if (fixed?.raid) {
         raidTakeOver = id => {
             const next = state.adventurers.find(a => a.id === id);
@@ -1284,6 +1321,16 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             return true;
         };
         raidWatch = id => { watching = id === hero.id ? null : id; };
+        raidVictory = v => {
+            if (v.raid !== run.raid || won) return false;
+            won = {v, t: 0, shown: false};
+            winRaid(run, v.lines);
+            banner = {text: `${v.name} is defeated!`, life: 3};
+            shake = Math.max(shake, 0.6); shakeMag = Math.max(shakeMag, 10);
+            // A hero already down can't walk to the bag: it opens for them.
+            if (run.result !== 'running') lootAll(run);
+            return true;
+        };
     }
     const ordinal = (n: number) => `${n}${n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : n % 10 === 1 && n % 100 !== 11 ? 'st' : 'th'}`;
     function watchText(): string {
@@ -1318,7 +1365,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         if (!open) return;
         open = null; live = false; pauseRoom = null;
         runOpen = false; shown = true; runHero = null;
-        if (run.raid) { setRaidHand(null); setRaidLive(null); raidTakeOver = null; raidWatch = null; }
+        if (run.raid) { setRaidHand(null); setRaidLive(null); raidTakeOver = null; raidWatch = null; raidVictory = null; }
         runRaid = undefined;
         cancelAnimationFrame(frame);
         window.removeEventListener('keydown', onKey, true);

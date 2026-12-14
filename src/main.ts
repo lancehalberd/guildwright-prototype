@@ -32,7 +32,7 @@ import {installTextures} from './ui/textures';
 import {guildHallSizes} from './ui/guildSizes';
 import {decoUrl, GROUND, mapGroundUrl, MOUNTAINS, BUSHES, ROCKS, SEA_X, siteArtUrl, SMALL, TREES} from './ui/mapArt';
 import {openCodex} from './ui/codex';
-import {arenaBossRoom, arenaOpen, arenaPlaying, pauseArena, arenaRaid, arenaRun, arenaRunOpen, arenaTakeOver, arenaWatch, dropArena, openArena, setArenaShown, setShowHitboxes, showHitboxes} from './ui/arena';
+import {arenaBossRoom, arenaOpen, arenaRaidVictory, arenaPlaying, pauseArena, arenaRaid, arenaRun, arenaRunOpen, arenaTakeOver, arenaWatch, dropArena, openArena, setArenaShown, setShowHitboxes, showHitboxes} from './ui/arena';
 import {revealCodex, syncCodex} from './engine/codex';
 import {activityText, clearFlag, currentRoom, heroCleared, clock, contractsOpen, selectHero, openGuildSection, renderBenchCompare, renderBenchPanel, renderGearPanel, renderPanel, renderPickerPanel, renderRecapPanel, renderRunPanel, renderRunStrip, renderStarterPick, type Ctx, type UiState} from './ui/panels';
 
@@ -1674,8 +1674,21 @@ function stepFinale() {
     combatView.raidVictory(t, {name: def.name, slot: f.attempt.monsters[0]?.slot ?? 0, lines, leaving: t >= VICTORY_END_AT - 400});
     if (f.e.first && !f.storied && t >= VICTORY_STORY_AT) { f.storied = true; renderDialog(); }
 }
-// The first kill's story waits for its moment in the victory.
+// Rift Walk: the kill came with the raid's room up, so the room plays the victory.
+function roomVictory(e: RaidEvent): boolean {
+    if (arenaRaid() !== e.raid) return false;
+    const def = raids[e.raid];
+    const a = e.snapshot;
+    const ids = a ? [...a.line, ...a.queue, ...a.down] : [];
+    const hand = arenaRun()?.hero.id;
+    return arenaRaidVictory({raid: e.raid, name: def.name,
+        lines: [`+${shortNumber(e.gold ?? 0)} gold`, e.fame ? `+${shortNumber(e.fame)} fame` : '', e.item ? e.item.name : ''].filter(Boolean),
+        others: state.adventurers.filter(h => ids.includes(h.id) && h.id !== hand).map(h => h.name),
+        seeRaid: () => openPanel({kind: 'raid', key: e.raid})});
+}
+// The first kill's story waits for its moment in the victory (in Rift Walk, until its room closes).
 function victoryStoryReady(key: string): boolean {
+    if (arenaRaid() === key) return false;
     const f = raidFinale;
     return !f || f.e.raid !== key || performance.now() - f.start >= VICTORY_STORY_AT;
 }
@@ -2559,7 +2572,9 @@ const dialogs: DialogDef[] = [
     // Raid bosses: when each first appears on the map, and its first kill.
     ...raidList.flatMap((r): DialogDef[] => [
         {key: `raid:${r.key}`, story: true, title: r.story.appear.title, button: 'To the raid', text: () => r.story.appear.text,
-            when: () => storyReady() && raidUnlocked(state, r.key), ready: () => dueFor(`raid:${r.key}`, STORY_DELAY_MS),
+            when: () => storyReady() && raidUnlocked(state, r.key),
+            // Not over a raid's room (a kill that opens the next raid waits for its victory to close).
+            ready: () => !arenaRaid() && dueFor(`raid:${r.key}`, STORY_DELAY_MS),
             onClose: () => openPanel({kind: 'raid', key: r.key})},
         {key: `raidclear:${r.key}`, story: true, title: r.story.clear.title, button: 'Onward', text: () => r.story.clear.text,
             when: () => storyReady() && (state.raids?.[r.key]?.kills ?? 0) > 0, ready: () => victoryStoryReady(r.key)},
@@ -2896,7 +2911,7 @@ function frameStep(now: number) {
     }
     for (const e of drainRaidEvents()) {
         const r = raids[e.raid];
-        if (e.kind === 'kill' && !startFinale(e)) showToast(`${r.name} is defeated! +${shortNumber(e.gold ?? 0)} gold${e.fame ? `, +${e.fame} fame` : ''}${e.item ? `. It dropped ${e.item.name}` : ""}. Tap to see the raid.`, 9000, () => openPanel({kind: 'raid', key: e.raid}));
+        if (e.kind === 'kill' && !startFinale(e) && !roomVictory(e)) showToast(`${r.name} is defeated! +${shortNumber(e.gold ?? 0)} gold${e.fame ? `, +${e.fame} fame` : ''}${e.item ? `. It dropped ${e.item.name}` : ""}. Tap to see the raid.`, 9000, () => openPanel({kind: 'raid', key: e.raid}));
         if (e.kind === 'timeout') showToast(`Time ran out against ${r.name}. It recovers, and the heroes head back to their quests.`, 7000, () => openPanel({kind: 'raid', key: e.raid}));
         if (e.kind === 'fame') showToast(`New record against ${r.name}: +${e.fame} fame`, 4000);
     }
