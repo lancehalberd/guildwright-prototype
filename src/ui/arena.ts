@@ -10,7 +10,7 @@
 // nearest monster and fires on their own.
 import {isSfxOn, setSfxOn, sfxGain} from './music';
 import {monsters, quests} from '../data/quests';
-import {drainArenaEvents, WORM_TRAIL_LEAD, GAP, gapCenter, gapRect, ROOM_SIZE, WALL, HERO_RADIUS, nearestMonster, TEST_WEAPONS, TICK, type Arena, type ArenaInput, type Bullet, type Shot, type TestWeapon} from '../action/sim';
+import {drainArenaEvents, ROOM_EXPOSED_MAX, wardCap, WORM_TRAIL_LEAD, GAP, gapCenter, gapRect, ROOM_SIZE, WALL, HERO_RADIUS, nearestMonster, TEST_WEAPONS, TICK, type Arena, type ArenaInput, type Bullet, type Shot, type TestWeapon} from '../action/sim';
 import {raidSecondsLeft, setRaidHand, setRaidLive} from '../engine/raids';
 import {abandonRun, BAG_RADIUS, lootAll, winRaid, raidFighters, takeOverRaid, canRunForReal, createRun, drainRunLoot, drainRunNotes, EXTRA_NAME, jumpToRoom, stepRun, type Haul, type RiftRun} from '../action/run';
 import {erosionFactor, ruleInfo} from '../engine/rules';
@@ -1012,20 +1012,23 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             ctx.lineWidth = 2;
             ctx.beginPath(); ctx.arc(hb.x, hb.y, 26, hb.aim - 0.25, hb.aim + 0.25); ctx.stroke();
             // Winded: an amber arc filling clockwise from the top as recovery is held back. Exposed: a
-            // red pip under the feet for each stack.
+            // red ring around the hero that grows thicker and stronger with its stacks.
             const fx = arena.fx;
+            if (fx?.exposure) {
+                const k = Math.min(1, fx.exposure / ROOM_EXPOSED_MAX);
+                ctx.strokeStyle = `rgba(255,70,70,${0.3 + 0.6 * k})`; ctx.lineWidth = 1.5 + 3.5 * k;
+                ctx.beginPath(); ctx.arc(hb.x, hb.y - 6, 24, 0, Math.PI * 2); ctx.stroke();
+            }
             if (fx && fx.winded > 0.01) {
                 ctx.strokeStyle = 'rgba(255,169,77,0.85)'; ctx.lineWidth = 3;
                 ctx.beginPath(); ctx.arc(hb.x, hb.y - 6, 31, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * fx.winded); ctx.stroke();
             }
-            if (fx?.exposure) {
-                // Up to 20 pips, in rows of five.
-                ctx.fillStyle = '#ff6b6b';
-                const pips = Math.min(20, fx.exposure);
-                for (let i = 0; i < pips; i++) {
-                    const row = Math.floor(i / 5), n = Math.min(5, pips - row * 5), col = i % 5;
-                    ctx.beginPath(); ctx.arc(hb.x + (col - (n - 1) / 2) * 7, hb.y + HERO_RADIUS + 9 + row * 6, 2.5, 0, Math.PI * 2); ctx.fill();
-                }
+            // Life and ward bars under the feet, as monsters have.
+            {
+                const w = 40, x = hb.x - w / 2, y = hb.y + HERO_RADIUS + 6;
+                ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(x - 1, y - 1, w + 2, arena.stats.maxWard > 0 ? 10 : 6);
+                ctx.fillStyle = '#e03131'; ctx.fillRect(x, y, w * Math.max(0, Math.min(1, hb.hp / arena.stats.maxHealth)), 4);
+                if (arena.stats.maxWard > 0) { ctx.fillStyle = '#74c0fc'; ctx.fillRect(x, y + 5, w * Math.max(0, Math.min(1, hb.ward / wardCap(arena.stats))), 3); }
             }
             // Hitbox, so dodging is fair to read.
             ctx.fillStyle = 'rgba(255,255,255,0.85)';
