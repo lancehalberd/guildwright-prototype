@@ -620,6 +620,7 @@ function syncGear(run: RiftRun) {
     arena.baseStats = fresh;
     arena.stats = corrode(fresh, run.stacks.corrosion);
     arena.strikes = heroStrikes(state, hero, fresh);
+    arena.hero.strike %= arena.strikes.length;
     arena.ailmentBonus = heroAilmentBonus(fresh);
     arena.hero.hp = Math.min(arena.stats.maxHealth, arena.hero.hp);
     arena.hero.ward = Math.min(wardCap(arena.stats), arena.hero.ward);

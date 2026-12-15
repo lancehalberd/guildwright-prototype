@@ -1236,7 +1236,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     const saveNow = () => onClose?.();
 
     // Fixed 60 Hz steps; the screen draws whenever it can.
-    let acc = 0, last = performance.now(), frame = 0;
+    let acc = 0, last = performance.now(), frame = 0, stepFailed = false;
     function loop(now: number) {
         if (!open) return;
         const dt = Math.min(0.1, (now - last) / 1000);
@@ -1256,7 +1256,11 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         if (!document.hidden && !paused && !held) {
             acc += dt;
             const wasRunning = run.result === 'running';
-            while (acc >= TICK) { stepRun(run, input()); acc -= TICK; }
+            // A bug in one step is logged (once) rather than stopping the room for good.
+            while (acc >= TICK) {
+                acc -= TICK;
+                try { stepRun(run, input()); } catch (error) { if (!stepFailed) { stepFailed = true; console.error('Room step failed', error); } }
+            }
             if (run.arena !== arena) {
                 // Into the next room.
                 runTally = runTally ? addTally(runTally, arena.tally) : {...arena.tally};

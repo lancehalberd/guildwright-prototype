@@ -976,7 +976,7 @@ function fire(arena: Arena, mult = 1) {
     const {hero, rng, stats} = arena;
     const fx = heroFx(arena);
     const strike = hero.strike % arena.strikes.length;
-    const w = WEAPONS[arena.strikes[strike].kind];
+    const w = WEAPONS[heroStrike(arena, strike).kind];
     // Blind throws the aim off.
     const aim = hero.aim + (rng() - 0.5) * 2 * BLIND_SPREAD * (hero.ailments.blind ?? 0);
     arena.tally.shots++;
@@ -1014,7 +1014,7 @@ function fire(arena: Arena, mult = 1) {
         const a = aim + off;
         const cos = Math.cos(a), sin = Math.sin(a);
         arena.shots.push({x: hero.x + cos * 14 - sin * side, y: hero.y + sin * 14 + cos * side, vx: cos * w.speed, vy: sin * w.speed,
-            range: w.range, radius: w.radius * size, kind: arena.strikes[strike].kind, strike, share, hit: [], ...(bolt ? {bolt} : {}), crit, ...(size !== 1 ? {size} : {})});
+            range: w.range, radius: w.radius * size, kind: heroStrike(arena, strike).kind, strike, share, hit: [], ...(bolt ? {bolt} : {}), crit, ...(size !== 1 ? {size} : {})});
     }
 }
 
@@ -1022,6 +1022,12 @@ function fire(arena: Arena, mult = 1) {
 // strike's damage at a roll in the hero's range, crit levels (one roll for each part of a Deadeye
 // combined hit), Fury, Exploit, Made to Last, Strikes Once, Blood pact, Rampage, Rising Will, Weaken,
 // a Thunderbolt's lightning and Sees All Storms.
+// The hero's strike by index. A shot still in flight from a weapon that's no longer there (another
+// hero took the room over, or the gear changed mid-room) lands as the main weapon's.
+function heroStrike(arena: Arena, strike: number): HeroStrike {
+    return arena.strikes[strike] ?? arena.strikes[0];
+}
+
 function rollHeroHit(arena: Arena, strike: number, share: number, target: MonsterBody, opts: {bolt?: boolean, crit?: number}, parts: number): {hit: DamageMap, critLevels: number} {
     const {stats, rng, hero} = arena;
     const fx = heroFx(arena);
@@ -1034,7 +1040,7 @@ function rollHeroHit(arena: Arena, strike: number, share: number, target: Monste
         scale += partScale;
         critLevels = Math.max(critLevels, levels);
     }
-    const dmg = arena.strikes[strike].damage;
+    const dmg = heroStrike(arena, strike).damage;
     const hit: DamageMap = {};
     for (const type of Object.keys(dmg) as DamageType[]) if (dmg[type]) hit[type] = dmg[type] * roll;
     // Fury: physical damage for missing life, scaled with the crit like the rest of the hit.
