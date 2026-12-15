@@ -1,3 +1,4 @@
+import {goldMore} from './divinity';
 import {FAME_STEP, FAME_STEPS, RAID_GOLD_RUNS, raidList, raidQuestKey, raids, raidStorm, type RaidAbility, type RaidDef} from '../data/raids';
 import {encounterPower, quests} from '../data/quests';
 import {trophyGoldXp} from '../data/trophies';
@@ -390,7 +391,7 @@ function payRecord(state: GameState, def: RaidDef, rs: RaidState, share: number)
 export function raidGold(state: GameState, def: RaidDef): number {
     const home = quests[def.home];
     const trophy = trophyGoldXp(state);
-    return Math.round(RAID_GOLD_RUNS * home.encounters.reduce((sum, e, i) => sum + 1.5 * encounterPower(home, i) * e.monsters.length, 0) * (1 + trophy.gold));
+    return Math.round(RAID_GOLD_RUNS * home.encounters.reduce((sum, e, i) => sum + 1.5 * encounterPower(home, i) * e.monsters.length, 0) * (1 + trophy.gold) * goldMore(state));
 }
 
 function endAttempt(state: GameState, def: RaidDef, rs: RaidState, killed: boolean, rng: Rng = Math.random) {

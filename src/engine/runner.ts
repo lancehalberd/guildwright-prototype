@@ -1,3 +1,4 @@
+import {goldMore, premiumDropMore, xpMore} from './divinity';
 import {challengeModifier, TRIAL_STEP, trialKey, VOID_KEY} from '../data/modifiers';
 import {trophyTotal} from '../data/trophies';
 import {bloodPactBonus, cursePremium, CLEAVE_SHARE, CLEAVE_LONE_GUARD, COUNTER_DAMAGE, EXPLOIT_PER_AILMENT, FURY_PER_MISSING, HEX_PER_SECOND, passiveLevel, rampageGain, RAMPAGE_DRAIN, RIPOSTE_CRIT, SIPHON_RESTORE, SPELLWARD_HEAL, type PassiveKey} from '../data/passives';
@@ -725,15 +726,16 @@ export function winEncounter(state: GameState, adventurer: Adventurer, quest: Qu
     const bonuses = getRewardBonuses(quest, fightKeys(run));
     // Rounded down, so far over-level heroes earn nothing here.
     const trophy = trophyGoldXp(state);
-    const xp = Math.floor(4 * power * count * (bonuses.goldXpMultiplier ?? 1) * (1 + trophy.xp) * xpMultiplier(adventurer.level, questXpLevel(quest), run?.modifiers?.length ?? 0));
-    const gold = Math.round((1.5 * power * count + rng() * 2) * (bonuses.goldXpMultiplier ?? 1) * (1 + trophy.gold));
+    const xp = Math.floor(4 * power * count * (bonuses.goldXpMultiplier ?? 1) * (1 + trophy.xp) * xpMore(state) * xpMultiplier(adventurer.level, questXpLevel(quest), run?.modifiers?.length ?? 0));
+    const gold = Math.round((1.5 * power * count + rng() * 2) * (bonuses.goldXpMultiplier ?? 1) * (1 + trophy.gold) * goldMore(state));
     state.gold += gold;
     // One drop, plus extras from bonuses. Each drop can be upgraded one rarity step.
     const drops: {material: string, amount: number, tier: Tier}[] = [];
     // Endless banners add extra reward chance everywhere.
     const dropCount = 1 + rollCount((bonuses.extraRewardChance ?? 0) + trophyTotal(state, 'extraRewardChance'), rng);
     // Premium chance: increased by challenges (Endless trial, Void) and the hero's curses.
-    const premiumChance = PREMIUM_CHANCE * (1 + (bonuses.premiumChance ?? 0) + cursePremium(adventurer));
+    // Divinity's Premium finds multiply the rest.
+    const premiumChance = PREMIUM_CHANCE * (1 + (bonuses.premiumChance ?? 0) + cursePremium(adventurer)) * premiumDropMore(state);
     for (let d = 0; d < dropCount; d++) {
         let dropTier: Tier = tier;
         const next = upgradeTier[tier];

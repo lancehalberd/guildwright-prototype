@@ -10,6 +10,7 @@
 // one roll of the room tier's pool with the premium chance, and a room that dropped nothing still
 // drops one when cleared. (The auto-battle stays at one roll per encounter.) A real run writes them to the
 // save at once and wounds the hero on a defeat; a practice run writes nothing.
+import {goldMore, premiumDropMore, xpMore} from '../engine/divinity';
 import {PREMIUM_CHANCE, premiumKey, requireMaterial} from '../data/materials';
 import {cursePremium} from '../data/passives';
 import {encounterPower, questXpLevel, quests, xpMultiplier} from '../data/quests';
@@ -253,7 +254,7 @@ function rollLoot(run: RiftRun): Loot[] {
     const loot: Loot[] = [];
     const {entry, amount} = rollPool(quest.pools[tier], rng);
     let premium = 0;
-    const premiumChance = PREMIUM_CHANCE * (1 + (run.bonuses.premiumChance ?? 0) + cursePremium(run.hero));
+    const premiumChance = PREMIUM_CHANCE * (1 + (run.bonuses.premiumChance ?? 0) + cursePremium(run.hero)) * premiumDropMore(run.state);
     if (!requireMaterial(entry.material).keyItem) for (let i = 0; i < amount; i++) if (rng() < premiumChance) premium++;
     if (amount - premium > 0) loot.push({material: entry.material, amount: amount - premium, tier, premium: false, base: entry.material});
     if (premium > 0) loot.push({material: premiumKey(entry.material), amount: premium, tier, premium: true, base: entry.material});
@@ -276,8 +277,8 @@ function killPay(run: RiftRun, share: number): {gold: number, xp: number} {
     const power = encounterPower(quest, run.room);
     const trophy = trophyGoldXp(run.state);
     const mult = run.bonuses.goldXpMultiplier ?? 1;
-    const xp = Math.floor(4 * power * share * mult * (1 + trophy.xp) * xpMultiplier(run.hero.level, questXpLevel(quest), run.modifiers.length));
-    const gold = Math.round((1.5 * power + run.arena.rng() * 2 / Math.max(1, quest.encounters[run.room].monsters.length)) * share * mult * (1 + trophy.gold));
+    const xp = Math.floor(4 * power * share * mult * (1 + trophy.xp) * xpMore(run.state) * xpMultiplier(run.hero.level, questXpLevel(quest), run.modifiers.length));
+    const gold = Math.round((1.5 * power + run.arena.rng() * 2 / Math.max(1, quest.encounters[run.room].monsters.length)) * share * mult * (1 + trophy.gold) * goldMore(run.state));
     return {gold, xp};
 }
 

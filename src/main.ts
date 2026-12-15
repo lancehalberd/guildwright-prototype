@@ -1,8 +1,9 @@
 import './style.css';
 import {getMusicVolume, getSfxVolume, isMusicOn, isMuted, isSfxOn, setMusicOn, setMusicScene, setMusicVolume, setMuted, setSfxOn, setSfxVolume, startMusic} from './ui/music';
 import {isPremium, materialOrder, premiumBonus, requireMaterial} from './data/materials';
-import {applyWorld, restartWorld, switchWorld, worldGateShown, worldIndex, type NewWorldOptions} from './engine/worlds';
-import {setRunLauncher, showItemCard, setWorldRestarter, setWorldSwitcher} from './ui/panels';
+import {applyWorld, divinityBudget, restartWorld, switchWorld, worldGateShown, worldIndex} from './engine/worlds';
+import {worldDivinity, type WorldAlloc} from './engine/divinity';
+import {resetGateDraft, setRunLauncher, showItemCard, setWorldRestarter, setWorldSwitcher} from './ui/panels';
 import {createRaidRun, resumeRun, startQuestRun} from './action/run';
 import {classes, endlessKey, questHiddenOnMap, questOrder, questShape, quests, unlockKeys, unlockMet, unlockQuestNames} from './data/quests';
 import {devDrop, devPremiumDrop, getAutoRecoverBudget, getRecoverCost, recoverInstantly, drainCombatEvents, drainPortalEvents, pendingExtraFight, drainContractEvents, drainDropEvents, hasPendingCombatEvents, setLeaveGate, tick, TICK_SECONDS} from './engine/runner';
@@ -559,12 +560,18 @@ function devMenu(): HTMLElement {
             if (!state.achievements.includes(VESSEL_ACHIEVEMENT)) state.achievements.push(VESSEL_ACHIEVEMENT);
             renderAll();
         }}, 'Open the Heart of the Void'),
-        h('button', {class: 'btn', title: 'Counts the Heart of the Void as beaten once, which shows the gate to a new world', onclick: () => {
+        h('button', {class: 'btn', title: 'Counts the Heart of the Void as beaten once (5 Divinity in this world)', onclick: () => {
             if (!state.achievements.includes(VESSEL_ACHIEVEMENT)) state.achievements.push(VESSEL_ACHIEVEMENT);
             const rs = raidState(state, 'heartOfVoid');
             rs.kills = Math.max(1, rs.kills);
             renderAll();
         }}, 'Beat the Heart of the Void'),
+        h('button', {class: 'btn', title: 'Raises this world\'s best Divinity on record by 10, as if it had earned that much (the World Gate can give it)', onclick: () => {
+            const realm = state.worlds ??= {index: 0, others: {}};
+            const best = realm.best ??= {};
+            best[realm.index] = Math.max(best[realm.index] ?? 0, worldDivinity(state)) + 10;
+            renderAll();
+        }}, '+10 Divinity'),
         saveTools(),
         h('button', {class: 'btn danger', onclick: (event) => {
             (event.currentTarget as HTMLElement).hidden = true;
@@ -804,9 +811,9 @@ function togglePanel(kind: 'guild' | 'peddler' | 'salvage') {
 // selected hero if they're in it, else the hero at the front. Phones show only the scene; the Raid
 // button in the strip or the hero's quest icon opens the panel there.
 // Crossing between worlds (the worlds panel): the whole game swaps, and the old world is stored.
-setWorldSwitcher((target, options) => crossToWorld(target, options));
-setWorldRestarter(target => {
-    state = restartWorld(state, target);
+setWorldSwitcher((target, alloc) => crossToWorld(target, alloc));
+setWorldRestarter((target, alloc) => {
+    state = restartWorld(state, target, alloc);
     applyWorld(state);
     clearGameUi();
     resetGameSession();
@@ -840,9 +847,9 @@ setRunLauncher((hero, questKey) => {
     ui.view = 'battle';
     renderAll();
 });
-function crossToWorld(target: number, options?: NewWorldOptions) {
+function crossToWorld(target: number, alloc?: WorldAlloc) {
     saveGame(state);
-    state = switchWorld(state, target, options);
+    state = switchWorld(state, target, alloc);
     applyWorld(state);
     clearGameUi();
     resetGameSession();
@@ -912,7 +919,7 @@ function buildMap() {
         raidSiteEls[r.key] = el;
         return el;
     });
-    worldGateEl = h('button', {class: 'site', 'data-key': 'worlds', style: pos(sites.worlds) + ';--site:#6b4fa0', onclick: () => openPanel({kind: 'worlds'})},
+    worldGateEl = h('button', {class: 'site', 'data-key': 'worlds', style: pos(sites.worlds) + ';--site:#6b4fa0', onclick: () => { resetGateDraft(); openPanel({kind: 'worlds'}); }},
         siteGlyph('worldGate', glyphs.raid),
         h('div', {class: 'name'}, 'World gate'),
         h('div', {class: 'sub'}, ''));
@@ -1384,7 +1391,7 @@ function updateMap() {
     if (worldGateEl) {
         worldGateEl.hidden = !worldGateShown(state) && !layoutEdit;
         worldGateEl.classList.toggle('open', ui.panel?.kind === 'worlds');
-        const sub = `World ${worldIndex(state) + 1}`;
+        const sub = `World ${worldIndex(state) + 1} · ${divinityBudget(state)} Divinity`;
         const subEl = worldGateEl.querySelector('.sub')!;
         if (subEl.textContent !== sub) subEl.textContent = sub;
     }
@@ -2580,6 +2587,12 @@ const dialogs: DialogDef[] = [
         {key: `raidclear:${r.key}`, story: true, title: r.story.clear.title, button: 'Onward', text: () => r.story.clear.text,
             when: () => storyReady() && (state.raids?.[r.key]?.kills ?? 0) > 0, ready: () => victoryStoryReady(r.key)},
     ]),
+    // The World Gate: the first Divinity (usually the first raid boss's fall) raises it.
+    {key: 'worldGate', story: true, title: 'The World Gate', button: 'To the gate',
+        text: () => 'As the great foe falls, something of it stays behind: not gold, not plunder, but a warmth that settles over your guild and does not fade. The old tales have a word for it: Divinity.\n\nNot far from your hall, an old stone gate has risen from the grass. Through it, a guild with Divinity to spend can wish this world anew, shaped the way it chooses. With enough, the gate may open on other worlds too.',
+        when: () => storyReady() && divinityBudget(state) > 0,
+        ready: () => !arenaRaid() && !raidFinale && dueFor('worldGate', STORY_DELAY_MS),
+        onClose: () => { resetGateDraft(); openPanel({kind: 'worlds'}); }},
     {key: 'firstRecovery', title: 'Back at the Guild', button: 'Got it',
         text: () => 'After each run, heroes recover at the guild before setting out again. You can pay gold to recover instantly.',
         when: () => !!state.guide?.firstRunDone && !state.guide?.bought && !hasBench(state),

@@ -158,7 +158,7 @@ export const raidList: RaidDef[] = [
         pool: [],
         story: {
             appear: {title: 'The Hollow Heart', text: 'Your Empty Vessel is ready at last. Whatever it was waiting to be filled with has found it, and the cracks in its porcelain shine gold. Somewhere out in the world something answers: a heart, vast and black, beating in a hollow no map has ever shown.\n\nIt has waited a long time for a vessel prepared to reach it. It will take four heroes at once to face it.'},
-            clear: {title: 'Beyond the Edge', text: 'The Heart of the Void shudders, and the gold in its cracks floods outward until there is nothing left of it but light. Where it hung, the world has come undone, and the light runs on until it finds your guild: not far from your hall an old stone gate has risen from the grass, and through it lies a land much like this one, young and unclaimed.\n\nYour guild can cross and begin again, carrying all it has learned. Your old world will wait for you, and the gate will always lead back.'},
+            clear: {title: 'Beyond the Edge', text: 'The Heart of the Void shudders, and the gold in its cracks floods outward until there is nothing left of it but light. Where it hung, the world has come undone, and the light runs on until it finds your guild and sinks into every one of them.\n\nSomething vast was unmade today, and your guild carries a share of what it held. The World Gate will know it.'},
         },
         mapPosition: {x: 400, y: 485},
     },

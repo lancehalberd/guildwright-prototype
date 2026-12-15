@@ -117,7 +117,8 @@ const raidBanner: TrophyDef = {
     name: 'Raidbreaker\'s Banner',
     goal: t => `Defeat ${t} raid boss${t === 1 ? '' : 'es'}`,
     tiers: RAID_REWARD.map((r, i) => ({target: i + 1, fame: RAID_FAME[i], bonus: {extraRewardChance: r}})),
-    value: s => Object.values(s.raids ?? {}).filter(r => r.kills > 0).length,
+    // The Heart of the Void is no normal raid boss: it doesn't count.
+    value: s => Object.entries(s.raids ?? {}).filter(([k, r]) => k !== 'heartOfVoid' && r.kills > 0).length,
     relevant: s => !!s.raids,
     bonusText: b => `+${pct(b.extraRewardChance ?? 0)} extra reward chance in every quest`,
 };

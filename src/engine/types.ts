@@ -761,17 +761,20 @@ export interface GameState {
         // The strip lesson is due (the hero reached its encounter); the crafting lesson's item type step is done.
         stripDue?: boolean, craftTypePicked?: boolean, trophyTaught?: boolean, storySeeded?: boolean
         // A crafting bench has been bought in some world: the "save for a bench" step is the first world's alone.
-        benchTaught?: boolean}
+        benchTaught?: boolean
+        // A Rift Walk world has been made: the World Gate names what the wish does.
+        riftWalkMade?: boolean}
     questProgress: Record<string, QuestProgress>
-    // Prestige: this world's count of Heart of the Void crossings behind it (0 = the first world).
-    // Raises premium materials' bonus (data/materials.ts premiumBonus).
+    // Old saves' prestige (worlds before Divinity): no longer used.
     prestige?: number
-    // The other worlds, stored whole while this one is played (engine/worlds.ts), and which one this is.
-    worlds?: {index: number, others: Record<number, GameState>}
-    // The world this one was founded from (missing on older saves: the one before it in order).
+    // Gifts bought with Divinity at the World Gate when this world was made (engine/divinity.ts).
+    gifts?: Partial<Record<'premiumPower' | 'premiumDrops' | 'corePassive' | 'gold' | 'xp' | 'trophySlots', number>>
+    // The other worlds, stored whole while this one is played (engine/worlds.ts), which one this is,
+    // and each world's best Divinity on record (kept through restarts).
+    worlds?: {index: number, others: Record<number, GameState>, best?: Record<number, number>}
+    // Old saves: the world this one was founded from. No longer used.
     parentWorld?: number
-    // Rift Walk: quests are played by hand (src/action). Founded at the world gate; every world
-    // founded from a Rift Walk world has it too.
+    // Rift Walk: quests are played by hand (src/action). Wished for at the World Gate (10 Divinity).
     riftWalk?: boolean
     // Rift Walk: the room a real run was last in, so a reload resumes it from that room's start
     // (action/run.ts). Cleared when the run ends.

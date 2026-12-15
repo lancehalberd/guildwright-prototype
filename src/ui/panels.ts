@@ -1,7 +1,8 @@
 import {materialFound, materialHeld} from '../engine/codex';
-import {QUEST_PRESTIGE_STEP, questPrestigeScale, RAID_PRESTIGE_STEP, raidPrestigeScale} from '../engine/prestige';
+import {questPrestigeScale, raidPrestigeScale} from '../engine/prestige';
 import {expeditionBlock, expeditionSeconds, recallExpedition, startExpedition} from '../engine/expeditions';
-import {canOpenNewWorld, childCount, childSlots, isRiftWalk, restartWorld, newWorldIndex, newWorldPrestige, worldList, type NewWorldOptions} from '../engine/worlds';
+import {divinityBudget, isRiftWalk, MAX_WORLDS, restartWorld, newWorldIndex, worldIndex, worldList, worldSlots, WORLD_SLOT_DIVINITY} from '../engine/worlds';
+import {allocCost, corePassiveGift, divinityGain, pointsSpent, worldDivinity, divinitySources, divinityText, giftList, RIFT_WALK_COST, worldAlloc, type WorldAlloc} from '../engine/divinity';
 import {statExplorerPanel, type StatExplorerState} from './statExplorer';
 import {raidPanel} from './raidPanel';
 import {heroRaid, raidBoss, raidNow, raidSecondsLeft, raidState} from '../engine/raids';
@@ -14,7 +15,7 @@ import {backgroundUrl} from './backgrounds';
 import {classIcon, craftedArt, itemArt, itemTypeArt, itemTypeIcon, materialIcon, monsterIcon} from './icons';
 import {fightLayout, monsterArtUrl} from './monsterArt';
 import {itemTypeOrder, itemTypes, slotNames, slotOrder} from '../data/items';
-import {isPremium, materialOrder, premiumBonus, PREMIUM_PRESTIGE_STEP, requireMaterial, roleLabel} from '../data/materials';
+import {isPremium, materialOrder, requireMaterial, roleLabel} from '../data/materials';
 import {ACCURACY_GROWTH, classPassive, damageStats, questXpLevel, classes, encounterLevel, encounterPower, ENDLESS_PATTERN, xpMultiplier, endlessKey, powerForLevel, EVASION_GROWTH, monsterBaseline, monsters, questOrder, quests, unlockMet, unlockQuestNames} from '../data/quests';
 import {kitHit, monsterKit, SPELL_DAMAGE} from '../engine/abilities';
 import {itemStatRound, craftItem, DECORATION_TIER_LEAD, maxDecorationPower, getBaseLimit, getDecorationLimit, isAccessory, getBaseStats, getCraftedItemStats, getDecorationStats, getSellValue, previewCraft, decorationScale, statScale} from '../engine/crafting';
@@ -2598,92 +2599,138 @@ function sendOnQuest(ctx: Ctx, hero: Adventurer, questKey: string) {
     showRun(ctx.ui, hero.id, ctx.state);
     ctx.refresh();
 }
-// Worlds (prestige): main.ts swaps the whole game, so it hands the panel its switcher.
-let worldSwitcher: ((target: number, options?: NewWorldOptions) => void) | null = null;
-export function setWorldSwitcher(fn: (target: number, options?: NewWorldOptions) => void) {
+// Worlds: main.ts swaps the whole game, so it hands the panel its switcher.
+let worldSwitcher: ((target: number, alloc?: WorldAlloc) => void) | null = null;
+export function setWorldSwitcher(fn: (target: number, alloc?: WorldAlloc) => void) {
     worldSwitcher = fn;
 }
-// Restarting the world being played swaps the whole game too.
-let worldRestarter: ((target: number) => void) | null = null;
-export function setWorldRestarter(fn: (target: number) => void) {
+// Restarting (or remaking) the world being played swaps the whole game too.
+let worldRestarter: ((target: number, alloc?: WorldAlloc) => void) | null = null;
+export function setWorldRestarter(fn: (target: number, alloc?: WorldAlloc) => void) {
     worldRestarter = fn;
 }
+// The gate's allocation being drawn up. It starts as the current world's each time the gate opens.
+let gateDraft: {world: number, alloc: WorldAlloc} | null = null;
+export function resetGateDraft() {
+    gateDraft = null;
+}
+// A remake waiting on its confirmation.
+let remakeAlloc: WorldAlloc | null = null;
 
-// What a world's prestige gives, line by line (the first world has none).
-function prestigeLines(prestige: number): string[] {
-    if (!prestige) return [];
-    return [`Premium materials: +${Math.round(PREMIUM_PRESTIGE_STEP * 100 * prestige)}% more stats (+${Math.round(premiumBonus(1, prestige) * 100)}% at low power, +${Math.round(premiumBonus(15, prestige) * 100)}% at power 15)`,
-        `Quest monsters: +${Math.round(QUEST_PRESTIGE_STEP * 100 * prestige)}% life and damage per quest tier (+${Math.round((questPrestigeScale(0, prestige) - 1) * 100)}% on Bramble Road, +${Math.round((questPrestigeScale(5, prestige) - 1) * 100)}% on the Shattered Throne)`,
-        `Raid bosses: +${Math.round(RAID_PRESTIGE_STEP * 100 * prestige)}% life and damage per raid in order (+${Math.round((raidPrestigeScale(0, prestige) - 1) * 100)}% on the first, +${Math.round((raidPrestigeScale(raidList.length - 1, prestige) - 1) * 100)}% on the last)`];
+// What a world's gifts give, line by line.
+function giftLines(alloc: WorldAlloc, riftKnown: boolean): string[] {
+    const lines = giftList.filter(g => (alloc.gifts[g.key] ?? 0) > 0).map(g => g.effect(alloc.gifts[g.key]!));
+    if (alloc.riftWalk) lines.push(riftKnown ? 'Rift Walk' : 'A world that asks more skill');
+    return lines;
+}
+// How much harder a world with this many points spent is, and how much more Divinity it earns.
+function hardnessLines(spent: number): string[] {
+    if (!spent) return [];
+    return [`Quest monsters +${Math.round((questPrestigeScale(0, spent) - 1) * 100)}% life and damage on Bramble Road, up to +${Math.round((questPrestigeScale(5, spent) - 1) * 100)}% on the Shattered Throne`,
+        `Raid bosses +${Math.round((raidPrestigeScale(0, spent) - 1) * 100)}% to +${Math.round((raidPrestigeScale(raidList.length - 1, spent) - 1) * 100)}% life and damage`,
+        `${divinityText(divinityGain(spent))}× Divinity earned there`];
 }
 
 function worldsPanel(ctx: Ctx): HTMLElement {
     const {state} = ctx;
     const list = worldList(state);
-    const go = (target: number, options?: NewWorldOptions) => { ctx.ui.panel = null; worldSwitcher?.(target, options); };
-    // Prestige effects stay a surprise: none is named until the guild has entered a world that has them.
-    const reached = Math.max(0, ...list.map(w => w.prestige));
+    const here = worldIndex(state);
+    const budget = divinityBudget(state);
+    const riftKnown = !!state.guide?.riftWalkMade;
+    if (!gateDraft || gateDraft.world !== here) gateDraft = {world: here, alloc: worldAlloc(state)};
+    const draft = gateDraft.alloc;
+    const spent = allocCost(draft);
+    const left = budget - spent;
+    const set = (fn: () => void) => () => { fn(); ctx.refresh(); };
+    // Gifts: a row each, with its level, what it does and the next level's price.
+    const giftRows = giftList.map(g => {
+        const level = draft.gifts[g.key] ?? 0;
+        const next = level + 1;
+        const canUp = level < g.max && left >= next;
+        return h('div', {class: 'row giftrow'},
+            h('span', {class: 'grow'},
+                h('div', null, h('strong', null, g.name), h('span', {class: 'muted'}, ` · level ${level} of ${g.max}`)),
+                h('div', {class: 'small'}, level ? g.effect(level) : 'None yet'),
+                level < g.max ? h('div', {class: 'mods small muted'}, `Next: ${g.effect(next)} · ${next} Divinity`) : null),
+            h('span', {style: 'display:flex;gap:6px;align-items:center'},
+                h('button', {class: 'btn small', disabled: !level, title: 'One level less', 'aria-label': `${g.name}: one level less`, onclick: set(() => { draft.gifts[g.key] = level - 1; })}, '−'),
+                h('button', {class: 'btn small', disabled: !canUp, title: level >= g.max ? 'At its highest level' : `${next} Divinity`, 'aria-label': `${g.name}: one level more`, onclick: set(() => { draft.gifts[g.key] = next; })}, '+')));
+    });
+    // Rift Walk: a mystery until the gate can give 10, and named only once such a world has been made.
+    const canWish = budget >= RIFT_WALK_COST;
+    const riftRow = h('div', {class: 'row giftrow'},
+        h('span', {class: 'grow'},
+            h('div', null, h('strong', null, canWish ? 'Wish for a world that requires more active skill.' : '???'), h('span', {class: 'muted'}, ` · ${RIFT_WALK_COST} Divinity`)),
+            canWish && riftKnown ? h('div', {class: 'small'}, 'Rift Walk: every quest and raid is played by hand, one hero at a time, as a real-time fight room by room. Dodge, aim and carry the loot home.') : null),
+        h('button', {class: 'btn small' + (draft.riftWalk ? ' primary' : ''), disabled: !draft.riftWalk && (!canWish || left < RIFT_WALK_COST), 'aria-pressed': String(draft.riftWalk),
+            onclick: set(() => { draft.riftWalk = !draft.riftWalk; })}, draft.riftWalk ? 'Wished for' : 'Wish'));
+    const over = spent > budget;
+    // Making a new world: hidden below the first slot's Divinity and once every world is made;
+    // otherwise shown, and disabled with the reason while no slot is free.
+    const count = list.length, slots = worldSlots(state);
+    const nextNeed = WORLD_SLOT_DIVINITY[count - 1];
+    const newShown = count < MAX_WORLDS && budget >= WORLD_SLOT_DIVINITY[0];
+    const newFree = count < slots;
+    const newIndex = newWorldIndex(state);
+    const actions = h('div', {class: 'row', style: 'gap:8px;flex-wrap:wrap'},
+        h('button', {class: 'btn danger', disabled: over, title: over ? 'More Divinity is spent than the gate can give' : undefined,
+            onclick: () => { remakeAlloc = structuredClone(draft); ctx.ui.confirmWorldRestart = here; ctx.refresh(); }}, `Remake world ${here + 1}`),
+        newShown ? h('button', {class: 'btn primary', disabled: over || !newFree, title: !newFree ? `Reach ${nextNeed} Divinity to make world ${newIndex + 1}` : undefined,
+            onclick: () => { const alloc = structuredClone(draft); gateDraft = null; ctx.ui.panel = null; worldSwitcher?.(newIndex, alloc); }}, `Make world ${newIndex + 1}`) : null,
+        h('button', {class: 'btn', onclick: set(() => { gateDraft = null; })}, 'Reset'));
+    const newNote = newShown && !newFree ? h('p', {class: 'muted small'}, `A new world needs ${nextNeed} Divinity. Your best world has earned ${budget}.`) : null;
+    // What earned the current world its Divinity.
+    const earned = divinitySources.filter(d => d.earned(state));
     const rows = list.map(w => {
-        const bonuses = prestigeLines(w.prestige);
+        const lines = giftLines(worldAlloc(w.state), riftKnown);
         return h('div', {class: 'row worldrow' + (w.current ? ' current' : '')},
             h('span', {class: 'grow'},
-                h('div', null, h('strong', null, `World ${w.index + 1}`), w.prestige ? h('span', {class: 'muted'}, ` · prestige ${w.prestige}`) : null,
-                    w.riftWalk ? h('span', {class: 'muted'}, ' · Rift Walk') : null, w.parent !== null ? h('span', {class: 'muted'}, ` · founded from world ${w.parent + 1}`) : null,
+                h('div', null, h('strong', null, `World ${w.index + 1}`), h('span', {class: 'muted'}, ` · ${divinityText(w.divinity)} Divinity${w.best > w.divinity + 1e-9 ? ` (best ${divinityText(w.best)})` : ''}`),
                     w.current ? h('span', {class: 'muted'}, ' · you are here') : null),
                 h('div', {class: 'small'}, `${shortNumber(w.gold)} gold · ${shortNumber(w.fame)} fame · ${w.heroes} hero${w.heroes === 1 ? '' : 'es'}${w.heroes ? `, best level ${w.bestLevel}` : ''}${w.heartBeaten ? ' · Heart of the Void beaten' : ''}`),
-                reached ? h('div', {class: 'mods small'}, bonuses.length ? 'Prestige: ' + bonuses.join('; ') : 'No prestige effects (the original world)') : null),
+                h('div', {class: 'mods small'}, lines.length ? `Gifts (${w.spent} Divinity): ${lines.join('; ')}` : 'No gifts')),
             h('span', {style: 'display:flex;flex-direction:column;gap:6px'},
-                w.current ? null : h('button', {class: 'btn small primary', onclick: () => go(w.index)}, 'Travel here'),
-                h('button', {class: 'btn small', title: 'Start this world over from nothing (asks first)', onclick: () => { ctx.ui.confirmWorldRestart = w.index; ctx.refresh(); }}, 'Restart')));
+                w.current ? null : h('button', {class: 'btn small primary', onclick: () => { gateDraft = null; ctx.ui.panel = null; worldSwitcher?.(w.index); }}, 'Travel here'),
+                w.current ? null : h('button', {class: 'btn small', title: 'Start this world over from nothing, with the gifts it has (asks first)', onclick: () => { remakeAlloc = null; ctx.ui.confirmWorldRestart = w.index; ctx.refresh(); }}, 'Restart')));
     });
-    const nextIndex = newWorldIndex(state), nextPrestige = newWorldPrestige(state);
-    // Founding a child world. Rift Walk is offered here, where the guild first meets it; a Rift
-    // Walk world's children always have it.
-    const inherited = isRiftWalk(state);
-    const newRow = canOpenNewWorld(state) ? h('div', {class: 'row worldrow new'},
-        h('span', {class: 'grow'},
-            h('div', null, h('strong', null, `World ${nextIndex + 1}`), h('span', {class: 'muted'}, nextPrestige <= reached ? ` · prestige ${nextPrestige} · not yet entered` : ' · not yet entered'),
-                h('span', {class: 'muted'}, ` · founded from world ${(state.worlds?.index ?? 0) + 1}`),
-                h('span', {class: 'muted'}, ` · child world ${childCount(state) + 1} of ${childSlots(state)}`)),
-            h('div', {class: 'small'}, 'A young, unclaimed world. Your guild starts again from nothing: no gold, heroes, gear, trophies or unlocks.'),
-            nextPrestige <= reached ? h('div', {class: 'mods small'}, 'Prestige: ' + prestigeLines(nextPrestige).join('; ')) : h('div', {class: 'mods small muted'}, 'What else is different there, your guild will find out when it arrives.'),
-            h('div', {class: 'mods small'}, inherited
-                ? 'Rift Walk: this world walks the rifts, so its children do too. You pilot each hero through every quest by hand, room by room, and the auto-battle gives way to your own aim and footwork.'
-                : 'Rift Walk (optional): step through the rift with your heroes. Every quest is played by hand, one hero at a time, as a real-time fight room by room: dodge, aim, carry loot home. Worlds founded from a Rift Walk world walk the rifts too.')),
-        h('span', {style: 'display:flex;flex-direction:column;gap:6px'},
-            inherited ? null : h('button', {class: 'btn small primary', onclick: () => go(nextIndex)}, 'Cross over'),
-            h('button', {class: 'btn small primary', onclick: () => go(nextIndex, {riftWalk: true})}, inherited ? 'Cross over' : 'Cross over with Rift Walk'))) : null;
-    const slots = childSlots(state);
-    return shell(ctx, 'World gate', 'Every world your guild has reached',
+    return shell(ctx, 'World gate', `${budget} Divinity`,
+        h('p', {class: 'muted small'}, `Divinity comes from great deeds, each once per world. The gate can give a world as much as your best world has earned: ${budget}. Gift level N costs N Divinity. Every point spent makes that world harder and raises the Divinity it earns.`),
+        h('div', {class: 'small'}, h('strong', null, `This world: ${divinityText(worldDivinity(state))} Divinity`), earned.length ? ` (${earned.map(d => `${d.name} ${d.points}`).join(', ')}${pointsSpent(state) ? `, ×${divinityText(divinityGain(pointsSpent(state)))}` : ''})` : ''),
+        h('h3', null, `Gifts · ${spent} of ${budget} Divinity`),
+        h('div', {class: 'list'}, ...giftRows, riftRow),
+        spent ? h('div', {class: 'mods small'}, hardnessLines(spent).join('; ')) : null,
+        over ? h('p', {class: 'small', style: 'color:#e03131'}, `${spent - budget} more Divinity is spent than the gate can give.`) : null,
+        actions, newNote,
+        h('h3', null, 'Worlds'),
         h('p', {class: 'muted small'}, 'Each world keeps its own guild, heroes, gear, trophies and unlocks exactly as you left them. What your guild has learned is shared by all of them: the Codex, revealed reward pools and encounters, and every material and unique found.'),
-        h('div', {class: 'list'}, ...rows, newRow),
-        canOpenNewWorld(state) ? null : h('p', {class: 'muted small'}, slots
-            ? `This world has already founded its ${slots} child worlds. Travel to another world with a free slot, or beat a world quest line here to open more.`
-            : 'Beat the Heart of the Void in this world to open the way to a new one.'),
+        h('div', {class: 'list'}, ...rows),
         ctx.ui.confirmWorldRestart != null ? restartWorldDialog(ctx, list.find(w => w.index === ctx.ui.confirmWorldRestart)) : null);
 }
 
 function restartWorldDialog(ctx: Ctx, w: ReturnType<typeof worldList>[number] | undefined): HTMLElement | null {
     const {ui} = ctx;
     if (!w) { ui.confirmWorldRestart = null; return null; }
-    const cancel = () => { ui.confirmWorldRestart = null; ctx.refresh(); };
-    const kids = worldList(ctx.state).filter(x => x.parent === w.index).length;
+    const alloc = remakeAlloc;
+    const cancel = () => { ui.confirmWorldRestart = null; remakeAlloc = null; ctx.refresh(); };
+    const lines = giftLines(alloc ?? worldAlloc(w.state), !!ctx.state.guide?.riftWalkMade);
+    const verb = alloc ? 'Remake' : 'Restart';
     return h('div', {class: 'modal-backdrop', onclick: (e: Event) => { if (e.target === e.currentTarget) cancel(); }},
-        h('div', {class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Restart world ${w.index + 1}`},
-            h('h3', {style: 'margin-top:0'}, `Restart world ${w.index + 1}?`),
+        h('div', {class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': `${verb} world ${w.index + 1}`},
+            h('h3', {style: 'margin-top:0'}, `${verb} world ${w.index + 1}?`),
             h('p', {class: 'small'}, `World ${w.index + 1} starts over from nothing: its ${shortNumber(w.gold)} gold, ${shortNumber(w.fame)} fame, ${w.heroes} hero${w.heroes === 1 ? '' : 'es'}, `
                 + 'gear, materials, trophies, raids and unlocks are gone for good. This can\'t be undone.'),
-            h('p', {class: 'small'}, `It keeps its place: ${w.prestige ? `prestige ${w.prestige}` : 'no prestige'}${w.riftWalk ? ', Rift Walk' : ''}${w.parent !== null ? `, founded from world ${w.parent + 1}` : ''}. `
-                + 'What your guild has learned (the Codex, revealed reward pools and encounters, materials and uniques found) stays.'
-                + (kids ? ` The ${kids === 1 ? 'world' : `${kids} worlds`} it founded ${kids === 1 ? 'is' : 'are'} kept as ${kids === 1 ? 'it is' : 'they are'}.` : '')),
+            h('p', {class: 'small'}, `${w.best > 0 ? `Its best Divinity (${divinityText(w.best)}) stays on record. ` : ''}${lines.length ? `It starts with: ${lines.join('; ')}.` : 'It starts with no gifts.'} `
+                + 'What your guild has learned (the Codex, revealed reward pools and encounters, materials and uniques found) stays.'),
             h('div', {class: 'row', style: 'justify-content:flex-end'},
                 h('button', {class: 'btn', onclick: cancel}, 'Cancel'),
                 h('button', {class: 'btn danger', onclick: () => {
                     ui.confirmWorldRestart = null;
-                    if (w.current) { ui.panel = null; worldRestarter?.(w.index); return; }
-                    restartWorld(ctx.state, w.index);
+                    remakeAlloc = null;
+                    gateDraft = null;
+                    if (w.current) { ui.panel = null; worldRestarter?.(w.index, alloc ?? undefined); return; }
+                    restartWorld(ctx.state, w.index, alloc ?? undefined);
                     ctx.refresh();
-                }}, `Restart world ${w.index + 1}`),
+                }}, `${verb} world ${w.index + 1}`),
             ),
         ),
     );
@@ -3129,7 +3176,7 @@ function heroPassives(hero: {classKey: string, passives?: HeroPassive[], bonuses
     // its base text unless it is scaled.
     // The Borrowed Crown, worn, enhances every passive the hero has.
     const crown = 'equipment' in hero && wornSignatures(hero as Adventurer).pretendersClaim ? ENHANCED_EFFECT : 0;
-    const increased = crown + (!state ? 0 : equippedBonuses(state).reduce((sum, b) => sum + (b.stats?.corePassiveEffect ?? 0), 0));
+    const increased = crown + (!state ? 0 : corePassiveGift(state) + equippedBonuses(state).reduce((sum, b) => sum + (b.stats?.corePassiveEffect ?? 0), 0));
     const line = (key: PassiveKey, enhanced?: boolean) => h('div', null, h('strong', null, `${enhanced ? 'Enhanced ' : ''}${passiveDefs[key].name}: `), passiveDefs[key].text(passiveScale(hero, key, classPassive, increased), !!(state ?? rowCtx?.state)?.riftWalk));
     const lines = hero.passives
         ? hero.passives.map(p => line(p.key, p.enhanced))

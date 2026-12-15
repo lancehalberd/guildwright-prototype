@@ -1,3 +1,4 @@
+import {giftLevel} from './divinity';
 import {itemTypes, slotOrder} from '../data/items';
 import {requireMaterial} from '../data/materials';
 import {classes, quests, unlockMet} from '../data/quests';
@@ -252,7 +253,8 @@ export function applyGuildUnlocks(state: GameState) {
         if (u.track === 'trophySlot') g.trophySlots++;
     }
     if (Object.keys(state.trophies ?? {}).length) g.trophySlots++;
-    g.trophySlots = Math.min(MAX_TROPHY_SLOTS, g.trophySlots);
+    // Divinity's gift of trophy slots goes past the campaign's cap.
+    g.trophySlots = Math.min(MAX_TROPHY_SLOTS, g.trophySlots) + giftLevel(state, 'trophySlots');
     // Never strand a member who was hired under older rules.
     g.memberSlots = Math.max(g.memberSlots, state.adventurers.length);
     state.guild = g;

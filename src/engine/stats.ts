@@ -1,3 +1,4 @@
+import {corePassiveGift} from './divinity';
 import {itemTypes, slotOrder} from '../data/items';
 import {requireMaterial} from '../data/materials';
 import {classPassive, classes, damageStats} from '../data/quests';
@@ -135,7 +136,7 @@ export function getAdventurerStats(state: GameState, adventurer: Adventurer): Ad
     const pl = (key: Parameters<typeof passiveLevel>[1]) => passiveLevel(adventurer, key, classPassive);
     // How strong each core passive's scaling numbers are: 1, plus enhanced and guild increases.
     // The Borrowed Crown enhances every passive the hero has, on top of any enhancement already rolled.
-    const ps = (key: PassiveKey) => passiveScale(adventurer, key, classPassive, g('corePassiveEffect') + (sig.pretendersClaim ? ENHANCED_EFFECT : 0));
+    const ps = (key: PassiveKey) => passiveScale(adventurer, key, classPassive, g('corePassiveEffect') + corePassiveGift(state) + (sig.pretendersClaim ? ENHANCED_EFFECT : 0));
     // Each class grows its own number of points per attribute per level. Rare bonuses multiply totals.
     const b = (key: Parameters<typeof bonusMultiplier>[1]) => bonusMultiplier(adventurer, key);
     const str = Math.floor((Math.max(0, cls.growth.str + growthBonus(adventurer, 'str')) * level + g('str')) * b('str') * (1 + g('increasedStr')));
