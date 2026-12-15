@@ -257,6 +257,18 @@ export interface Shot {
     crit?: number
     // Cleave: how much bigger it is (its burst too).
     size?: number
+    // Who fired it: the hero's stats and weapons then. It lands with them even after another hero
+    // takes the room over or the gear changes.
+    by?: Shooter
+}
+export type Shooter = Pick<Arena, 'stats' | 'baseStats' | 'strikes' | 'ailmentBonus'>;
+const shooter = (arena: Arena): Shooter => ({stats: arena.stats, baseStats: arena.baseStats, strikes: arena.strikes, ailmentBonus: arena.ailmentBonus});
+// A shot lands with its shooter's stats and weapons (the room's own are put back after).
+function landsAs<T>(arena: Arena, by: Shooter | undefined, f: () => T): T {
+    if (!by || by.strikes === arena.strikes && by.stats === arena.stats) return f();
+    const now = shooter(arena);
+    Object.assign(arena, by);
+    try { return f(); } finally { Object.assign(arena, now); }
 }
 
 export interface Bullet {
@@ -1014,7 +1026,7 @@ function fire(arena: Arena, mult = 1) {
         const a = aim + off;
         const cos = Math.cos(a), sin = Math.sin(a);
         arena.shots.push({x: hero.x + cos * 14 - sin * side, y: hero.y + sin * 14 + cos * side, vx: cos * w.speed, vy: sin * w.speed,
-            range: w.range, radius: w.radius * size, kind: heroStrike(arena, strike).kind, strike, share, hit: [], ...(bolt ? {bolt} : {}), crit, ...(size !== 1 ? {size} : {})});
+            range: w.range, radius: w.radius * size, kind: heroStrike(arena, strike).kind, strike, share, hit: [], ...(bolt ? {bolt} : {}), crit, ...(size !== 1 ? {size} : {}), by: shooter(arena)});
     }
 }
 
@@ -1175,7 +1187,7 @@ function fork(arena: Arena, s: Shot, from: MonsterBody) {
         // Leave at an angle off the arrow's path, then curve in.
         const a = Math.atan2(s.vy, s.vx) + side * (0.6 + p * 0.2);
         arena.forks.push({x: from.x, y: from.y, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, range: FORK_RANGE, radius: s.radius,
-            kind: s.kind, strike: s.strike, share: s.share * FORK_SHARE, hit: [from.id], seek: t.id});
+            kind: s.kind, strike: s.strike, share: s.share * FORK_SHARE, hit: [from.id], seek: t.id, by: s.by});
     }
     arena.tally.forks = (arena.tally.forks ?? 0) + pairs;
 }
@@ -2453,9 +2465,11 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
         for (const m of arena.monsters) {
             if (m.hp <= 0 || m.hidden || s.hit.includes(m.id) || dist(m.x, m.y, s.x, s.y) >= m.radius + s.radius) continue;
             if (w.explode) { s.range = 0; break; }
-            shotLands(arena, m, s.strike, s.share, s, !s.hit.length);
-            s.hit.push(m.id);
-            if (s.seek === undefined) fork(arena, s, m);
+            landsAs(arena, s.by, () => {
+                shotLands(arena, m, s.strike, s.share, s, !s.hit.length);
+                s.hit.push(m.id);
+                if (s.seek === undefined) fork(arena, s, m);
+            });
             if (!w.pierce || s.seek !== undefined) { s.range = 0; break; }
         }
         // Staff orbs burst on contact or at the end of their flight.
@@ -2463,7 +2477,7 @@ export function stepArena(arena: Arena, input: ArenaInput, dt = TICK) {
             const burst = w.explode * (s.size ?? 1);
             arena.flashes.push({kind: 'burst', x: s.x, y: s.y, radius: burst, color: 'rgba(200,170,255,0.7)', t: 0.2, max: 0.2});
             let first = true;
-            for (const m of arena.monsters) if (m.hp > 0 && !m.hidden && dist(m.x, m.y, s.x, s.y) < burst + m.radius && sightClear(arena, s.x, s.y, m.x, m.y)) { shotLands(arena, m, s.strike, s.share, s, first); first = false; }
+            for (const m of arena.monsters) if (m.hp > 0 && !m.hidden && dist(m.x, m.y, s.x, s.y) < burst + m.radius && sightClear(arena, s.x, s.y, m.x, m.y)) { landsAs(arena, s.by, () => shotLands(arena, m, s.strike, s.share, s, first)); first = false; }
         }
     }
     arena.shots = arena.shots.filter(s => s.range > 0);
