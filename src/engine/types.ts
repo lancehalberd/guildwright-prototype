@@ -763,7 +763,9 @@ export interface GameState {
         // A crafting bench has been bought in some world: the "save for a bench" step is the first world's alone.
         benchTaught?: boolean
         // A Rift Walk world has been made: the World Gate names what the wish does.
-        riftWalkMade?: boolean}
+        riftWalkMade?: boolean
+        // The campaign has been cleared in a Rift Walk world (engine/worlds.ts riftCampaignDone).
+        riftCampaign?: boolean}
     questProgress: Record<string, QuestProgress>
     // Old saves' prestige (worlds before Divinity): no longer used.
     prestige?: number
@@ -776,6 +778,8 @@ export interface GameState {
     parentWorld?: number
     // Rift Walk: quests are played by hand (src/action). Wished for at the World Gate (10 Divinity).
     riftWalk?: boolean
+    // Rift Walk was wished for at no cost (the Rift Walk campaign bonus): it adds no points spent.
+    riftFree?: boolean
     // Rift Walk: the room a real run was last in, so a reload resumes it from that room's start
     // (action/run.ts). Cleared when the run ends.
     riftResume?: {heroId: string, questKey: string, room: number, extra: 'rite' | 'boss' | 'bonus' | null, extras: ('rite' | 'boss' | 'bonus')[],

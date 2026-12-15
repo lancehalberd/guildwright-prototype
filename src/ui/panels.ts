@@ -1,8 +1,8 @@
 import {materialFound, materialHeld} from '../engine/codex';
 import {questPrestigeScale, raidPrestigeScale} from '../engine/prestige';
 import {expeditionBlock, expeditionSeconds, recallExpedition, startExpedition} from '../engine/expeditions';
-import {divinityBudget, isRiftWalk, MAX_WORLDS, restartWorld, newWorldIndex, worldIndex, worldList, worldSlots, WORLD_SLOT_DIVINITY} from '../engine/worlds';
-import {allocCost, corePassiveGift, divinityGain, pointsSpent, worldDivinity, divinitySources, divinityText, giftList, RIFT_WALK_COST, worldAlloc, type WorldAlloc} from '../engine/divinity';
+import {divinityBudget, riftCampaignDone, isRiftWalk, MAX_WORLDS, restartWorld, newWorldIndex, worldIndex, worldList, worldSlots, WORLD_SLOT_DIVINITY} from '../engine/worlds';
+import {RIFT_CAMPAIGN_DIVINITY, allocCost, corePassiveGift, divinityGain, pointsSpent, worldDivinity, divinitySources, divinityText, giftList, RIFT_WALK_COST, worldAlloc, type WorldAlloc} from '../engine/divinity';
 import {statExplorerPanel, type StatExplorerState} from './statExplorer';
 import {raidPanel} from './raidPanel';
 import {heroRaid, raidBoss, raidNow, raidSecondsLeft, raidState} from '../engine/raids';
@@ -2639,6 +2639,9 @@ function worldsPanel(ctx: Ctx): HTMLElement {
     const riftKnown = !!state.guide?.riftWalkMade;
     if (!gateDraft || gateDraft.world !== here) gateDraft = {world: here, alloc: worldAlloc(state)};
     const draft = gateDraft.alloc;
+    // The Rift Walk campaign cleared: the wish is free from then on.
+    const riftFree = riftCampaignDone(state);
+    if (riftFree) draft.riftFree = true;
     const spent = allocCost(draft);
     const left = budget - spent;
     const set = (fn: () => void) => () => { fn(); ctx.refresh(); };
@@ -2657,12 +2660,12 @@ function worldsPanel(ctx: Ctx): HTMLElement {
                 h('button', {class: 'btn small', disabled: !canUp, title: level >= g.max ? 'At its highest level' : `${next} Divinity`, 'aria-label': `${g.name}: one level more`, onclick: set(() => { draft.gifts[g.key] = next; })}, '+')));
     });
     // Rift Walk: a mystery until the gate can give 10, and named only once such a world has been made.
-    const canWish = budget >= RIFT_WALK_COST;
+    const canWish = riftFree || budget >= RIFT_WALK_COST;
     const riftRow = h('div', {class: 'row giftrow'},
         h('span', {class: 'grow'},
-            h('div', null, h('strong', null, canWish ? 'Wish for a world that requires more active skill.' : '???'), h('span', {class: 'muted'}, ` · ${RIFT_WALK_COST} Divinity`)),
+            h('div', null, h('strong', null, canWish ? 'Wish for a world that requires more active skill.' : '???'), h('span', {class: 'muted'}, riftFree ? ' · free' : ` · ${RIFT_WALK_COST} Divinity`)),
             canWish && riftKnown ? h('div', {class: 'small'}, 'Rift Walk: every quest and raid is played by hand, one hero at a time, as a real-time fight room by room. Dodge, aim and carry the loot home.') : null),
-        h('button', {class: 'btn small' + (draft.riftWalk ? ' primary' : ''), disabled: !draft.riftWalk && (!canWish || left < RIFT_WALK_COST), 'aria-pressed': String(draft.riftWalk),
+        h('button', {class: 'btn small' + (draft.riftWalk ? ' primary' : ''), disabled: !draft.riftWalk && (!canWish || !riftFree && left < RIFT_WALK_COST), 'aria-pressed': String(draft.riftWalk),
             onclick: set(() => { draft.riftWalk = !draft.riftWalk; })}, draft.riftWalk ? 'Wished for' : 'Wish'));
     const over = spent > budget;
     // Making a new world: hidden below the first slot's Divinity and once every world is made;
@@ -2678,7 +2681,7 @@ function worldsPanel(ctx: Ctx): HTMLElement {
         newShown ? h('button', {class: 'btn primary', disabled: over || !newFree, title: !newFree ? `Reach ${nextNeed} Divinity to make world ${newIndex + 1}` : undefined,
             onclick: () => { const alloc = structuredClone(draft); gateDraft = null; ctx.ui.panel = null; worldSwitcher?.(newIndex, alloc); }}, `Make world ${newIndex + 1}`) : null,
         h('button', {class: 'btn', onclick: set(() => { gateDraft = null; })}, 'Reset'));
-    const newNote = newShown && !newFree ? h('p', {class: 'muted small'}, `A new world needs ${nextNeed} Divinity. Your best world has earned ${budget}.`) : null;
+    const newNote = newShown && !newFree ? h('p', {class: 'muted small'}, `A new world needs ${nextNeed} Divinity. The gate can give ${budget}.`) : null;
     // What earned the current world its Divinity.
     const earned = divinitySources.filter(d => d.earned(state));
     const rows = list.map(w => {
@@ -2694,7 +2697,7 @@ function worldsPanel(ctx: Ctx): HTMLElement {
                 w.current ? null : h('button', {class: 'btn small', title: 'Start this world over from nothing, with the gifts it has (asks first)', onclick: () => { remakeAlloc = null; ctx.ui.confirmWorldRestart = w.index; ctx.refresh(); }}, 'Restart')));
     });
     return shell(ctx, 'World gate', `${budget} Divinity`,
-        h('p', {class: 'muted small'}, `Divinity comes from great deeds, each once per world. The gate can give a world as much as your best world has earned: ${budget}. Gift level N costs N Divinity. Every point spent makes that world harder and raises the Divinity it earns.`),
+        h('p', {class: 'muted small'}, `Divinity comes from great deeds, each once per world. The gate can give a world as much as your best world has earned${riftFree ? `, plus ${RIFT_CAMPAIGN_DIVINITY} for clearing the campaign in a Rift Walk world` : ''}: ${budget}. Gift level N costs N Divinity. Every point spent makes that world harder and raises the Divinity it earns.${riftFree ? ' The Rift Walk wish is free.' : ''}`),
         h('div', {class: 'small'}, h('strong', null, `This world: ${divinityText(worldDivinity(state))} Divinity`), earned.length ? ` (${earned.map(d => `${d.name} ${d.points}`).join(', ')}${pointsSpent(state) ? `, ×${divinityText(divinityGain(pointsSpent(state)))}` : ''})` : ''),
         h('h3', null, `Gifts · ${spent} of ${budget} Divinity`),
         h('div', {class: 'list'}, ...giftRows, riftRow),

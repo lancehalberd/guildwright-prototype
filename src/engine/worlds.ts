@@ -10,7 +10,7 @@ import {invalidateStats} from './stats';
 import {clearCraftCache} from './crafting';
 import {setPremiumPrestige} from '../data/materials';
 import {setWorldPrestige} from './prestige';
-import {giftLevel, pointsSpent, worldDivinity, type WorldAlloc} from './divinity';
+import {campaignCleared, giftLevel, pointsSpent, RIFT_CAMPAIGN_DIVINITY, worldDivinity, type WorldAlloc} from './divinity';
 import type {GameState, Tier} from './types';
 
 export function worldIndex(state: GameState): number {
@@ -37,7 +37,15 @@ export function worldList(state: GameState): WorldSummary[] {
 // The Divinity the gate can give a world: the most earned in any single world (best records kept
 // through restarts), in whole points.
 export function divinityBudget(state: GameState): number {
-    return Math.floor(Math.max(0, ...worldList(state).map(w => w.best)) + 1e-9);
+    return Math.floor(Math.max(0, ...worldList(state).map(w => w.best)) + 1e-9) + (riftCampaignDone(state) ? RIFT_CAMPAIGN_DIVINITY : 0);
+}
+// The campaign cleared in a Rift Walk world, now or ever (the shared guide keeps it through restarts).
+export function riftCampaignDone(state: GameState): boolean {
+    return !!state.guide?.riftCampaign || allWorlds(state).some(([, w]) => w.riftWalk && campaignCleared(w));
+}
+// Marks it for good, before a world that earned it is wiped or left.
+function noteRiftCampaign(state: GameState, ...worlds: GameState[]) {
+    if (worlds.some(w => w.riftWalk && campaignCleared(w))) (state.guide ??= {}).riftCampaign = true;
 }
 // Keeps a world's best Divinity before it is wiped.
 function recordBest(state: GameState, index: number, world: GameState) {
@@ -67,6 +75,7 @@ function applyAlloc(world: GameState, alloc: WorldAlloc) {
     const gifts = Object.fromEntries(Object.entries(alloc.gifts).filter(([, v]) => (v ?? 0) > 0));
     if (Object.keys(gifts).length) world.gifts = gifts; else delete world.gifts;
     if (alloc.riftWalk) world.riftWalk = true; else delete world.riftWalk;
+    if (alloc.riftWalk && alloc.riftFree) world.riftFree = true; else delete world.riftFree;
     // Once a Rift Walk world has been made, the gate says what the wish does (shared by every world).
     if (alloc.riftWalk) (world.guide ??= {}).riftWalkMade = true;
 }
@@ -106,6 +115,7 @@ export function shareKnowledge(from: GameState, to: GameState) {
 export function switchWorld(state: GameState, target: number, alloc?: WorldAlloc): GameState {
     const realm = state.worlds ?? {index: 0, others: {}};
     const from = realm.index;
+    noteRiftCampaign(state, state);
     const leaving: GameState = {...state};
     delete leaving.worlds;
     const stored = realm.others[target];
@@ -129,6 +139,7 @@ export function switchWorld(state: GameState, target: number, alloc?: WorldAlloc
 export function applyWorld(state: GameState) {
     // Saves from before Divinity: a Rift Walk world already made names the wish at the gate.
     if (allWorlds(state).some(([, w]) => w.riftWalk)) (state.guide ??= {}).riftWalkMade = true;
+    noteRiftCampaign(state, ...allWorlds(state).map(([, w]) => w));
     setPremiumPrestige(giftLevel(state, 'premiumPower'));
     setWorldPrestige(pointsSpent(state));
     applyGuildUnlocks(state);
@@ -144,8 +155,10 @@ export function restartWorld(state: GameState, target: number, alloc?: WorldAllo
     const old = current ? state : state.worlds?.others[target];
     if (!old) return state;
     recordBest(state, target, old);
+    noteRiftCampaign(state, old);
     const fresh = createNewGame();
-    applyAlloc(fresh, alloc ?? {gifts: {...old.gifts}, riftWalk: !!old.riftWalk});
+    applyAlloc(fresh, alloc ?? {gifts: {...old.gifts}, riftWalk: !!old.riftWalk, riftFree: !!old.riftFree});
+    if (old.guide?.riftCampaign || state.guide?.riftCampaign) (fresh.guide ??= {}).riftCampaign = true;
     shareKnowledge(old, fresh);
     if (current) {
         fresh.worlds = state.worlds;

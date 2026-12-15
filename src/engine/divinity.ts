@@ -12,7 +12,8 @@ import type {GameState} from './types';
 export type GiftKey = 'premiumPower' | 'premiumDrops' | 'corePassive' | 'gold' | 'xp' | 'trophySlots';
 export type Gifts = Partial<Record<GiftKey, number>>;
 // A world's allocation: its gifts and whether it walks the rifts.
-export interface WorldAlloc {gifts: Gifts, riftWalk: boolean}
+// `riftFree`: the wish cost nothing (the guild has cleared the campaign in a Rift Walk world).
+export interface WorldAlloc {gifts: Gifts, riftWalk: boolean, riftFree?: boolean}
 
 // Rift Walk is wished for with this many points, all at once.
 export const RIFT_WALK_COST = 10;
@@ -42,9 +43,9 @@ export const gifts: Record<GiftKey, GiftDef> = Object.fromEntries(giftList.map(g
 // Points for a gift's levels 1..level.
 export const giftCost = (level: number): number => level * (level + 1) / 2;
 export function allocCost(alloc: WorldAlloc): number {
-    return giftList.reduce((sum, g) => sum + giftCost(alloc.gifts[g.key] ?? 0), 0) + (alloc.riftWalk ? RIFT_WALK_COST : 0);
+    return giftList.reduce((sum, g) => sum + giftCost(alloc.gifts[g.key] ?? 0), 0) + (alloc.riftWalk && !alloc.riftFree ? RIFT_WALK_COST : 0);
 }
-export const worldAlloc = (state: GameState): WorldAlloc => ({gifts: {...state.gifts}, riftWalk: !!state.riftWalk});
+export const worldAlloc = (state: GameState): WorldAlloc => ({gifts: {...state.gifts}, riftWalk: !!state.riftWalk, ...(state.riftFree ? {riftFree: true} : {})});
 // Points spent on this world.
 export const pointsSpent = (state: GameState): number => allocCost(worldAlloc(state));
 
@@ -64,7 +65,11 @@ export function divinityGain(spent: number): number {
 // The deeds that earn Divinity, each once per world.
 export interface DivinitySource {key: string, name: string, points: number, earned: (s: GameState) => boolean}
 const cleared = (s: GameState, key: string) => { const p = s.questProgress[key]; return !!p && (p.fullClears > 0 || (p.bestModifiedClear ?? -1) >= 0); };
-const CAMPAIGN = 'shatteredThrone';
+export const CAMPAIGN = 'shatteredThrone';
+// Clearing the campaign in a Rift Walk world, the first time: this much Divinity added to the gate's
+// budget for good (not scaled), and Rift Walk free from then on.
+export const RIFT_CAMPAIGN_DIVINITY = 10;
+export const campaignCleared = (s: GameState): boolean => cleared(s, CAMPAIGN);
 export const HEART_RAID = 'heartOfVoid';
 export const divinitySources: DivinitySource[] = [
     ...raidList.filter(r => r.key !== HEART_RAID).map(r => ({key: `raid:${r.key}`, name: r.name, points: 1, earned: (s: GameState) => (s.raids?.[r.key]?.kills ?? 0) > 0})),
