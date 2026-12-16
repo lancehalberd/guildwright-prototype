@@ -1855,13 +1855,16 @@ body.reduce-motion .dialogveil, body.reduce-motion .dialog { animation-duration:
    the gold is there too, grey while more gold is needed. */
 .hudact { position: relative; }
 .site.xbadge .glyph::after, .hudact.xbadge::after {
-    content: '+'; position: absolute; top: -5px; right: -5px; width: 24px; height: 24px; border-radius: 50%;
-    background: #2f9a45; color: #fff; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
-    font: 800 17px/19px system-ui, sans-serif; text-align: center; pointer-events: none; z-index: 2;
+    /* The plus is drawn (two bars), not a glyph, so it sits dead centre whatever the font. */
+    content: ''; position: absolute; top: -5px; right: -5px; width: 24px; height: 24px; border-radius: 50%; box-sizing: border-box;
+    background-color: #2f9a45; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+    background-image: linear-gradient(#fff, #fff), linear-gradient(#fff, #fff);
+    background-size: 12px 3px, 3px 12px; background-position: center; background-repeat: no-repeat;
+    pointer-events: none; z-index: 2;
 }
 .site.xbadge .glyph.guildart::after { top: auto; bottom: calc(var(--gh) - 16px); right: calc(50% - var(--gw) / 2 - 4px); }
-.hudact.xbadge::after { width: 15px; height: 15px; top: -4px; right: -5px; font-size: 13px; line-height: 14px; border-width: 1.5px; }
-.site.xbadge.short .glyph::after, .hudact.xbadge.short::after { background: #8b8b8b; }
+.hudact.xbadge::after { width: 18px; height: 18px; top: -4px; right: -5px; border-width: 1.5px; background-size: 8px 2px, 2px 8px; }
+.site.xbadge.short .glyph::after, .hudact.xbadge.short::after { background-color: #8b8b8b; }
 /* New peddler stock not looked at yet: the count of new offers, in the same badge. */
 .site.nbadge .glyph::after, .hudact.nbadge::after {
     content: attr(data-fresh); position: absolute; top: -5px; right: -5px; width: 24px; height: 24px; border-radius: 50%;
