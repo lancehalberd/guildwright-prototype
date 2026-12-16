@@ -1542,8 +1542,9 @@ function shoot(arena: Arena, m: {x: number, y: number, id: number}, attack: Atta
     return b;
 }
 
-function emit(arena: Arena, m: MonsterBody, attack: Attack, count: number, every: number, fireOne: Emitter['fire']) {
-    arena.emitters.push({from: m.id, attack, every, t: 0, left: count, i: 0, fire: fireOne});
+// `count` firings, `every` seconds apart; the first at once, or after `delay` seconds.
+function emit(arena: Arena, m: MonsterBody, attack: Attack, count: number, every: number, fireOne: Emitter['fire'], delay = 0) {
+    arena.emitters.push({from: m.id, attack, every, t: delay, left: count, i: 0, fire: fireOne});
 }
 
 function hazard(arena: Arena, m: MonsterBody, attack: Attack, h: Partial<Hazard> & {kind: Hazard['kind'], x: number, y: number, radius: number, warn: number}) {
@@ -1745,7 +1746,7 @@ function firePattern(arena: Arena, m: MonsterBody, attack: Attack) {
             // A thin aim line, then a very fast shot along it: step off the line.
             const la = leadAngle(arena, m, 650, 0.5);
             arena.flashes.push({kind: 'aim', x: m.x, y: m.y, x2: m.x + Math.cos(la) * 650, y2: m.y + Math.sin(la) * 650, radius: 1, color: '#ff8787', t: 0.45, max: 0.45});
-            emit(arena, m, attack, 1, 0.45, (ar, mm) => { shoot(ar, {x: m.x, y: m.y, id: mm.id}, attack, la, 650, 5, 2); });
+            emit(arena, m, attack, 1, 0, (ar, mm) => { shoot(ar, {x: m.x, y: m.y, id: mm.id}, attack, la, 650, 5, 2); }, 0.45);
             break;
         }
     }
@@ -1791,7 +1792,7 @@ function startAttack(arena: Arena, m: MonsterBody, attack: Attack) {
 function volleys(arena: Arena, m: MonsterBody, attack: Attack) {
     firePattern(arena, m, attack);
     // Multi-hit abilities repeat the volley.
-    for (let v = 1; v < attack.volleys; v++) emit(arena, m, attack, 1, 0.18 * v, (ar, mm) => firePattern(ar, mm, attack));
+    for (let v = 1; v < attack.volleys; v++) emit(arena, m, attack, 1, 0, (ar, mm) => firePattern(ar, mm, attack), 0.18 * v);
 }
 
 // A boss's signature and roar attacks, made from its first regular attack (same damage per use).
