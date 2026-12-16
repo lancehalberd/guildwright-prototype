@@ -783,7 +783,9 @@ export interface GameState {
     // Rift Walk: the room a real run was last in, so a reload resumes it from that room's start
     // (action/run.ts). Cleared when the run ends.
     riftResume?: {heroId: string, questKey: string, room: number, extra: 'rite' | 'boss' | 'bonus' | null, extras: ('rite' | 'boss' | 'bonus')[],
-        seed: number, modifiers: string[], challenge: string[], stacks: {corrosion: number, karma: number}, hp: number}
+        seed: number, modifiers: string[], challenge: string[], stacks: {corrosion: number, karma: number}, hp: number
+        // The room was cleared: a reload walks on out of it, with the bags still on its floor (action/run.ts Bag).
+        cleared?: boolean, bags?: unknown[]}
     // Materials found in any world: informational (codex, material cards), never functional.
     knownMaterials?: string[]
     // Materials held without being found (bought from the peddler or salvaged): their uses are known,

@@ -1261,6 +1261,8 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
                 acc -= TICK;
                 try { stepRun(run, input()); } catch (error) { if (!stepFailed) { stepFailed = true; console.error('Room step failed', error); } }
             }
+            // The room just cleared: saved at once (a reload comes back to it, bags and all).
+            if (run.saveDue) { run.saveDue = false; saveNow(); }
             if (run.arena !== arena) {
                 // Into the next room.
                 runTally = runTally ? addTally(runTally, arena.tally) : {...arena.tally};
