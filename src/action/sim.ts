@@ -319,6 +319,9 @@ export interface Hazard {
     strike?: boolean
     // A beam from the monster itself: it holds still while it warns, and the beam is gone if it falls first.
     beam?: boolean
+    // Drawn out from where the monster stood (a cone's rays, a chain's first link): it holds still
+    // while it warns, so the attack stays joined to it.
+    anchor?: boolean
     // A lingering zone: whether the hero stood in it last step (stepping in counts as a touch).
     stoodIn?: boolean
 }
@@ -368,6 +371,8 @@ interface Emitter {
     left: number
     i: number
     fire: (arena: Arena, m: MonsterBody, i: number) => void
+    // The monster holds still until it has fired (a snipe down its aim line, a volley's repeats).
+    anchor?: boolean
 }
 
 // What the view shows as it happens: damage numbers, dodges, blocks, ailments.
@@ -1543,12 +1548,14 @@ function shoot(arena: Arena, m: {x: number, y: number, id: number}, attack: Atta
 }
 
 // `count` firings, `every` seconds apart; the first at once, or after `delay` seconds.
-function emit(arena: Arena, m: MonsterBody, attack: Attack, count: number, every: number, fireOne: Emitter['fire'], delay = 0) {
-    arena.emitters.push({from: m.id, attack, every, t: delay, left: count, i: 0, fire: fireOne});
+function emit(arena: Arena, m: MonsterBody, attack: Attack, count: number, every: number, fireOne: Emitter['fire'], delay = 0, anchor = false) {
+    arena.emitters.push({from: m.id, attack, every, t: delay, left: count, i: 0, fire: fireOne, ...(anchor ? {anchor} : {})});
 }
 
 function hazard(arena: Arena, m: MonsterBody, attack: Attack, h: Partial<Hazard> & {kind: Hazard['kind'], x: number, y: number, radius: number, warn: number}) {
-    arena.hazards.push({x2: h.x, y2: h.y, linger: 0, tick: 0, damage: attack.bulletDamage, attack, from: m.id, maxWarn: h.warn, ...(h.ring ? {ringOff: arena.rng() * Math.PI} : {}), ...h});
+    // A line drawn out from the monster itself anchors it while it warns.
+    const anchor = h.kind === 'line' && Math.hypot(h.x - m.x, h.y - m.y) < 1;
+    arena.hazards.push({x2: h.x, y2: h.y, linger: 0, tick: 0, damage: attack.bulletDamage, attack, from: m.id, maxWarn: h.warn, ...(h.ring ? {ringOff: arena.rng() * Math.PI} : {}), ...(anchor ? {anchor} : {}), ...h});
 }
 
 // A line zone from the monster through a point, to the edge of the room.
@@ -1746,7 +1753,7 @@ function firePattern(arena: Arena, m: MonsterBody, attack: Attack) {
             // A thin aim line, then a very fast shot along it: step off the line.
             const la = leadAngle(arena, m, 650, 0.5);
             arena.flashes.push({kind: 'aim', x: m.x, y: m.y, x2: m.x + Math.cos(la) * 650, y2: m.y + Math.sin(la) * 650, radius: 1, color: '#ff8787', t: 0.45, max: 0.45});
-            emit(arena, m, attack, 1, 0, (ar, mm) => { shoot(ar, {x: m.x, y: m.y, id: mm.id}, attack, la, 650, 5, 2); }, 0.45);
+            emit(arena, m, attack, 1, 0, (ar, mm) => { shoot(ar, {x: mm.x, y: mm.y, id: mm.id}, attack, la, 650, 5, 2); }, 0.45, true);
             break;
         }
     }
@@ -1792,7 +1799,7 @@ function startAttack(arena: Arena, m: MonsterBody, attack: Attack) {
 function volleys(arena: Arena, m: MonsterBody, attack: Attack) {
     firePattern(arena, m, attack);
     // Multi-hit abilities repeat the volley.
-    for (let v = 1; v < attack.volleys; v++) emit(arena, m, attack, 1, 0, (ar, mm) => firePattern(ar, mm, attack), 0.18 * v);
+    for (let v = 1; v < attack.volleys; v++) emit(arena, m, attack, 1, 0, (ar, mm) => firePattern(ar, mm, attack), 0.18 * v, true);
 }
 
 // A boss's signature and roar attacks, made from its first regular attack (same damage per use).
@@ -1848,6 +1855,13 @@ function phaseKit(plan: MonsterPlan, key: string): Attack {
 }
 
 const BOSS_HASTE = 0.12;
+
+// The monster has an attack drawn out from where it stands still to go off (see Hazard.anchor,
+// Emitter.anchor): it doesn't move until then.
+function anchored(arena: Arena, m: MonsterBody): boolean {
+    return arena.hazards.some(h => (h.beam || h.anchor) && h.from === m.id && h.warn > 0)
+        || arena.emitters.some(e => e.anchor && e.from === m.id && e.left > 0);
+}
 
 function tickMonster(arena: Arena, m: MonsterBody, dt: number) {
     const {hero} = arena;
@@ -1927,8 +1941,8 @@ function tickMonster(arena: Arena, m: MonsterBody, dt: number) {
         if (m.x < 50) vx += 1; if (m.x > arena.w - 50) vx -= 1;
         if (m.y < 50) vy += 1; if (m.y > arena.h - 50) vy -= 1;
         const len = Math.hypot(vx, vy);
-        // Charging a beam from itself: it stands still until the beam goes off.
-        const beaming = arena.hazards.some(h => h.beam && h.from === m.id && h.warn > 0);
+        // Charging a beam, rays or an aimed shot from itself: it stands still until they go off.
+        const beaming = anchored(arena, m);
         if (len > 0 && !beaming) { m.x += vx / Math.max(1, len) * speed * dt; m.y += vy / Math.max(1, len) * speed * dt; }
         // Abilities first, each on its own cooldown, staggered within the pack.
         let used = false;
