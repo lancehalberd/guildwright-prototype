@@ -666,7 +666,8 @@ export class CombatView {
     // SLAIN_AT, then a banner across the field from BANNER_AT until main.ts ends it.
     private victoryEl: HTMLElement | null = null;
     private slainSig = '';
-    raidVictory(t: number | null, info?: {name: string, slot: number, lines: string[], leaving?: boolean}) {
+    // `item`: the unique it dropped, named as a link that opens its card.
+    raidVictory(t: number | null, info?: {name: string, slot: number, lines: string[], leaving?: boolean, item?: {name: string, show: () => void}}) {
         if (t === null || !info) {
             this.victoryEl?.remove();
             this.victoryEl = null;
@@ -684,7 +685,8 @@ export class CombatView {
                 h('div', {class: 'rv-band'},
                     h('div', {class: 'rv-title'}, 'Victory'),
                     h('div', {class: 'rv-sub'}, `${info.name} is defeated`),
-                    ...info.lines.map(l => h('div', {class: 'rv-loot'}, l))));
+                    ...info.lines.map(l => h('div', {class: 'rv-loot'}, l)),
+                    info.item ? h('div', {class: 'rv-loot'}, 'Dropped ', h('a', {href: '#', class: 'itemlink', title: 'Show its details', onclick: (ev: MouseEvent) => { ev.preventDefault(); info.item!.show(); }}, info.item.name)) : null));
             this.el.appendChild(this.victoryEl);
         }
         this.victoryEl?.classList.toggle('out', !!info.leaving);

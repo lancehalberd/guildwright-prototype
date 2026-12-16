@@ -1659,7 +1659,8 @@ function stepFinale() {
     const t = performance.now() - f.start;
     // Left the battle view, or switched to a hero who wasn't there: the victory is over for this view.
     const watching = ui.view === 'battle' && !!hero && !!finaleFor(hero.id);
-    const done = t >= VICTORY_END_AT && !dialogEl?.isConnected;
+    // A story dialog or the dropped item's card holds it up.
+    const done = t >= VICTORY_END_AT && !dialogEl?.isConnected && !document.querySelector('.itemcard-back');
     const ids = [...f.attempt.line, ...f.attempt.queue, ...f.attempt.down];
     const heroes = state.adventurers.filter(a => ids.includes(a.id));
     if (!watching || done) {
@@ -1677,8 +1678,10 @@ function stepFinale() {
     // Held for as long as the victory is on screen (a story dialog can stretch it).
     for (const a of heroes) if (a.raidHold !== undefined) a.raidHold = Math.max(a.raidHold, raidNow(state) + 1);
     const def = raids[f.e.raid];
-    const lines = [`+${shortNumber(f.e.gold ?? 0)} gold${f.e.fame ? ` · +${shortNumber(f.e.fame)} fame` : ''}`, f.e.item ? `Dropped ${f.e.item.name}` : ''].filter(Boolean);
-    combatView.raidVictory(t, {name: def.name, slot: f.attempt.monsters[0]?.slot ?? 0, lines, leaving: t >= VICTORY_END_AT - 400});
+    const lines = [`+${shortNumber(f.e.gold ?? 0)} gold${f.e.fame ? ` · +${shortNumber(f.e.fame)} fame` : ''}`];
+    const item = f.e.item;
+    combatView.raidVictory(t, {name: def.name, slot: f.attempt.monsters[0]?.slot ?? 0, lines, leaving: t >= VICTORY_END_AT - 400,
+        item: item ? {name: item.name, show: () => showItemCard(ctx, item)} : undefined});
     if (f.e.first && !f.storied && t >= VICTORY_STORY_AT) { f.storied = true; renderDialog(); }
 }
 // Rift Walk: the kill came with the raid's room up, so the room plays the victory.
@@ -2925,7 +2928,12 @@ function frameStep(now: number) {
     }
     for (const e of drainRaidEvents()) {
         const r = raids[e.raid];
-        if (e.kind === 'kill' && !startFinale(e) && !roomVictory(e)) showToast(`${r.name} is defeated! +${shortNumber(e.gold ?? 0)} gold${e.fame ? `, +${e.fame} fame` : ''}${e.item ? `. It dropped ${e.item.name}` : ""}. Tap to see the raid.`, 9000, () => openPanel({kind: 'raid', key: e.raid}));
+        if (e.kind === 'kill' && !startFinale(e) && !roomVictory(e)) {
+            // The dropped item's name opens its card (the rest of the toast opens the raid).
+            const item = e.item;
+            const link = item ? h('a', {href: '#', class: 'itemlink', title: 'Show its details', onclick: (ev: MouseEvent) => { ev.preventDefault(); ev.stopPropagation(); showItemCard(ctx, item); }}, item.name) : null;
+            showToast(h('span', null, `${r.name} is defeated! +${shortNumber(e.gold ?? 0)} gold${e.fame ? `, +${e.fame} fame` : ''}`, ...(link ? ['. It dropped ', link] : []), '. Tap to see the raid.'), 9000, () => openPanel({kind: 'raid', key: e.raid}));
+        }
         if (e.kind === 'timeout') showToast(`Time ran out against ${r.name}. It recovers, and the heroes head back to their quests.`, 7000, () => openPanel({kind: 'raid', key: e.raid}));
         if (e.kind === 'fame') showToast(`New record against ${r.name}: +${e.fame} fame`, 4000);
     }
