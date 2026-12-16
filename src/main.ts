@@ -862,6 +862,8 @@ function crossToWorld(target: number, alloc?: WorldAlloc) {
 }
 
 function openRaidSite(key: string) {
+    // Its panel already open: the click closes it, as for every place.
+    if (ui.panel?.kind === 'raid' && ui.panel.key === key) { ui.panel = null; renderAll(); return; }
     const attempt = state.raids?.[key]?.attempt;
     const members = attempt ? [...attempt.line, ...attempt.queue, ...attempt.down] : [];
     if (!attempt || !members.length) { openPanel({kind: 'raid', key}); return; }
@@ -871,6 +873,13 @@ function openRaidSite(key: string) {
     openPanel({kind: 'raid', key});
 }
 
+// A place on the map: opens its panel, or closes it when it's already the one open (as the top
+// bar's buttons do).
+function sitePanel(panel: NonNullable<UiState['panel']>) {
+    const open = ui.panel;
+    if (open && open.kind === panel.kind && ('key' in open ? open.key : '') === ('key' in panel ? panel.key : '')) { ui.panel = null; renderAll(); return; }
+    openPanel(panel);
+}
 function openPanel(panel: UiState['panel']) {
     ui.panel = panel;
     if (panel?.kind === 'quest') ui.lastQuest = quests[panel.key]?.endless?.baseKey ?? panel.key;
@@ -884,27 +893,27 @@ function buildMap() {
     const paths = roadPaths();
     const terrainEl = svg(`<svg class="terrain" viewBox="0 0 ${MAP_W} ${MAP_H}" width="${MAP_W}" height="${MAP_H}">${terrainArt()}${ROAD_DEFS}<g class="trails" filter="url(#road-rough)">${trailLayers(paths)}</g></svg>`);
     const roadEl = svg(`<svg class="roads" viewBox="0 0 ${MAP_W} ${MAP_H}" width="${MAP_W}" height="${MAP_H}">${paths}</svg>`);
-    const guild = guildSiteEl = h('button', {class: 'site', 'data-key': 'guild', style: pos(sites.guild) + `;--site:${siteColors.guild}`, onclick: () => openPanel({kind: 'guild'})},
+    const guild = guildSiteEl = h('button', {class: 'site', 'data-key': 'guild', style: pos(sites.guild) + `;--site:${siteColors.guild}`, onclick: () => sitePanel({kind: 'guild'})},
         guildGlyph(),
         h('div', {class: 'name'}, 'Guild hall'),
         h('div', {class: 'sub'}, 'Members and ledger'),
     );
-    const bench = benchSiteEl = h('button', {class: 'site', 'data-key': 'bench', style: pos(sites.bench) + `;--site:${siteColors.bench}`, onclick: openBench},
+    const bench = benchSiteEl = h('button', {class: 'site', 'data-key': 'bench', style: pos(sites.bench) + `;--site:${siteColors.bench}`, onclick: () => { if (ui.benchOpen) { ui.benchOpen = false; renderAll(); } else openBench(); }},
         siteGlyph('bench', glyphs.bench),
         h('div', {class: 'name'}, 'Crafting bench'),
         h('div', {class: 'sub'}, 'Make gear from materials'),
     );
-    merchantEl = h('button', {class: 'site', 'data-key': 'merchant', style: pos(sites.merchant) + `;--site:${siteColors.merchant}`, onclick: () => openShop()},
+    merchantEl = h('button', {class: 'site', 'data-key': 'merchant', style: pos(sites.merchant) + `;--site:${siteColors.merchant}`, onclick: () => { if (ui.shopOpen) { ui.shopOpen = false; renderAll(); } else openShop(); }},
         siteGlyph('merchant', glyphs.merchant),
         h('div', {class: 'name'}, 'Merchant'),
         h('div', {class: 'sub'}, 'Buy gear'),
     );
-    salvageEl = h('button', {class: 'site', 'data-key': 'salvage', style: pos(sites.salvage) + `;--site:${siteColors.salvage}`, onclick: () => openPanel({kind: 'salvage'})},
+    salvageEl = h('button', {class: 'site', 'data-key': 'salvage', style: pos(sites.salvage) + `;--site:${siteColors.salvage}`, onclick: () => sitePanel({kind: 'salvage'})},
         siteGlyph('salvage', glyphs.salvage),
         h('div', {class: 'name'}, 'Salvage yard'),
         h('div', {class: 'sub'}, 'Recover materials'),
     );
-    peddlerEl = h('button', {class: 'site peddler', 'data-key': 'peddler', style: pos(sites.peddler) + `;--site:${siteColors.peddler}`, onclick: () => openPanel({kind: 'peddler'})},
+    peddlerEl = h('button', {class: 'site peddler', 'data-key': 'peddler', style: pos(sites.peddler) + `;--site:${siteColors.peddler}`, onclick: () => sitePanel({kind: 'peddler'})},
         siteGlyph('peddler', glyphs.peddler),
         h('div', {class: 'name'}, 'Travelling peddler'),
         h('div', {class: 'sub'}, ''),
@@ -919,13 +928,13 @@ function buildMap() {
         raidSiteEls[r.key] = el;
         return el;
     });
-    worldGateEl = h('button', {class: 'site', 'data-key': 'worlds', style: pos(sites.worlds) + ';--site:#6b4fa0', onclick: () => { resetGateDraft(); openPanel({kind: 'worlds'}); }},
+    worldGateEl = h('button', {class: 'site', 'data-key': 'worlds', style: pos(sites.worlds) + ';--site:#6b4fa0', onclick: () => { if (ui.panel?.kind !== 'worlds') resetGateDraft(); sitePanel({kind: 'worlds'}); }},
         siteGlyph('worldGate', glyphs.raid),
         h('div', {class: 'name'}, 'World gate'),
         h('div', {class: 'sub'}, ''));
     const questEls = questOrder.map(key => {
         const quest = quests[key];
-        const el = h('button', {class: 'site', 'data-key': key, hidden: !questShown(key), style: pos(quest.mapPosition) + `;--site:${questLooks[key]?.color ?? '#7a6a58'}`, onclick: () => openPanel({kind: 'quest', key})});
+        const el = h('button', {class: 'site', 'data-key': key, hidden: !questShown(key), style: pos(quest.mapPosition) + `;--site:${questLooks[key]?.color ?? '#7a6a58'}`, onclick: () => sitePanel({kind: 'quest', key})});
         questSiteEls[key] = el;
         return el;
     });
