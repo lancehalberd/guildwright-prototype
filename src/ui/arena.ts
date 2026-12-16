@@ -872,6 +872,13 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
                 ctx.lineWidth = f.radius * 2; ctx.lineCap = 'round';
                 ctx.beginPath(); ctx.moveTo(f.x, f.y); ctx.lineTo(f.x2!, f.y2!); ctx.stroke();
                 ctx.lineCap = 'butt';
+            } else if (f.kind === 'aim') {
+                // A snipe's aim line: a dashed line that sharpens until the shot flies along it.
+                ctx.globalAlpha = 0.35 + 0.6 * (1 - p);
+                ctx.lineWidth = 1.5 + 1.5 * (1 - p);
+                ctx.setLineDash([10, 6]);
+                ctx.beginPath(); ctx.moveTo(f.x, f.y); ctx.lineTo(f.x2!, f.y2!); ctx.stroke();
+                ctx.setLineDash([]);
             } else if (f.kind === 'cleave') {
                 ctx.globalAlpha = 0.5 * p;
                 ctx.beginPath(); ctx.moveTo(f.x, f.y); ctx.arc(f.x, f.y, f.radius, f.angle! - f.arc!, f.angle! + f.arc!); ctx.closePath(); ctx.fill();
