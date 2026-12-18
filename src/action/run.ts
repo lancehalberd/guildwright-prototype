@@ -10,6 +10,7 @@
 // one roll of the room tier's pool with the premium chance, and a room that dropped nothing still
 // drops one when cleared. (The auto-battle stays at one roll per encounter.) A real run writes them to the
 // save at once and wounds the hero on a defeat; a practice run writes nothing.
+import {goldMore, premiumDropMore, xpMore} from '../engine/divinity';
 import {PREMIUM_CHANCE, premiumKey, requireMaterial} from '../data/materials';
 import {cursePremium} from '../data/passives';
 import {encounterPower, questXpLevel, quests, xpMultiplier} from '../data/quests';
@@ -21,10 +22,11 @@ import {challengeKeys, completeClear, emptyRunStats, encounterLineup, gainXp, ge
 import {monsters} from '../data/quests';
 import {addLog, addMaterial, getActiveModifiers, getQuestProgress} from '../engine/state';
 import {heroRaid, raidBoss} from '../engine/raids';
-import {raidQuestKey} from '../data/raids';
+import {raidQuestKey, raidStorm} from '../data/raids';
 import {getCachedStats} from '../engine/stats';
 import type {Adventurer, GameState, PoolEntry, RaidHit, RewardBonuses, Tier} from '../engine/types';
-import {createArena, heroAilmentBonus, takeOverHero, wardCap, gapCenter, gapRect, type Gap, type Rect, heroStrikes, openGap, HERO_RADIUS, stepArena, WALL, TICK, type Arena, type ArenaInput, type ArenaOptions, type RuleStacks, type TestWeapon} from './sim';
+import {createArena, heroAilmentBonus, raidAbility, takeOverHero, wardCap, gapCenter, gapRect, type Gap, type Rect, heroStrikes, openGap, HERO_RADIUS, stepArena, WALL, TICK, type Arena, type ArenaInput, type ArenaOptions, type RuleStacks, type TestWeapon} from './sim';
+import {TYPE_COLOR} from './patterns';
 
 export interface Loot {
     material: string
@@ -79,6 +81,8 @@ export interface RiftRun {
     raidHp?: number
     // The raid's boss fell (see winRaid): seconds since, and whether its bag has been picked up.
     raidWon?: {t: number, picked: boolean}
+    // The room was just cleared: the room's screen saves the game (arena.ts).
+    saveDue?: boolean
     // Erosion stacks the room's stats carry.
     erosion?: number
     // Practice loadout (never on a real run).
@@ -208,6 +212,17 @@ function noteResume(run: RiftRun) {
         seed: run.seed, modifiers: [...modifiers], challenge: run.fightKeys.filter(k => !modifiers.includes(k)),
         stacks: {...run.stacks}, hp: run.arena.hero.hp};
 }
+// The room is cleared: a reload walks out of it (on to the next room, or home), picking up the bags
+// left on its floor. The room's screen saves at once.
+function noteCleared(run: RiftRun) {
+    const r = run.state.riftResume;
+    if (!run.real || run.raid || !r || r.heroId !== run.hero.id) return;
+    r.cleared = true;
+    r.extras = [...run.extras];
+    r.hp = run.arena.hero.hp;
+    r.bags = run.bags;
+    run.saveDue = true;
+}
 export function clearResume(run: RiftRun) {
     if (run.real && run.state.riftResume?.heroId === run.hero.id) run.state.riftResume = undefined;
 }
@@ -227,6 +242,20 @@ export function resumeRun(state: GameState): RiftRun | null {
     run.extras = [...r.extras];
     if (r.extra || r.stacks.corrosion || r.stacks.karma) enterRoom(run, r.extra, Math.max(1, r.hp));
     noteResume(run);
+    if (r.cleared) {
+        // Cleared before the reload: back in the empty room, its door open and the bags left behind
+        // still on the floor.
+        const {arena} = run;
+        arena.monsters = [];
+        arena.emitters = [];
+        arena.result = 'won';
+        arena.hero.hp = Math.max(1, r.hp);
+        run.bags = (r.bags ?? []) as Bag[];
+        run.roomDrops = 1;
+        openDoor(run);
+        noteCleared(run);
+        run.saveDue = false;
+    }
     return run;
 }
 
@@ -252,7 +281,7 @@ function rollLoot(run: RiftRun): Loot[] {
     const loot: Loot[] = [];
     const {entry, amount} = rollPool(quest.pools[tier], rng);
     let premium = 0;
-    const premiumChance = PREMIUM_CHANCE * (1 + (run.bonuses.premiumChance ?? 0) + cursePremium(run.hero));
+    const premiumChance = PREMIUM_CHANCE * (1 + (run.bonuses.premiumChance ?? 0) + cursePremium(run.hero)) * premiumDropMore(run.state);
     if (!requireMaterial(entry.material).keyItem) for (let i = 0; i < amount; i++) if (rng() < premiumChance) premium++;
     if (amount - premium > 0) loot.push({material: entry.material, amount: amount - premium, tier, premium: false, base: entry.material});
     if (premium > 0) loot.push({material: premiumKey(entry.material), amount: premium, tier, premium: true, base: entry.material});
@@ -275,8 +304,8 @@ function killPay(run: RiftRun, share: number): {gold: number, xp: number} {
     const power = encounterPower(quest, run.room);
     const trophy = trophyGoldXp(run.state);
     const mult = run.bonuses.goldXpMultiplier ?? 1;
-    const xp = Math.floor(4 * power * share * mult * (1 + trophy.xp) * xpMultiplier(run.hero.level, questXpLevel(quest), run.modifiers.length));
-    const gold = Math.round((1.5 * power + run.arena.rng() * 2 / Math.max(1, quest.encounters[run.room].monsters.length)) * share * mult * (1 + trophy.gold));
+    const xp = Math.floor(4 * power * share * mult * (1 + trophy.xp) * xpMore(run.state) * xpMultiplier(run.hero.level, questXpLevel(quest), run.modifiers.length));
+    const gold = Math.round((1.5 * power + run.arena.rng() * 2 / Math.max(1, quest.encounters[run.room].monsters.length)) * share * mult * (1 + trophy.gold) * goldMore(run.state));
     return {gold, xp};
 }
 
@@ -462,7 +491,7 @@ export function createRaidRun(state: GameState, hero: Adventurer, raidKey: strin
     const run: RiftRun = {
         state, hero, questKey, room, danger: 1, real: true, seed, modifiers: [], fightKeys: [], stacks: {corrosion: 0, karma: 0}, extras: [], extra: null,
         bonuses: getRewardBonuses(quest, []),
-        arena: createArena(state, hero, questKey, room, {seed, hp: Math.max(1, hero.hp), ward: hero.ward, lineup: [member.def.boss], solo: true}),
+        arena: createArena(state, hero, questKey, room, {seed, hp: Math.max(1, hero.hp), ward: hero.ward, lineup: [member.def.boss], solo: true, raid: true}),
         earned: emptyHaul(), bags: [], roomDrops: 0, door: null, result: 'running', clock: 0, notes: [], looted: [], dropped: [], picked: [],
         raid: raidKey,
     };
@@ -533,9 +562,8 @@ function raidStrike(run: RiftRun, hit: RaidHit) {
     const base = body && arena.monsterStats[body.key]?.plan.regular[0];
     // Gloamjaw's burrowing is the room's own fight (sim.ts tickWorm), not strikes on the hero.
     if (!body || !base || body.key === 'gloamjaw') return;
-    const attack = {...base, name: hit.name, spell: !!hit.spell, types: hit.type ? {[hit.type]: 1} : base.types, applies: hit.applies, turnDamage: base.turnDamage * hit.damage};
-    arena.hazards.push({kind: 'circle', x: arena.hero.x, y: arena.hero.y, x2: arena.hero.x, y2: arena.hero.y, radius: 80, warn: 1, maxWarn: 1, linger: 0, tick: 0,
-        damage: base.turnDamage * hit.damage, attack, from: body.id});
+    const attack = {...base, name: hit.name, spell: !!hit.spell, types: hit.type ? {[hit.type]: 1} : base.types, color: hit.type ? TYPE_COLOR[hit.type] : base.color, applies: hit.applies, turnDamage: base.turnDamage * hit.damage};
+    raidAbility(arena, body, attack, base.turnDamage * hit.damage, hit.effect);
     run.notes.push(hit.name);
 }
 
@@ -573,6 +601,8 @@ function stepRaid(run: RiftRun, input: ArenaInput, dt: number) {
         arena.hero.ward = Math.min(arena.hero.ward, wardCap(arena.stats));
     }
     syncRaidBoss(run);
+    // The storm of the moment (the Maelstrom's cycle), as the raid has it.
+    arena.storm = raidStorm[run.raid!];
     stepArena(arena, input, dt);
     noteLowest(run);
     run.clock += dt;
@@ -618,6 +648,7 @@ function syncGear(run: RiftRun) {
     arena.baseStats = fresh;
     arena.stats = corrode(fresh, run.stacks.corrosion);
     arena.strikes = heroStrikes(state, hero, fresh);
+    arena.hero.strike %= arena.strikes.length;
     arena.ailmentBonus = heroAilmentBonus(fresh);
     arena.hero.hp = Math.min(arena.stats.maxHealth, arena.hero.hp);
     arena.hero.ward = Math.min(wardCap(arena.stats), arena.hero.ward);
@@ -657,6 +688,9 @@ export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
     for (const b of run.bags) if (Math.hypot(b.x - hero.x, b.y - hero.y) < BAG_RADIUS + HERO_RADIUS + 6) pickUp(run, b);
     run.bags = run.bags.filter(b => b.loot.length || b.gold || b.xp || b.legendary || b.lines);
     if (arena.result !== 'won') return;
+    // Cleared: what a reload would find stays up to date (bags picked up, life).
+    const resume = run.door && run.state.riftResume?.cleared && run.state.riftResume.heroId === run.hero.id ? run.state.riftResume : null;
+    if (resume) { resume.bags = run.bags; resume.hp = arena.hero.hp; }
     if (!run.door) {
         const at = arena.lastKill ?? {x: arena.w / 2, y: arena.h / 2};
         const bag: Bag | null = run.extra === 'boss' || run.extra === 'rite'
@@ -670,15 +704,21 @@ export function stepRun(run: RiftRun, input: ArenaInput, dt = TICK) {
             run.extras = rollExtras(run);
             for (const e of run.extras) run.notes.push(`${EXTRA_NAME[e]} awaits`);
         }
-        // The exit gap opens with its door.
-        const way = arena.layout.exits[0];
-        openGap(arena, way);
-        run.door = {...gapCenter(way, arena.w, arena.h), zone: doorZone(way, arena.w, arena.h)};
+        openDoor(run);
+        noteCleared(run);
     }
-    const d = run.door;
+    const d = run.door!;
     // How far the hero is from the zone (0 inside it).
     const z = d.zone, gapOff = Math.hypot(Math.max(z.x - hero.x, 0, hero.x - z.x - z.w), Math.max(z.y - hero.y, 0, hero.y - z.y - z.h));
     if (gapOff < HERO_RADIUS) nextRoom(run);
+}
+
+// The exit gap opens with its door.
+function openDoor(run: RiftRun) {
+    const {arena} = run;
+    const way = arena.layout.exits[0];
+    openGap(arena, way);
+    run.door = {...gapCenter(way, arena.w, arena.h), zone: doorZone(way, arena.w, arena.h)};
 }
 
 // A gap's whole opening, from wall end to wall end, reaching DOOR_DEPTH in from the wall's face.

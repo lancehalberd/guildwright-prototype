@@ -10,7 +10,7 @@
 // nearest monster and fires on their own.
 import {isSfxOn, setSfxOn, sfxGain} from './music';
 import {monsters, quests} from '../data/quests';
-import {drainArenaEvents, WORM_TRAIL_LEAD, GAP, gapCenter, gapRect, ROOM_SIZE, WALL, HERO_RADIUS, nearestMonster, TEST_WEAPONS, TICK, type Arena, type ArenaInput, type Bullet, type Shot, type TestWeapon} from '../action/sim';
+import {drainArenaEvents, ROOM_EXPOSED_MAX, wardCap, WORM_TRAIL_LEAD, GAP, gapCenter, gapRect, ROOM_SIZE, WALL, HERO_RADIUS, nearestMonster, TEST_WEAPONS, TICK, type Arena, type ArenaInput, type Bullet, type Shot, type TestWeapon} from '../action/sim';
 import {raidSecondsLeft, setRaidHand, setRaidLive} from '../engine/raids';
 import {abandonRun, BAG_RADIUS, lootAll, winRaid, raidFighters, takeOverRaid, canRunForReal, createRun, drainRunLoot, drainRunNotes, EXTRA_NAME, jumpToRoom, stepRun, type Haul, type RiftRun} from '../action/run';
 import {erosionFactor, ruleInfo} from '../engine/rules';
@@ -872,6 +872,13 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
                 ctx.lineWidth = f.radius * 2; ctx.lineCap = 'round';
                 ctx.beginPath(); ctx.moveTo(f.x, f.y); ctx.lineTo(f.x2!, f.y2!); ctx.stroke();
                 ctx.lineCap = 'butt';
+            } else if (f.kind === 'aim') {
+                // A snipe's aim line: a dashed line that sharpens until the shot flies along it.
+                ctx.globalAlpha = 0.35 + 0.6 * (1 - p);
+                ctx.lineWidth = 1.5 + 1.5 * (1 - p);
+                ctx.setLineDash([10, 6]);
+                ctx.beginPath(); ctx.moveTo(f.x, f.y); ctx.lineTo(f.x2!, f.y2!); ctx.stroke();
+                ctx.setLineDash([]);
             } else if (f.kind === 'cleave') {
                 ctx.globalAlpha = 0.5 * p;
                 ctx.beginPath(); ctx.moveTo(f.x, f.y); ctx.arc(f.x, f.y, f.radius, f.angle! - f.arc!, f.angle! + f.arc!); ctx.closePath(); ctx.fill();
@@ -958,6 +965,11 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
                 ctx.beginPath(); ctx.ellipse(hx, hy + 4, 16 + Math.sin(arena.clock * 18) * 2, 8, 0, 0, Math.PI * 2); ctx.fill();
             }
         }
+        // A raid's storm tints the floor its colour.
+        if (arena.storm) {
+            ctx.fillStyle = ({fire: 'rgba(255,120,40,0.10)', cold: 'rgba(116,192,252,0.12)', lightning: 'rgba(255,224,102,0.10)'} as const)[arena.storm];
+            ctx.fillRect(0, 0, arena.w, arena.h);
+        }
         // Shadows.
         ctx.fillStyle = 'rgba(0,0,0,0.3)';
         for (const m of arena.monsters) { if (m.hidden) continue; ctx.beginPath(); ctx.ellipse(m.x, m.y + m.radius - 2, m.radius, m.radius * 0.4, 0, 0, Math.PI * 2); ctx.fill(); }
@@ -981,9 +993,16 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             }
             if (m.ward > 0) { ctx.strokeStyle = 'rgba(165,216,255,0.8)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(m.x, m.y - 6, m.radius + 8, 0, Math.PI * 2); ctx.stroke(); }
             if (m.guard) { ctx.strokeStyle = 'rgba(206,212,218,0.8)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(m.x, m.y - 6, m.radius + 4, Math.PI, Math.PI * 2); ctx.stroke(); }
+            // A boss unleashing a phase: a pulsing shield (it takes no damage until it's done).
+            if (m.channel !== undefined) {
+                ctx.strokeStyle = `rgba(255,236,153,${0.55 + 0.35 * Math.sin(arena.clock * 8)})`; ctx.lineWidth = 4;
+                ctx.beginPath(); ctx.arc(m.x, m.y - 6, m.radius + 16, 0, Math.PI * 2); ctx.stroke();
+                ctx.fillStyle = 'rgba(255,236,153,0.12)'; ctx.beginPath(); ctx.arc(m.x, m.y - 6, m.radius + 16, 0, Math.PI * 2); ctx.fill();
+            }
             if (m.haste) { ctx.fillStyle = 'rgba(255,212,59,0.25)'; ctx.beginPath(); ctx.arc(m.x, m.y - 6, m.radius + 6, 0, Math.PI * 2); ctx.fill(); }
             const lift = m.phase === 'dive' ? Math.sin(Math.PI * Math.max(0, m.timer / 0.7)) * 40 : 0;
-            drawSprite(monsterImg(m.key), m.x, m.y - lift, big ? 96 : 46, hb.x < m.x, true, '#c92a2a', m.radius);
+            // Raid bosses stand twice a boss's size (Chris).
+            drawSprite(monsterImg(m.key), m.x, m.y - lift, big ? (run.raid && m.boss ? 192 : 96) : 46, hb.x < m.x, true, '#c92a2a', m.radius);
             if (m.hurt < 0.08) { ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.beginPath(); ctx.arc(m.x, m.y - 8, m.radius + 4, 0, Math.PI * 2); ctx.fill(); }
             // Life bar, then ailment dots.
             const w = big ? 60 : 30;
@@ -999,21 +1018,24 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
             ctx.strokeStyle = 'rgba(165,216,255,0.8)';
             ctx.lineWidth = 2;
             ctx.beginPath(); ctx.arc(hb.x, hb.y, 26, hb.aim - 0.25, hb.aim + 0.25); ctx.stroke();
-            // Winded: an amber arc filling clockwise from the top as recovery is held back. Rattled: a
-            // red pip under the feet for each stack.
+            // Winded: an amber arc filling clockwise from the top as recovery is held back. Exposed: a
+            // red ring around the hero that grows thicker and stronger with its stacks.
             const fx = arena.fx;
+            if (fx?.exposure) {
+                const k = Math.min(1, fx.exposure / ROOM_EXPOSED_MAX);
+                ctx.strokeStyle = `rgba(255,70,70,${0.3 + 0.6 * k})`; ctx.lineWidth = 1.5 + 3.5 * k;
+                ctx.beginPath(); ctx.arc(hb.x, hb.y - 6, 24, 0, Math.PI * 2); ctx.stroke();
+            }
             if (fx && fx.winded > 0.01) {
                 ctx.strokeStyle = 'rgba(255,169,77,0.85)'; ctx.lineWidth = 3;
                 ctx.beginPath(); ctx.arc(hb.x, hb.y - 6, 31, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * fx.winded); ctx.stroke();
             }
-            if (fx?.rattled) {
-                // Up to 10 pips, in two rows of five past five.
-                ctx.fillStyle = '#ff6b6b';
-                const pips = Math.min(10, fx.rattled);
-                for (let i = 0; i < pips; i++) {
-                    const row = Math.floor(i / 5), n = Math.min(5, pips - row * 5), col = i % 5;
-                    ctx.beginPath(); ctx.arc(hb.x + (col - (n - 1) / 2) * 7, hb.y + HERO_RADIUS + 9 + row * 6, 2.5, 0, Math.PI * 2); ctx.fill();
-                }
+            // Life and ward bars under the feet, as monsters have.
+            {
+                const w = 40, x = hb.x - w / 2, y = hb.y + HERO_RADIUS + 6;
+                ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(x - 1, y - 1, w + 2, arena.stats.maxWard > 0 ? 10 : 6);
+                ctx.fillStyle = '#e03131'; ctx.fillRect(x, y, w * Math.max(0, Math.min(1, hb.hp / arena.stats.maxHealth)), 4);
+                if (arena.stats.maxWard > 0) { ctx.fillStyle = '#74c0fc'; ctx.fillRect(x, y + 5, w * Math.max(0, Math.min(1, hb.ward / wardCap(arena.stats))), 3); }
             }
             // Hitbox, so dodging is fair to read.
             ctx.fillStyle = 'rgba(255,255,255,0.85)';
@@ -1221,7 +1243,7 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
     const saveNow = () => onClose?.();
 
     // Fixed 60 Hz steps; the screen draws whenever it can.
-    let acc = 0, last = performance.now(), frame = 0;
+    let acc = 0, last = performance.now(), frame = 0, stepFailed = false;
     function loop(now: number) {
         if (!open) return;
         const dt = Math.min(0.1, (now - last) / 1000);
@@ -1241,7 +1263,13 @@ export function openArena(state: GameState, hero: Adventurer, onClose?: () => vo
         if (!document.hidden && !paused && !held) {
             acc += dt;
             const wasRunning = run.result === 'running';
-            while (acc >= TICK) { stepRun(run, input()); acc -= TICK; }
+            // A bug in one step is logged (once) rather than stopping the room for good.
+            while (acc >= TICK) {
+                acc -= TICK;
+                try { stepRun(run, input()); } catch (error) { if (!stepFailed) { stepFailed = true; console.error('Room step failed', error); } }
+            }
+            // The room just cleared: saved at once (a reload comes back to it, bags and all).
+            if (run.saveDue) { run.saveDue = false; saveNow(); }
             if (run.arena !== arena) {
                 // Into the next room.
                 runTally = runTally ? addTally(runTally, arena.tally) : {...arena.tally};

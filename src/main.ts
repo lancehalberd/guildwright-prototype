@@ -1,8 +1,9 @@
 import './style.css';
 import {getMusicVolume, getSfxVolume, isMusicOn, isMuted, isSfxOn, setMusicOn, setMusicScene, setMusicVolume, setMuted, setSfxOn, setSfxVolume, startMusic} from './ui/music';
 import {isPremium, materialOrder, premiumBonus, requireMaterial} from './data/materials';
-import {applyWorld, restartWorld, switchWorld, worldGateShown, worldIndex, type NewWorldOptions} from './engine/worlds';
-import {setRunLauncher, showItemCard, setWorldRestarter, setWorldSwitcher} from './ui/panels';
+import {applyWorld, divinityBudget, restartWorld, switchWorld, worldGateShown, worldIndex} from './engine/worlds';
+import {worldDivinity, type WorldAlloc} from './engine/divinity';
+import {resetGateDraft, setRunLauncher, showItemCard, setWorldRestarter, setWorldSwitcher} from './ui/panels';
 import {createRaidRun, resumeRun, startQuestRun} from './action/run';
 import {classes, endlessKey, questHiddenOnMap, questOrder, questShape, quests, unlockKeys, unlockMet, unlockQuestNames} from './data/quests';
 import {devDrop, devPremiumDrop, getAutoRecoverBudget, getRecoverCost, recoverInstantly, drainCombatEvents, drainPortalEvents, pendingExtraFight, drainContractEvents, drainDropEvents, hasPendingCombatEvents, setLeaveGate, tick, TICK_SECONDS} from './engine/runner';
@@ -559,12 +560,18 @@ function devMenu(): HTMLElement {
             if (!state.achievements.includes(VESSEL_ACHIEVEMENT)) state.achievements.push(VESSEL_ACHIEVEMENT);
             renderAll();
         }}, 'Open the Heart of the Void'),
-        h('button', {class: 'btn', title: 'Counts the Heart of the Void as beaten once, which shows the gate to a new world', onclick: () => {
+        h('button', {class: 'btn', title: 'Counts the Heart of the Void as beaten once (5 Divinity in this world)', onclick: () => {
             if (!state.achievements.includes(VESSEL_ACHIEVEMENT)) state.achievements.push(VESSEL_ACHIEVEMENT);
             const rs = raidState(state, 'heartOfVoid');
             rs.kills = Math.max(1, rs.kills);
             renderAll();
         }}, 'Beat the Heart of the Void'),
+        h('button', {class: 'btn', title: 'Raises this world\'s best Divinity on record by 10, as if it had earned that much (the World Gate can give it)', onclick: () => {
+            const realm = state.worlds ??= {index: 0, others: {}};
+            const best = realm.best ??= {};
+            best[realm.index] = Math.max(best[realm.index] ?? 0, worldDivinity(state)) + 10;
+            renderAll();
+        }}, '+10 Divinity'),
         saveTools(),
         h('button', {class: 'btn danger', onclick: (event) => {
             (event.currentTarget as HTMLElement).hidden = true;
@@ -804,9 +811,9 @@ function togglePanel(kind: 'guild' | 'peddler' | 'salvage') {
 // selected hero if they're in it, else the hero at the front. Phones show only the scene; the Raid
 // button in the strip or the hero's quest icon opens the panel there.
 // Crossing between worlds (the worlds panel): the whole game swaps, and the old world is stored.
-setWorldSwitcher((target, options) => crossToWorld(target, options));
-setWorldRestarter(target => {
-    state = restartWorld(state, target);
+setWorldSwitcher((target, alloc) => crossToWorld(target, alloc));
+setWorldRestarter((target, alloc) => {
+    state = restartWorld(state, target, alloc);
     applyWorld(state);
     clearGameUi();
     resetGameSession();
@@ -840,9 +847,9 @@ setRunLauncher((hero, questKey) => {
     ui.view = 'battle';
     renderAll();
 });
-function crossToWorld(target: number, options?: NewWorldOptions) {
+function crossToWorld(target: number, alloc?: WorldAlloc) {
     saveGame(state);
-    state = switchWorld(state, target, options);
+    state = switchWorld(state, target, alloc);
     applyWorld(state);
     clearGameUi();
     resetGameSession();
@@ -855,6 +862,8 @@ function crossToWorld(target: number, options?: NewWorldOptions) {
 }
 
 function openRaidSite(key: string) {
+    // Its panel already open: the click closes it, as for every place.
+    if (ui.panel?.kind === 'raid' && ui.panel.key === key) { ui.panel = null; renderAll(); return; }
     const attempt = state.raids?.[key]?.attempt;
     const members = attempt ? [...attempt.line, ...attempt.queue, ...attempt.down] : [];
     if (!attempt || !members.length) { openPanel({kind: 'raid', key}); return; }
@@ -864,6 +873,13 @@ function openRaidSite(key: string) {
     openPanel({kind: 'raid', key});
 }
 
+// A place on the map: opens its panel, or closes it when it's already the one open (as the top
+// bar's buttons do).
+function sitePanel(panel: NonNullable<UiState['panel']>) {
+    const open = ui.panel;
+    if (open && open.kind === panel.kind && ('key' in open ? open.key : '') === ('key' in panel ? panel.key : '')) { ui.panel = null; renderAll(); return; }
+    openPanel(panel);
+}
 function openPanel(panel: UiState['panel']) {
     ui.panel = panel;
     if (panel?.kind === 'quest') ui.lastQuest = quests[panel.key]?.endless?.baseKey ?? panel.key;
@@ -877,27 +893,27 @@ function buildMap() {
     const paths = roadPaths();
     const terrainEl = svg(`<svg class="terrain" viewBox="0 0 ${MAP_W} ${MAP_H}" width="${MAP_W}" height="${MAP_H}">${terrainArt()}${ROAD_DEFS}<g class="trails" filter="url(#road-rough)">${trailLayers(paths)}</g></svg>`);
     const roadEl = svg(`<svg class="roads" viewBox="0 0 ${MAP_W} ${MAP_H}" width="${MAP_W}" height="${MAP_H}">${paths}</svg>`);
-    const guild = guildSiteEl = h('button', {class: 'site', 'data-key': 'guild', style: pos(sites.guild) + `;--site:${siteColors.guild}`, onclick: () => openPanel({kind: 'guild'})},
+    const guild = guildSiteEl = h('button', {class: 'site', 'data-key': 'guild', style: pos(sites.guild) + `;--site:${siteColors.guild}`, onclick: () => sitePanel({kind: 'guild'})},
         guildGlyph(),
         h('div', {class: 'name'}, 'Guild hall'),
         h('div', {class: 'sub'}, 'Members and ledger'),
     );
-    const bench = benchSiteEl = h('button', {class: 'site', 'data-key': 'bench', style: pos(sites.bench) + `;--site:${siteColors.bench}`, onclick: openBench},
+    const bench = benchSiteEl = h('button', {class: 'site', 'data-key': 'bench', style: pos(sites.bench) + `;--site:${siteColors.bench}`, onclick: () => { if (ui.benchOpen) { ui.benchOpen = false; renderAll(); } else openBench(); }},
         siteGlyph('bench', glyphs.bench),
         h('div', {class: 'name'}, 'Crafting bench'),
         h('div', {class: 'sub'}, 'Make gear from materials'),
     );
-    merchantEl = h('button', {class: 'site', 'data-key': 'merchant', style: pos(sites.merchant) + `;--site:${siteColors.merchant}`, onclick: () => openShop()},
+    merchantEl = h('button', {class: 'site', 'data-key': 'merchant', style: pos(sites.merchant) + `;--site:${siteColors.merchant}`, onclick: () => { if (ui.shopOpen) { ui.shopOpen = false; renderAll(); } else openShop(); }},
         siteGlyph('merchant', glyphs.merchant),
         h('div', {class: 'name'}, 'Merchant'),
         h('div', {class: 'sub'}, 'Buy gear'),
     );
-    salvageEl = h('button', {class: 'site', 'data-key': 'salvage', style: pos(sites.salvage) + `;--site:${siteColors.salvage}`, onclick: () => openPanel({kind: 'salvage'})},
+    salvageEl = h('button', {class: 'site', 'data-key': 'salvage', style: pos(sites.salvage) + `;--site:${siteColors.salvage}`, onclick: () => sitePanel({kind: 'salvage'})},
         siteGlyph('salvage', glyphs.salvage),
         h('div', {class: 'name'}, 'Salvage yard'),
         h('div', {class: 'sub'}, 'Recover materials'),
     );
-    peddlerEl = h('button', {class: 'site peddler', 'data-key': 'peddler', style: pos(sites.peddler) + `;--site:${siteColors.peddler}`, onclick: () => openPanel({kind: 'peddler'})},
+    peddlerEl = h('button', {class: 'site peddler', 'data-key': 'peddler', style: pos(sites.peddler) + `;--site:${siteColors.peddler}`, onclick: () => sitePanel({kind: 'peddler'})},
         siteGlyph('peddler', glyphs.peddler),
         h('div', {class: 'name'}, 'Travelling peddler'),
         h('div', {class: 'sub'}, ''),
@@ -912,13 +928,13 @@ function buildMap() {
         raidSiteEls[r.key] = el;
         return el;
     });
-    worldGateEl = h('button', {class: 'site', 'data-key': 'worlds', style: pos(sites.worlds) + ';--site:#6b4fa0', onclick: () => openPanel({kind: 'worlds'})},
+    worldGateEl = h('button', {class: 'site', 'data-key': 'worlds', style: pos(sites.worlds) + ';--site:#6b4fa0', onclick: () => { if (ui.panel?.kind !== 'worlds') resetGateDraft(); sitePanel({kind: 'worlds'}); }},
         siteGlyph('worldGate', glyphs.raid),
         h('div', {class: 'name'}, 'World gate'),
         h('div', {class: 'sub'}, ''));
     const questEls = questOrder.map(key => {
         const quest = quests[key];
-        const el = h('button', {class: 'site', 'data-key': key, hidden: !questShown(key), style: pos(quest.mapPosition) + `;--site:${questLooks[key]?.color ?? '#7a6a58'}`, onclick: () => openPanel({kind: 'quest', key})});
+        const el = h('button', {class: 'site', 'data-key': key, hidden: !questShown(key), style: pos(quest.mapPosition) + `;--site:${questLooks[key]?.color ?? '#7a6a58'}`, onclick: () => sitePanel({kind: 'quest', key})});
         questSiteEls[key] = el;
         return el;
     });
@@ -1384,7 +1400,7 @@ function updateMap() {
     if (worldGateEl) {
         worldGateEl.hidden = !worldGateShown(state) && !layoutEdit;
         worldGateEl.classList.toggle('open', ui.panel?.kind === 'worlds');
-        const sub = `World ${worldIndex(state) + 1}`;
+        const sub = `World ${worldIndex(state) + 1} · ${divinityBudget(state)} Divinity`;
         const subEl = worldGateEl.querySelector('.sub')!;
         if (subEl.textContent !== sub) subEl.textContent = sub;
     }
@@ -1652,7 +1668,8 @@ function stepFinale() {
     const t = performance.now() - f.start;
     // Left the battle view, or switched to a hero who wasn't there: the victory is over for this view.
     const watching = ui.view === 'battle' && !!hero && !!finaleFor(hero.id);
-    const done = t >= VICTORY_END_AT && !dialogEl?.isConnected;
+    // A story dialog or the dropped item's card holds it up.
+    const done = t >= VICTORY_END_AT && !dialogEl?.isConnected && !document.querySelector('.itemcard-back');
     const ids = [...f.attempt.line, ...f.attempt.queue, ...f.attempt.down];
     const heroes = state.adventurers.filter(a => ids.includes(a.id));
     if (!watching || done) {
@@ -1670,8 +1687,10 @@ function stepFinale() {
     // Held for as long as the victory is on screen (a story dialog can stretch it).
     for (const a of heroes) if (a.raidHold !== undefined) a.raidHold = Math.max(a.raidHold, raidNow(state) + 1);
     const def = raids[f.e.raid];
-    const lines = [`+${shortNumber(f.e.gold ?? 0)} gold${f.e.fame ? ` · +${shortNumber(f.e.fame)} fame` : ''}`, f.e.item ? `Dropped ${f.e.item.name}` : ''].filter(Boolean);
-    combatView.raidVictory(t, {name: def.name, slot: f.attempt.monsters[0]?.slot ?? 0, lines, leaving: t >= VICTORY_END_AT - 400});
+    const lines = [`+${shortNumber(f.e.gold ?? 0)} gold${f.e.fame ? ` · +${shortNumber(f.e.fame)} fame` : ''}`];
+    const item = f.e.item;
+    combatView.raidVictory(t, {name: def.name, slot: f.attempt.monsters[0]?.slot ?? 0, lines, leaving: t >= VICTORY_END_AT - 400,
+        item: item ? {name: item.name, show: () => showItemCard(ctx, item)} : undefined});
     if (f.e.first && !f.storied && t >= VICTORY_STORY_AT) { f.storied = true; renderDialog(); }
 }
 // Rift Walk: the kill came with the raid's room up, so the room plays the victory.
@@ -2580,6 +2599,12 @@ const dialogs: DialogDef[] = [
         {key: `raidclear:${r.key}`, story: true, title: r.story.clear.title, button: 'Onward', text: () => r.story.clear.text,
             when: () => storyReady() && (state.raids?.[r.key]?.kills ?? 0) > 0, ready: () => victoryStoryReady(r.key)},
     ]),
+    // The World Gate: the first Divinity (usually the first raid boss's fall) raises it.
+    {key: 'worldGate', story: true, title: 'The World Gate', button: 'To the gate',
+        text: () => 'As the great foe falls, something of it stays behind: not gold, not plunder, but a warmth that settles over your guild and does not fade. The old tales have a word for it: Divinity.\n\nNot far from your hall, an old stone gate has risen from the grass. Through it, a guild with Divinity to spend can wish this world anew, shaped the way it chooses. With enough, the gate may open on other worlds too.',
+        when: () => storyReady() && divinityBudget(state) > 0,
+        ready: () => !arenaRaid() && !raidFinale && dueFor('worldGate', STORY_DELAY_MS),
+        onClose: () => { resetGateDraft(); openPanel({kind: 'worlds'}); }},
     {key: 'firstRecovery', title: 'Back at the Guild', button: 'Got it',
         text: () => 'After each run, heroes recover at the guild before setting out again. You can pay gold to recover instantly.',
         when: () => !!state.guide?.firstRunDone && !state.guide?.bought && !hasBench(state),
@@ -2912,7 +2937,12 @@ function frameStep(now: number) {
     }
     for (const e of drainRaidEvents()) {
         const r = raids[e.raid];
-        if (e.kind === 'kill' && !startFinale(e) && !roomVictory(e)) showToast(`${r.name} is defeated! +${shortNumber(e.gold ?? 0)} gold${e.fame ? `, +${e.fame} fame` : ''}${e.item ? `. It dropped ${e.item.name}` : ""}. Tap to see the raid.`, 9000, () => openPanel({kind: 'raid', key: e.raid}));
+        if (e.kind === 'kill' && !startFinale(e) && !roomVictory(e)) {
+            // The dropped item's name opens its card (the rest of the toast opens the raid).
+            const item = e.item;
+            const link = item ? h('a', {href: '#', class: 'itemlink', title: 'Show its details', onclick: (ev: MouseEvent) => { ev.preventDefault(); ev.stopPropagation(); showItemCard(ctx, item); }}, item.name) : null;
+            showToast(h('span', null, `${r.name} is defeated! +${shortNumber(e.gold ?? 0)} gold${e.fame ? `, +${e.fame} fame` : ''}`, ...(link ? ['. It dropped ', link] : []), '. Tap to see the raid.'), 9000, () => openPanel({kind: 'raid', key: e.raid}));
+        }
         if (e.kind === 'timeout') showToast(`Time ran out against ${r.name}. It recovers, and the heroes head back to their quests.`, 7000, () => openPanel({kind: 'raid', key: e.raid}));
         if (e.kind === 'fame') showToast(`New record against ${r.name}: +${e.fame} fame`, 4000);
     }
